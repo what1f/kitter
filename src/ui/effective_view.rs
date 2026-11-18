@@ -302,8 +302,18 @@ fn skill_rows(
             row.manual_only &= skill.visibility == SkillVisibility::ManualOnly;
             let file = paths.canonical(&skill.path);
             if let Some(installations) = project.identities.get(&file) {
+                let discovered_installation =
+                    skill.path.parent().map(|dir| paths.installation_key(dir));
                 for identity in installations {
-                    if seen.insert(&identity.key) {
+                    // Source identity groups rows, but does not define removal scope.
+                    // Keep the selected Agent's links and shared locations it reads.
+                    let in_scope = selected_agent.as_ref().is_none_or(|agent| {
+                        identity.installation.target.as_str() == agent.as_str()
+                            || (identity.installation.target.is_universal()
+                                && project.universal_agents.contains(agent))
+                            || discovered_installation.as_ref() == Some(&identity.key)
+                    });
+                    if in_scope && seen.insert(&identity.key) {
                         row.direct_installations.push(identity.installation.clone());
                     }
                 }
@@ -436,6 +446,169 @@ mod tests {
         assert_eq!(all.rows[0].agents.len(), 2);
         assert!(!all.rows[0].manual_only);
         assert!(snapshot.view(Some(AgentId::from("codex"))).rows[0].manual_only);
+    }
+
+    #[test]
+    fn agent_batch_removal_keeps_other_agents_links_and_library_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut library = Vec::new();
+        let mut codex_skills = Vec::new();
+        let mut claude_skills = Vec::new();
+        for name in ["first", "second"] {
+            let source = temp.path().join("library").join(name);
+            std::fs::create_dir_all(&source).unwrap();
+            std::fs::write(
+                source.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Fixture\n---\n"),
+            )
+            .unwrap();
+            crate::project::install_from_path(
+                &root,
+                &source,
+                name,
+                &[
+                    InstallTarget::from("codex"),
+                    InstallTarget::from("claude-code"),
+                ],
+            )
+            .unwrap();
+            let mut entry = summary(source);
+            entry.record.name = name.into();
+            entry.record.storage_name = name.into();
+            library.push(entry);
+            codex_skills.push(skill(
+                name,
+                root.join(".codex/skills").join(name).join("SKILL.md"),
+            ));
+            claude_skills.push(skill(
+                name,
+                root.join(".claude/skills").join(name).join("SKILL.md"),
+            ));
+        }
+        let project =
+            ProjectSnapshot::new(crate::project::list(&root, temp.path()).unwrap(), &library);
+        let snapshot = ProjectRenderSnapshot::new(
+            vec![
+                estimate(AgentId::from("codex"), codex_skills),
+                estimate(AgentId::from("claude-code"), claude_skills),
+            ],
+            &project,
+        );
+        assert!(
+            snapshot
+                .view(None)
+                .rows
+                .iter()
+                .all(|row| row.direct_installations.len() == 2)
+        );
+        let view = snapshot.view(Some(AgentId::from("claude-code")));
+        assert_eq!(view.rows.len(), 2);
+        assert!(
+            view.rows
+                .iter()
+                .all(|row| row.direct_installations.len() == 1
+                    && row.direct_installations[0].target == InstallTarget::from("claude-code"))
+        );
+        let report = crate::project::remove_project_skills(
+            view.rows.iter().flat_map(|row| &row.direct_installations),
+        );
+        assert_eq!(report.removed, 2);
+        assert!(report.failures.is_empty());
+        for entry in library {
+            assert!(entry.path.join("SKILL.md").is_file());
+            assert!(
+                root.join(".codex/skills")
+                    .join(&entry.record.name)
+                    .join("SKILL.md")
+                    .is_file()
+            );
+            assert!(
+                !root
+                    .join(".claude/skills")
+                    .join(&entry.record.name)
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
+    fn shared_installations_are_scoped_to_agents_that_read_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("SKILL.md"),
+            "---\nname: fixture\ndescription: Fixture\n---\n",
+        )
+        .unwrap();
+        crate::project::install_from_path(
+            &root,
+            &source,
+            "fixture",
+            &[
+                InstallTarget::universal(),
+                InstallTarget::from("codex"),
+                InstallTarget::from("claude-code"),
+            ],
+        )
+        .unwrap();
+        let mut project =
+            ProjectSnapshot::new(crate::project::list(&root, temp.path()).unwrap(), &[]);
+        project.universal_agents = vec![AgentId::from("codex")];
+        let snapshot = ProjectRenderSnapshot::new(
+            vec![
+                // Discovery can deduplicate the shared link against the Agent's link.
+                estimate(
+                    AgentId::from("codex"),
+                    vec![skill(
+                        "fixture",
+                        root.join(".codex/skills/fixture/SKILL.md"),
+                    )],
+                ),
+                estimate(
+                    AgentId::from("claude-code"),
+                    vec![skill(
+                        "fixture",
+                        root.join(".claude/skills/fixture/SKILL.md"),
+                    )],
+                ),
+                // Agents may share a physical install location under different target IDs.
+                estimate(
+                    AgentId::from("dimagent"),
+                    vec![skill(
+                        "fixture",
+                        root.join(".agents/skills/fixture/SKILL.md"),
+                    )],
+                ),
+                // A global or inherited copy must not offer another Agent's local links.
+                estimate(
+                    AgentId::from("cursor"),
+                    vec![skill("fixture", source.join("SKILL.md"))],
+                ),
+            ],
+            &project,
+        );
+        let codex = snapshot.view(Some(AgentId::from("codex")));
+        assert_eq!(codex.rows[0].direct_installations.len(), 2);
+        assert!(
+            codex.rows[0]
+                .direct_installations
+                .iter()
+                .all(|item| item.target.as_str() != "claude-code")
+        );
+        let claude = snapshot.view(Some(AgentId::from("claude-code")));
+        assert_eq!(claude.rows[0].direct_installations.len(), 1);
+        let shared = snapshot.view(Some(AgentId::from("dimagent")));
+        assert_eq!(shared.rows[0].direct_installations.len(), 1);
+        assert!(shared.rows[0].direct_installations[0].target.is_universal());
+        let cursor = snapshot.view(Some(AgentId::from("cursor")));
+        assert!(cursor.rows[0].direct_installations.is_empty());
+        assert!(!cursor.can_batch);
+        assert_eq!(snapshot.view(None).rows[0].direct_installations.len(), 3);
     }
 
     #[test]

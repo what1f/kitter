@@ -354,6 +354,7 @@ impl KitterApp {
                         this.projects_view.selected_project_agent =
                             (this.projects_view.selected_project_agent != Some(agent.clone()))
                                 .then_some(agent.clone());
+                        this.projects_view.batch_selected.clear();
                         cx.notify();
                     })),
             );
