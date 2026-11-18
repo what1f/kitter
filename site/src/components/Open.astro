@@ -2,8 +2,8 @@
 import { Picture } from 'astro:assets';
 import art from '../assets/art/cta.png';
 import Icon from './Icon.astro';
-import { dicts, type Lang } from '../i18n';
-import { repo, download } from '../site';
+import { dicts, pathFor, type Lang } from '../i18n';
+import { repo } from '../site';
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
@@ -16,12 +16,20 @@ const t = dicts[lang].open;
     </div>
     <h2 class="title" data-reveal style="--delay: 80ms">{t.title}</h2>
     <p class="lede" data-reveal style="--delay: 140ms">{t.lede}</p>
+    <dl class="stats" data-reveal style="--delay: 170ms">
+      {t.stats.map((s) => (
+        <div class="stat">
+          <dt>{s.label}</dt>
+          <dd class="mono">{s.value}</dd>
+        </div>
+      ))}
+    </dl>
     <div class="actions" data-reveal style="--delay: 200ms">
       <a class="btn btn-primary" href={repo} rel="noopener">
         <Icon name="github" />
         {t.star}
       </a>
-      <a class="btn btn-ghost" href={download}>
+      <a class="btn btn-ghost" href={pathFor(lang, 'download')}>
         <Icon name="download" />
         {t.download}
       </a>
@@ -42,11 +50,52 @@ const t = dicts[lang].open;
     filter: drop-shadow(0 30px 30px var(--art-shadow));
   }
 
+  .stats {
+    display: inline-grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    margin: 32px auto 0;
+    max-width: 540px;
+    width: 100%;
+  }
+
+  .stat {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 16px;
+  }
+
+  .stat + .stat {
+    border-inline-start: 1px solid var(--line-strong);
+  }
+
+  .stat dt {
+    color: var(--ink-2);
+    font-size: var(--fs-small);
+    line-height: 1.4;
+  }
+
+  .stat dd {
+    margin: 0;
+    color: var(--ink);
+    font-size: clamp(20px, 2.2vw, 24px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
     justify-content: center;
     margin-top: 32px;
+  }
+
+  @media (max-width: 520px) {
+    .stat { padding: 4px 8px; }
   }
 </style>

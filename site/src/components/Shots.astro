@@ -28,9 +28,13 @@ const shots = await Promise.all(
   ] as const).map(async (s) => ({ ...s, dark: (await getImage({ src: s.dark, widths, format: 'webp' })).srcSet.attribute })),
 );
 ---
-<section class="shots" data-shots>
+<section class="section shots" data-shots>
   <div class="wrap">
-    <div class="seg" role="tablist" data-reveal>
+    <div class="head">
+      <h2 class="title" data-reveal>{t.title.map((l, i) => <>{i > 0 && (lang === 'zh' ? '\u200b' : ' ')}<span>{l}</span></>)}</h2>
+      <p class="lede" data-reveal style="--delay: 80ms">{t.lede}</p>
+    </div>
+    <div class="seg" role="tablist" data-reveal style="--delay: 120ms">
       {shots.map((s, i) => (
         <button role="tab" aria-selected={i === 0 ? 'true' : 'false'} data-tab={s.id}>{t[s.id]}</button>
       ))}
@@ -69,14 +73,14 @@ const shots = await Promise.all(
 </script>
 
 <style>
-  .shots { padding-bottom: clamp(24px, 4vw, 48px); }
+  .shots { padding: clamp(56px, 8vw, 96px) 0 clamp(24px, 4vw, 48px); }
 
   /* 999px pill, 4px inset, pill tabs: concentric. */
   .seg {
     display: flex;
     width: max-content;
     gap: 2px;
-    margin: 0 auto;
+    margin: clamp(32px, 4.5vw, 48px) auto 0;
     padding: 4px;
     border-radius: 999px;
     background: var(--fill);

@@ -9,7 +9,8 @@ const zh = {
   nav: { github: 'GitHub', download: '下载', switchTo: 'English', switchShort: 'EN', home: 'Kitter 首页', theme: '切换深浅色', changelog: '更新日志' },
   hero: {
     title: ['Agent Skills，', '集中管理。'],
-    lede: '按项目分配 Skill，看清每个 Agent 实际加载了什么、占用多少 token。',
+    lede: '按项目分配 Skill，看清每个 Agent 加载的内容与 token 占用。',
+    traits: ['Rust 原生构建', '无 WebView 无 Electron', '安装包 12 MB', '内存占用 80 MB'],
   },
   flow: {
     title: ['多个来源，', '按需分发。'],
@@ -17,7 +18,13 @@ const zh = {
     sources: { local: '本地文件夹', github: 'GitHub', skills: 'skills.sh', plugin: 'Claude 插件', existing: '已有安装' },
     user: '用户目录',
   },
-  shots: { project: '项目', library: 'Skill', install: '安装' },
+  shots: {
+    title: ['界面克制，', '只留真正需要的。'],
+    lede: '没有市场弹窗、复杂角标和冗余面板，日常工作流只有这三页。',
+    project: '项目',
+    library: 'Skill',
+    install: '安装',
+  },
   drift: {
     title: ['一份源文件，', '所有项目同步。'],
     lede: '修改 Skill 后，引用它的项目随之更新。',
@@ -51,10 +58,35 @@ const zh = {
   open: {
     title: '开源，原生，本地运行。',
     lede: '基于 Rust 与 GPUI 构建，提供桌面应用与命令行。Apache-2.0 协议。',
+    stats: [
+      { value: '11.7 MB', label: 'macOS 安装包' },
+      { value: '~80 MB', label: '日常内存占用' },
+      { value: '0', label: 'WebView 进程' },
+    ],
     star: '在 GitHub 上 Star',
     download: '下载',
   },
   changelog: { title: '更新日志', meta: 'Kitter 更新日志', description: 'Kitter 桌面应用与命令行每个版本的变化。' },
+  downloadPage: {
+    title: '下载 Kitter',
+    metaTitle: '下载 Kitter',
+    metaDescription: '下载 Kitter 桌面应用与独立命令行，支持 macOS、Windows 和 Linux。',
+    subMac: 'macOS 13 及以上',
+    subWindows: 'Windows x64',
+    subLinux: 'Linux x64',
+    cta: '下载桌面版',
+    cliCopy: '复制 CLI 安装命令',
+    cliCopied: '已复制命令',
+    osMac: 'macOS',
+    osWindows: 'Windows',
+    osLinux: 'Linux',
+    archArm: 'Apple Silicon',
+    archIntel: 'Intel',
+    archX64: 'x64',
+    choosePlatform: '选择操作系统与架构',
+    changelogLink: '更新日志',
+    releasesLink: 'GitHub Releases',
+  },
   scopes: { project: '项目', parent: '上级目录', user: '用户级', plugin: '插件' },
 };
 
@@ -69,7 +101,8 @@ const en: Dict = {
   nav: { github: 'GitHub', download: 'Download', switchTo: '中文', switchShort: '中', home: 'Kitter home', theme: 'Toggle dark mode', changelog: 'Changelog' },
   hero: {
     title: ['Agent skills,', 'in one place.'],
-    lede: 'Assign skills per project. See what each agent loads and how many tokens it takes.',
+    lede: 'Assign skills per project. See what each agent loads and what it costs in tokens.',
+    traits: ['Native Rust', 'No WebView or Electron', '12 MB installer', '80 MB memory'],
   },
   flow: {
     title: ['Many sources.', 'Installed where needed.'],
@@ -77,7 +110,13 @@ const en: Dict = {
     sources: { local: 'Local folder', github: 'GitHub', skills: 'skills.sh', plugin: 'Claude plugins', existing: 'Existing installs' },
     user: 'User directory',
   },
-  shots: { project: 'Projects', library: 'Skills', install: 'Install' },
+  shots: {
+    title: ['Calm UI.', 'Nothing extra.'],
+    lede: 'No marketplace clutter or bloated toolbars. Everything fits into three clean views.',
+    project: 'Projects',
+    library: 'Skills',
+    install: 'Install',
+  },
   drift: {
     title: ['One source.', 'Every project in sync.'],
     lede: 'Edit a skill and every project that uses it updates.',
@@ -111,15 +150,40 @@ const en: Dict = {
   open: {
     title: 'Open source. Native. Runs locally.',
     lede: 'Built with Rust and GPUI. Desktop app and CLI. Apache-2.0.',
+    stats: [
+      { value: '11.7 MB', label: 'macOS installer' },
+      { value: '~80 MB', label: 'Everyday memory' },
+      { value: '0', label: 'WebView processes' },
+    ],
     star: 'Star on GitHub',
     download: 'Download',
   },
   changelog: { title: 'Changelog', meta: 'Kitter changelog', description: 'What changed in each release of the Kitter desktop app and CLI.' },
+  downloadPage: {
+    title: 'Download Kitter',
+    metaTitle: 'Download Kitter',
+    metaDescription: 'Download the Kitter desktop app and standalone CLI for macOS, Windows, and Linux.',
+    subMac: 'macOS 13 or later',
+    subWindows: 'Windows x64',
+    subLinux: 'Linux x64',
+    cta: 'Download Desktop',
+    cliCopy: 'Copy CLI install command',
+    cliCopied: 'Copied command',
+    osMac: 'macOS',
+    osWindows: 'Windows',
+    osLinux: 'Linux',
+    archArm: 'Apple Silicon',
+    archIntel: 'Intel',
+    archX64: 'x64',
+    choosePlatform: 'Select platform and architecture',
+    changelogLink: 'Changelog',
+    releasesLink: 'GitHub Releases',
+  },
   scopes: { project: 'Project', parent: 'Parent folders', user: 'User', plugin: 'Plugins' },
 };
 
 export const dicts: Record<Lang, Dict> = { zh, en };
-export type Page = '' | 'changelog';
+export type Page = '' | 'changelog' | 'download';
 export const pathFor = (lang: Lang, page: Page = '') => (lang === 'en' ? '/' : '/zh/') + (page ? `${page}/` : '');
 
 /* Illustrative project for the effective-skills panel. */

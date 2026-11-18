@@ -37,7 +37,11 @@
   --ring: 0 0 0 var(--hairline) var(--line-strong);
   --shadow: var(--ring), 0 24px 48px -28px rgb(20 30 32 / 24%);
   --fill: rgb(21 24 26 / 5%);
+  --field: rgb(21 24 26 / 4%);
+  --hover: rgb(21 24 26 / 6%);
   --wire: rgb(21 24 26 / 17%);
+  --ring-focus: 0 0 0 3px var(--teal-soft);
+  --shadow-3: 0 0 0 var(--hairline) var(--line-strong), 0 2px 6px rgb(20 30 32 / 6%), 0 32px 64px -24px rgb(20 30 32 / 22%);
   --on-ink: #fff;
   --ink-hover: #262a2d;
   --amber: #b57a00;
@@ -68,7 +72,10 @@
   --teal-soft: rgb(106 168 177 / 24%);
   --shadow: var(--ring), 0 24px 48px -28px rgb(0 0 0 / 60%);
   --fill: rgb(232 237 237 / 6%);
+  --field: rgb(232 237 237 / 5%);
+  --hover: rgb(232 237 237 / 8%);
   --wire: rgb(232 237 237 / 16%);
+  --shadow-3: 0 0 0 var(--hairline) var(--line-strong), 0 2px 6px rgb(0 0 0 / 32%), 0 32px 64px -24px rgb(0 0 0 / 72%);
   --on-ink: #111416;
   --ink-hover: #fff;
   --amber: #e3a832;
@@ -207,6 +214,11 @@ button { font: inherit; color: inherit; }
 .btn-sm {
   height: 36px;
   padding: 0 16px;
+}
+
+.btn-lg {
+  height: 50px;
+  padding: 0 28px;
 }
 
 .btn svg { width: 17px; height: 17px; flex: none; }

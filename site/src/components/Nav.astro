@@ -3,7 +3,7 @@ import { Image } from 'astro:assets';
 import icon from '../assets/brand/app-icon.png';
 import Icon from './Icon.astro';
 import { dicts, pathFor, type Lang, type Page } from '../i18n';
-import { repo, download } from '../site';
+import { repo } from '../site';
 
 interface Props { lang: Lang; page?: Page }
 const { lang, page = '' } = Astro.props;
@@ -26,7 +26,7 @@ const other: Lang = lang === 'zh' ? 'en' : 'zh';
         <Icon name="github" size={17} />
         <span class="hide-sm">{t.github}</span>
       </a>
-      <a class="btn btn-primary btn-sm" href={download}>
+      <a class="btn btn-primary btn-sm" href={pathFor(lang, 'download')}>
         <Icon name="download" />
         {t.download}
       </a>
