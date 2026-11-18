@@ -217,9 +217,9 @@ impl KitterApp {
         .on_click(cx.listener(|this, _, _, cx| {
             let zh = crate::i18n::locale_for(this.model.library.config.language) == "zh-CN";
             cx.open_url(if zh {
-                "https://kitter.dev/zh/changelog/"
+                "https://kitter.shens.dev/zh/changelog/"
             } else {
-                "https://kitter.dev/changelog/"
+                "https://kitter.shens.dev/changelog/"
             });
         }));
         kit::card(p).child(
