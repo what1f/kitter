@@ -91,7 +91,7 @@ impl KitterApp {
         {
             self.projects_view.selected_project_agent = None;
         }
-        components::clear_agent_images();
+        components::clear_agent_images(None, cx);
         self.refresh(cx);
         self.notify_dialog(cx);
     }

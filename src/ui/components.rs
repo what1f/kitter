@@ -1,10 +1,104 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 use super::*;
+use crate::agent_plugins::AgentIcon;
 
-type BrandImageCache = HashMap<(crate::agent_plugins::AgentId, bool), Arc<RenderImage>>;
-static BRAND_IMAGES: LazyLock<Mutex<BrandImageCache>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum BrandArtwork {
+    Builtin { path: &'static str, dark: bool },
+    Inline(Arc<[u8]>),
+}
+
+#[derive(Default)]
+struct BrandImages(HashMap<(BrandArtwork, i32), Arc<RenderImage>>);
+
+impl Global for BrandImages {}
+
+fn rasterize_brand_image(
+    renderer: &SvgRenderer,
+    bytes: &[u8],
+    pixels: i32,
+) -> Result<Arc<RenderImage>, ImageCacheError> {
+    let svg = renderer.parse_svg(bytes)?;
+    let side = DevicePixels(pixels);
+    let image = renderer
+        .render_parsed(&svg, SvgSize::Size(size(side, side)))
+        // A very narrow SVG can round down to zero on one axis. Read its
+        // aspect ratio at native scale before fitting it to the icon box.
+        .or_else(|_| renderer.render_parsed(&svg, 2.0))?;
+    let Size { width, height } = image.size(0);
+    if width <= side && height <= side {
+        return Ok(image);
+    }
+    drop(image);
+    let longest = f64::from(i32::from(width.max(height)));
+    let fit = |dimension| {
+        DevicePixels((f64::from(i32::from(dimension)) * f64::from(pixels) / longest).round() as i32)
+            .max(DevicePixels(1))
+    };
+    Ok(renderer.render_parsed(&svg, SvgSize::ExactSize(size(fit(width), fit(height))))?)
+}
+
+pub(super) fn agent_mark(icon: &AgentIcon, name: &str, size: f32, dark: bool) -> AnyElement {
+    let (artwork, size) = match icon {
+        AgentIcon::Builtin(path) => (
+            BrandArtwork::Builtin { path, dark },
+            KitterApp::brand_icon_size(path, size),
+        ),
+        AgentIcon::Inline {
+            light,
+            dark: variant,
+        } => (
+            BrandArtwork::Inline(
+                if dark {
+                    variant.as_ref().unwrap_or(light)
+                } else {
+                    light
+                }
+                .clone(),
+            ),
+            size,
+        ),
+        AgentIcon::Monogram => {
+            return div()
+                .child(name.chars().next().unwrap_or_default().to_string())
+                .into_any_element();
+        }
+    };
+    img(ImageSource::Custom(Arc::new(move |window, cx| {
+        let pixels = (size * window.scale_factor() * SMOOTH_SVG_SCALE_FACTOR)
+            .ceil()
+            .max(1.) as i32;
+        let key = (artwork.clone(), pixels);
+        if let Some(image) = cx
+            .try_global::<BrandImages>()
+            .and_then(|images| images.0.get(&key))
+        {
+            return Some(Ok(image.clone()));
+        }
+        let bytes = match &artwork {
+            BrandArtwork::Inline(bytes) => std::borrow::Cow::Borrowed(bytes.as_ref()),
+            BrandArtwork::Builtin { path, dark } => {
+                let assets = cx.asset_source();
+                let dark_path = format!("{}.dark.svg", path.trim_end_matches(".svg"));
+                dark.then(|| assets.load(&dark_path).ok().flatten())
+                    .flatten()
+                    .or_else(|| assets.load(path).ok().flatten())?
+            }
+        };
+        let image = rasterize_brand_image(&cx.svg_renderer(), &bytes, pixels);
+        if let Ok(image) = &image {
+            cx.default_global::<BrandImages>()
+                .0
+                .insert(key, image.clone());
+        }
+        Some(image)
+    })))
+    .size(px(size))
+    .flex_none()
+    .into_any_element()
+}
+
 /// Rasterised coloured theme icons by file.
 static COLOR_ICONS: LazyLock<Mutex<HashMap<PathBuf, Arc<RenderImage>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -141,57 +235,7 @@ impl KitterApp {
         size: f32,
         dark: bool,
     ) -> AnyElement {
-        use crate::agent_plugins::AgentIcon;
-        let (path, inline, size) = match &agent.icon {
-            AgentIcon::Builtin(path) => (Some(*path), None, Self::brand_icon_size(path, size)),
-            AgentIcon::Inline {
-                light,
-                dark: dark_svg,
-            } => (
-                None,
-                Some(
-                    if dark {
-                        dark_svg.as_ref().unwrap_or(light)
-                    } else {
-                        light
-                    }
-                    .clone(),
-                ),
-                size,
-            ),
-            AgentIcon::Monogram => {
-                return div()
-                    .child(agent.name.chars().next().unwrap_or_default().to_string())
-                    .into_any_element();
-            }
-        };
-        let key = (agent.id.clone(), dark);
-        img(ImageSource::Custom(Arc::new(move |_, cx| {
-            let mut cache = BRAND_IMAGES.lock().unwrap();
-            if let Some(image) = cache.get(&key) {
-                return Some(Ok(image.clone()));
-            }
-            let bytes = if let Some(bytes) = &inline {
-                std::borrow::Cow::Borrowed(bytes.as_ref())
-            } else {
-                let path = path?;
-                let dark_path = format!("{}.dark.svg", path.trim_end_matches(".svg"));
-                dark.then(|| cx.asset_source().load(&dark_path).ok().flatten())
-                    .flatten()
-                    .or_else(|| cx.asset_source().load(path).ok().flatten())?
-            };
-            let image = cx
-                .svg_renderer()
-                .render_single_frame(bytes.as_ref(), 2.0)
-                .map_err(ImageCacheError::from);
-            if let Ok(image) = &image {
-                cache.insert(key.clone(), image.clone());
-            }
-            Some(image)
-        })))
-        .size(px(size))
-        .flex_none()
-        .into_any_element()
+        agent_mark(&agent.icon, &agent.name, size, dark)
     }
 
     pub(super) fn brand_icon_size(path: &'static str, base: f32) -> f32 {
@@ -856,9 +900,58 @@ impl KitterApp {
     }
 }
 
-/// Reloaded definitions may contain different artwork for an existing Agent id.
-pub(super) fn clear_agent_images() {
-    BRAND_IMAGES.lock().unwrap().clear();
+/// Discard old artwork after an Agent or theme reload.
+pub(super) fn clear_agent_images(mut window: Option<&mut Window>, cx: &mut App) {
+    if !cx.has_global::<BrandImages>() {
+        return;
+    }
+    let images = std::mem::take(&mut cx.global_mut::<BrandImages>().0);
+    for image in images.into_values() {
+        cx.drop_image(image, window.as_deref_mut());
+    }
+}
+
+#[cfg(test)]
+mod brand_image_tests {
+    use std::sync::Arc;
+
+    use gpui::{DevicePixels, SvgRenderer, size};
+
+    use super::rasterize_brand_image;
+
+    #[test]
+    fn brand_images_fit_the_icon_box_at_device_resolution() {
+        let renderer = SvgRenderer::new(Arc::new(crate::assets::Assets));
+        let cases: [(&[u8], i32, i32); 4] = [
+            (
+                include_bytes!("../../assets/icons/provider-droid.svg"),
+                72,
+                72,
+            ),
+            (
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 20"><rect width="80" height="20"/></svg>"#,
+                72,
+                18,
+            ),
+            (
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 80"><rect width="20" height="80"/></svg>"#,
+                18,
+                72,
+            ),
+            (
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 1"><rect width="200" height="1"/></svg>"#,
+                72,
+                1,
+            ),
+        ];
+        for (svg, width, height) in cases {
+            let image = rasterize_brand_image(&renderer, svg, 72).unwrap();
+            assert_eq!(
+                image.size(0),
+                size(DevicePixels(width), DevicePixels(height))
+            );
+        }
+    }
 }
 
 impl KitterApp {

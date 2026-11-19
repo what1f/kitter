@@ -327,12 +327,13 @@ fn load_fonts(files: &[PathBuf], cx: &App) {
 pub(super) fn apply_component_theme(
     mode: ComponentThemeMode,
     theme_id: &str,
-    window: Option<&mut Window>,
+    mut window: Option<&mut Window>,
     cx: &mut App,
 ) {
     let (active, fonts) = theme_file::resolve(theme_id);
     load_fonts(&fonts, cx);
     super::components::clear_color_icons();
+    super::components::clear_agent_images(window.as_deref_mut(), cx);
     if let Ok(mut slot) = ACTIVE.write() {
         *slot = active;
     }

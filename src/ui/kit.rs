@@ -1214,49 +1214,6 @@ pub(super) fn agent_icon_avatar(
     icon: &crate::agent_plugins::AgentIcon,
     name: &str,
 ) -> Div {
-    use crate::agent_plugins::AgentIcon;
-    let mark = match icon {
-        AgentIcon::Monogram => div()
-            .child(name.chars().next().unwrap_or_default().to_string())
-            .into_any_element(),
-        AgentIcon::Builtin(path) => {
-            let path = *path;
-            let dark = p.dark;
-            img(ImageSource::Custom(Arc::new(move |_, cx| {
-                let dark_path = format!("{}.dark.svg", path.trim_end_matches(".svg"));
-                let bytes = dark
-                    .then(|| cx.asset_source().load(&dark_path).ok().flatten())
-                    .flatten()
-                    .or_else(|| cx.asset_source().load(path).ok().flatten())?;
-                Some(
-                    cx.svg_renderer()
-                        .render_single_frame(bytes.as_ref(), 2.0)
-                        .map_err(ImageCacheError::from),
-                )
-            })))
-            .size(px(KitterApp::brand_icon_size(path, icon_md())))
-            .flex_none()
-            .into_any_element()
-        }
-        AgentIcon::Inline { light, dark } => {
-            let bytes = if p.dark {
-                dark.as_ref().unwrap_or(light)
-            } else {
-                light
-            }
-            .clone();
-            img(ImageSource::Custom(Arc::new(move |_, cx| {
-                Some(
-                    cx.svg_renderer()
-                        .render_single_frame(bytes.as_ref(), 2.0)
-                        .map_err(ImageCacheError::from),
-                )
-            })))
-            .size(px(icon_md()))
-            .flex_none()
-            .into_any_element()
-        }
-    };
     div()
         .size(px(avatar_size()))
         .flex_none()
@@ -1266,5 +1223,5 @@ pub(super) fn agent_icon_avatar(
         .flex()
         .items_center()
         .justify_center()
-        .child(mark)
+        .child(super::components::agent_mark(icon, name, icon_md(), p.dark))
 }
