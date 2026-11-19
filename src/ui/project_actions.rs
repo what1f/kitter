@@ -26,6 +26,7 @@ impl KitterApp {
                     }
                     this.model.library.config.remember_project(path);
                     let _ = this.model.library.save();
+                    this.model.skills = this.model.library.list().unwrap_or_default();
                     if this.install_flow.modal {
                         this.install_flow.global =
                             dirs::home_dir().as_ref() == this.projects_view.open_project.as_ref();

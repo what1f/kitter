@@ -324,10 +324,15 @@ impl SkillLibrary {
 
     pub fn list(&self) -> Result<Vec<SkillSummary>> {
         let mut result = vec![];
+        let home = dirs::home_dir().map(|dir| dunce::canonicalize(&dir).unwrap_or(dir));
         let installed = self
             .config
             .recent_projects
             .iter()
+            .filter(|project| {
+                let canonical = dunce::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+                home.as_ref() != Some(&canonical)
+            })
             .map(|project| crate::project::installed_sources(project))
             .collect::<Vec<_>>();
         for entry in fs::read_dir(&self.config.library_dir)? {

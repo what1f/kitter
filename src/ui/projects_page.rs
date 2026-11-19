@@ -587,6 +587,7 @@ impl KitterApp {
                                     this.projects_view.batch_filter = None;
                                 }
                                 let _ = this.model.library.save();
+                                this.model.skills = this.model.library.list().unwrap_or_default();
                                 this.sync_project_select(window, cx);
                                 cx.notify();
                             });

@@ -179,7 +179,9 @@ pub(super) fn icon_trigger(
     path: &'static str,
     label: impl Into<SharedString>,
 ) -> gpui_base::Button {
+    let (id, selector) = element_id(id);
     gpui_base::Button::new(id)
+        .debug_selector(|| selector)
         .accessibility_label(label.into())
         .size(px(h_sm()))
         .flex_none()

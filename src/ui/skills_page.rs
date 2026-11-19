@@ -57,6 +57,32 @@ fn installable_skills_by_group(
     grouped
 }
 
+fn install_filter_label(filter: SkillInstallFilter) -> String {
+    match filter {
+        SkillInstallFilter::Installed => t!("common.installed"),
+        SkillInstallFilter::Global => t!("skills.installed_globally"),
+        SkillInstallFilter::Projects => t!("skills.filter_projects"),
+        SkillInstallFilter::Uninstalled => t!("skills.uninstalled"),
+    }
+    .to_string()
+}
+
+fn skill_matches_install_filter(
+    skill: &SkillSummary,
+    filter: SkillInstallFilter,
+    home_snapshot: Option<&ProjectSnapshot>,
+) -> bool {
+    let global =
+        home_snapshot.is_some_and(|snapshot| !snapshot.installations_for(skill).is_empty());
+    let projects = skill.installed_projects > 0;
+    match filter {
+        SkillInstallFilter::Installed => global || projects,
+        SkillInstallFilter::Global => global,
+        SkillInstallFilter::Projects => projects,
+        SkillInstallFilter::Uninstalled => !global && !projects,
+    }
+}
+
 impl KitterApp {
     pub(super) fn skill_list_row(
         &self,
@@ -724,126 +750,256 @@ impl KitterApp {
             )
     }
 
-    /// Row above a list showing the active tag filter. Hidden until the
-    /// scope has tags, since the menu would only offer "All".
-    pub(super) fn tag_filter_bar(&self, scope: TagScope, cx: &mut Context<Self>) -> Option<Div> {
-        let tags = self.tags_for(scope);
-        if tags.tags().is_empty() {
+    fn set_skill_install_filter(
+        &mut self,
+        filter: Option<SkillInstallFilter>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.skills_view.install_filter != filter {
+            self.skills_view.install_filter = filter;
+            self.skills_view.filter_collapsed_groups.1.clear();
+        }
+        cx.notify();
+    }
+
+    fn set_skill_tag_filter(&mut self, tag: Option<TagId>, cx: &mut Context<Self>) {
+        if self.tags_flow.selected_skill_filter != tag {
+            self.tags_flow.selected_skill_filter = tag;
+            self.skills_view.filter_collapsed_groups.1.clear();
+        }
+        cx.notify();
+    }
+
+    /// Row below the search bar showing active install status / tag filters.
+    fn skill_filter_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let install_filter = self.skills_view.install_filter;
+        let tag_filter = self.tags_flow.selected_skill_filter.and_then(|tag| {
+            self.tags_flow
+                .skills
+                .path(tag)
+                .map(|path| format!("#{path}"))
+        });
+        if install_filter.is_none() && tag_filter.is_none() {
             return None;
         }
         let p = self.palette();
-        let label = self
-            .tag_filter_for(scope)
-            .and_then(|tag| tags.path(tag))
-            .map(|path| format!("#{path}"))
-            .unwrap_or_else(|| match scope {
-                TagScope::Skills => t!("common.all_skills").to_string(),
-            });
+        let mut chips = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .flex_wrap();
+        if let Some(status) = install_filter {
+            chips = chips.child(
+                kit::chip(p)
+                    .id("skill-install-filter-chip")
+                    .debug_selector(|| "skill-install-filter-chip".into())
+                    .cursor_pointer()
+                    .hover(move |chip| chip.bg(p.hover).text_color(p.text))
+                    .child(install_filter_label(status))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_skill_install_filter(None, cx);
+                    })),
+            );
+        }
+        if let Some(tag_path) = tag_filter {
+            chips = chips.child(
+                kit::chip(p)
+                    .id("skill-tag-filter-chip")
+                    .cursor_pointer()
+                    .font_family(mono())
+                    .hover(move |chip| chip.bg(p.hover).text_color(p.text))
+                    .child(tag_path)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_skill_tag_filter(None, cx);
+                    })),
+            );
+        }
         Some(
             div()
-                .pl(px(16.))
+                .pl(px(12.))
                 .pr(px(12.))
-                .pb(px(4.))
+                .pb(px(6.))
                 .flex()
                 .items_center()
-                .text_size(px(fs_small()))
-                .text_color(p.muted)
-                .child(div().min_w_0().flex_1().truncate().child(label))
-                .child(self.tag_filter_control(scope, cx)),
+                .gap(px(6.))
+                .child(chips)
+                .child(
+                    kit::icon_button(
+                        p,
+                        "clear-skill-filters",
+                        "icons/x.svg",
+                        kit::IconKind::Ghost,
+                        kit::Size::Sm,
+                    )
+                    .tooltip(|window, cx| {
+                        Tooltip::new(t!("skills.clear_filter").to_string()).build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_skill_install_filter(None, cx);
+                        this.set_skill_tag_filter(None, cx);
+                    })),
+                ),
         )
     }
 
-    pub(super) fn tag_filter_control(&self, scope: TagScope, cx: &mut Context<Self>) -> Popover {
+    fn skill_filter_control(&self, cx: &mut Context<Self>) -> Popover {
         let p = self.palette();
-        let selected = self.tag_filter_for(scope);
-        let tag_state = self.tags_for(scope);
-        let tags = tag_state
+        let selected_install = self.skills_view.install_filter;
+        let selected_tag = self.tags_flow.selected_skill_filter;
+        let tags = self
+            .tags_flow
+            .skills
             .tags()
             .iter()
             .map(|tag| (tag.id, tag.name.clone(), tag.parent))
             .collect::<Vec<_>>();
-        let scope_prefix = match scope {
-            TagScope::Skills => "skill",
-        };
-        let all_label = match scope {
-            TagScope::Skills => t!("common.all_skills").to_string(),
-        };
+        let filter_label = t!("skills.filter").to_string();
+        let status_label = t!("skills.install_status").to_string();
+        let all_status_label = t!("skills.filter_all_status").to_string();
+        let tag_label = t!("common.tags").to_string();
+        let all_tags_label = t!("skills.all_tags").to_string();
+        let status_choices = [
+            (
+                "skill-install-filter-installed",
+                SkillInstallFilter::Installed,
+                install_filter_label(SkillInstallFilter::Installed),
+            ),
+            (
+                "skill-install-filter-global",
+                SkillInstallFilter::Global,
+                install_filter_label(SkillInstallFilter::Global),
+            ),
+            (
+                "skill-install-filter-projects",
+                SkillInstallFilter::Projects,
+                install_filter_label(SkillInstallFilter::Projects),
+            ),
+            (
+                "skill-install-filter-uninstalled",
+                SkillInstallFilter::Uninstalled,
+                install_filter_label(SkillInstallFilter::Uninstalled),
+            ),
+        ];
         let app = cx.entity().downgrade();
-        Popover::new(ElementId::Name(
-            format!("{scope_prefix}-tag-filter-menu").into(),
-        ))
-        .appearance(false)
-        .anchor(Anchor::TopRight)
-        .trigger(
-            kit::icon_trigger(
-                p,
-                ElementId::Name(format!("{scope_prefix}-tag-filter-trigger").into()),
-                "icons/hash.svg",
-                t!("common.tags").to_string(),
-            )
-            .selected_fill(p, selected.is_some()),
-        )
-        .content(move |_, _, popover_cx| {
-            let mut menu = kit::menu(p).w(px(220.));
-            let all_app = app.clone();
-            menu = menu.child(
-                kit::menu_item(
+        Popover::new("skill-filter-menu")
+            .appearance(false)
+            .anchor(Anchor::TopRight)
+            .trigger(
+                kit::icon_trigger(
                     p,
-                    ElementId::Name(format!("{scope_prefix}-tag-filter-all").into()),
-                    all_label.clone(),
-                    selected.is_none(),
+                    "skill-filter-trigger",
+                    "icons/list-filter.svg",
+                    filter_label.clone(),
                 )
-                .on_click(popover_cx.listener(move |_, _, _, cx| {
-                    let _ = all_app.update(cx, |this, cx| {
-                        this.set_tag_filter(scope, None);
-                        cx.notify();
-                    });
-                    cx.emit(DismissEvent);
-                })),
-            );
-            for (id, name, _parent) in tags.iter().filter(|tag| tag.2.is_none()) {
-                let root_app = app.clone();
-                let root_id = *id;
+                .selected_fill(p, selected_install.is_some() || selected_tag.is_some())
+                .tooltip(move |window, cx| Tooltip::new(filter_label.clone()).build(window, cx)),
+            )
+            .content(move |_, _, popover_cx| {
+                let mut menu = kit::menu(p)
+                    .id("skill-filter-scroll")
+                    .w(px(220.))
+                    .max_h(px(380.))
+                    .overflow_y_scroll()
+                    .child(kit::menu_label(p, status_label.clone()));
+                let all_status_app = app.clone();
                 menu = menu.child(
                     kit::menu_item(
                         p,
-                        ElementId::Name(format!("{scope_prefix}-tag-filter-{id}").into()),
-                        format!("#{name}"),
-                        selected == Some(*id),
+                        "skill-install-filter-all",
+                        all_status_label.clone(),
+                        selected_install.is_none(),
                     )
                     .on_click(popover_cx.listener(move |_, _, _, cx| {
-                        let _ = root_app.update(cx, |this, cx| {
-                            this.set_tag_filter(scope, Some(root_id));
-                            cx.notify();
+                        let _ = all_status_app.update(cx, |this, cx| {
+                            this.set_skill_install_filter(None, cx);
                         });
                         cx.emit(DismissEvent);
                     })),
                 );
-                for (child_id, child_name, _) in tags.iter().filter(|tag| tag.2 == Some(*id)) {
-                    let child_app = app.clone();
-                    let child_id = *child_id;
+                for (id, status, label) in &status_choices {
+                    let status_app = app.clone();
+                    let status = *status;
                     menu = menu.child(
-                        kit::menu_item(
-                            p,
-                            ElementId::Name(format!("{scope_prefix}-tag-filter-{child_id}").into()),
-                            format!("#{child_name}"),
-                            selected == Some(child_id),
-                        )
-                        .pl(px(24.))
-                        .on_click(popover_cx.listener(
-                            move |_, _, _, cx| {
-                                let _ = child_app.update(cx, |this, cx| {
-                                    this.set_tag_filter(scope, Some(child_id));
-                                    cx.notify();
+                        kit::menu_item(p, *id, label.clone(), selected_install == Some(status))
+                            .on_click(popover_cx.listener(move |_, _, _, cx| {
+                                let _ = status_app.update(cx, |this, cx| {
+                                    this.set_skill_install_filter(Some(status), cx);
                                 });
                                 cx.emit(DismissEvent);
-                            },
-                        )),
+                            })),
                     );
                 }
-            }
-            menu
-        })
+                if !tags.is_empty() {
+                    let all_tags_app = app.clone();
+                    menu = menu
+                        .child(kit::menu_separator(p))
+                        .child(kit::menu_label(p, tag_label.clone()))
+                        .child(
+                            kit::menu_item(
+                                p,
+                                "skill-tag-filter-all",
+                                all_tags_label.clone(),
+                                selected_tag.is_none(),
+                            )
+                            .on_click(popover_cx.listener(
+                                move |_, _, _, cx| {
+                                    let _ = all_tags_app.update(cx, |this, cx| {
+                                        this.set_skill_tag_filter(None, cx);
+                                    });
+                                    cx.emit(DismissEvent);
+                                },
+                            )),
+                        );
+                    for (id, name, _parent) in tags.iter().filter(|tag| tag.2.is_none()) {
+                        let root_app = app.clone();
+                        let root_id = *id;
+                        menu = menu.child(
+                            kit::menu_item(
+                                p,
+                                ElementId::Name(format!("skill-tag-filter-{id}").into()),
+                                format!("#{name}"),
+                                selected_tag == Some(*id),
+                            )
+                            .on_click(popover_cx.listener(
+                                move |_, _, _, cx| {
+                                    let _ = root_app.update(cx, |this, cx| {
+                                        this.set_skill_tag_filter(Some(root_id), cx);
+                                    });
+                                    cx.emit(DismissEvent);
+                                },
+                            )),
+                        );
+                        for (child_id, child_name, _) in
+                            tags.iter().filter(|tag| tag.2 == Some(*id))
+                        {
+                            let child_app = app.clone();
+                            let child_id = *child_id;
+                            menu = menu.child(
+                                kit::menu_item(
+                                    p,
+                                    ElementId::Name(
+                                        format!("skill-tag-filter-{child_id}").into(),
+                                    ),
+                                    format!("#{child_name}"),
+                                    selected_tag == Some(child_id),
+                                )
+                                .pl(px(24.))
+                                .on_click(popover_cx.listener(
+                                    move |_, _, _, cx| {
+                                        let _ = child_app.update(cx, |this, cx| {
+                                            this.set_skill_tag_filter(Some(child_id), cx);
+                                        });
+                                        cx.emit(DismissEvent);
+                                    },
+                                )),
+                            );
+                        }
+                    }
+                }
+                menu
+            })
     }
 
     fn skill_group_row(
@@ -1170,7 +1326,7 @@ impl KitterApp {
         Arc::clone(&previous)
     }
 
-    /// `None` when the list is unfiltered; otherwise identifies the current search and tag filter.
+    /// `None` when the list is unfiltered; otherwise identifies the current search, install, and tag filter.
     fn skill_filter_key(&self, cx: &App) -> Option<String> {
         let query = self
             .skills_view
@@ -1180,7 +1336,9 @@ impl KitterApp {
             .trim()
             .to_lowercase();
         let tag = self.tags_flow.selected_skill_filter;
-        (!query.is_empty() || tag.is_some()).then(|| format!("{query}\0{tag:?}"))
+        let install = self.skills_view.install_filter;
+        (!query.is_empty() || tag.is_some() || install.is_some())
+            .then(|| format!("{query}\0{tag:?}\0{install:?}"))
     }
 
     /// Filtered lists start fully expanded so matches are never hidden, but groups can still be
@@ -1227,6 +1385,11 @@ impl KitterApp {
             .value()
             .trim()
             .to_lowercase();
+        let home_snapshot = self
+            .skills_view
+            .install_filter
+            .and_then(|_| dirs::home_dir())
+            .and_then(|home| self.project_snapshot(&home, cx));
         let visible_skills = self
             .model
             .skills
@@ -1238,11 +1401,16 @@ impl KitterApp {
                         .skills
                         .matches_filter(skill_storage_name(skill), tag)
                 });
-                matches_query && matches_tag
+                let matches_install = self.skills_view.install_filter.is_none_or(|filter| {
+                    skill_matches_install_filter(skill, filter, home_snapshot.as_deref())
+                });
+                matches_query && matches_tag && matches_install
             })
             .collect::<Vec<_>>();
         let visible_count = visible_skills.len();
-        let filtered = !query.is_empty() || self.tags_flow.selected_skill_filter.is_some();
+        let filtered = !query.is_empty()
+            || self.tags_flow.selected_skill_filter.is_some()
+            || self.skills_view.install_filter.is_some();
         let filter_key = self.skill_filter_key(cx);
         let configured_groups = self.model.library.groups();
         let group_ids = configured_groups
@@ -1346,9 +1514,18 @@ impl KitterApp {
                 div()
                     .px(px(12.))
                     .py(px(8.))
-                    .child(kit::search_input(p, &self.skills_view.skill_search).small()),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(kit::search_input(p, &self.skills_view.skill_search).small()),
+                    )
+                    .child(self.skill_filter_control(cx)),
             )
-            .children(self.tag_filter_bar(TagScope::Skills, cx))
+            .children(self.skill_filter_bar(cx))
             .when(self.skills_view.selection.is_multiple(), |list| {
                 let visible_selection_order = visible_selection_order.clone();
                 list.child(
@@ -1550,8 +1727,7 @@ impl KitterApp {
                     .hover(move |label| label.bg(p.hover).text_color(p.text))
                     .child(format!("#{path}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tags_flow.selected_skill_filter = Some(tag_id);
-                        cx.notify();
+                        this.set_skill_tag_filter(Some(tag_id), cx);
                     })),
             );
         }

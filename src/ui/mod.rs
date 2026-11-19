@@ -443,6 +443,14 @@ enum ProjectSkillFilter {
     Tag(TagId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SkillInstallFilter {
+    Installed,
+    Global,
+    Projects,
+    Uninstalled,
+}
+
 #[derive(Clone)]
 struct ContentSnapshot {
     skill: String,
@@ -841,6 +849,7 @@ impl KitterApp {
                 selection: SkillSelection::new(selected),
                 selected_file: PathBuf::from("SKILL.md"),
                 skill_search,
+                install_filter: None,
                 content_snapshot: RefCell::new(None),
                 content_scroll: ScrollHandle::new(),
                 content_tree_scroll: ScrollHandle::new(),
@@ -3098,6 +3107,147 @@ mod e2e_tests {
                 "v2\n"
             );
         });
+    }
+
+    #[test]
+    fn skill_install_filter_filters_library_by_status_and_tag() {
+        let _locale_guard = LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        use gpui::VisualTestContext;
+        let mut cx = TestAppContext::single();
+        init(&mut cx);
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("kitter-data");
+        let source = temp.path().join("skills");
+        let project = temp.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+
+        for name in [
+            "fixture-filter-global",
+            "fixture-filter-project",
+            "fixture-filter-uninstalled",
+        ] {
+            fs::create_dir_all(source.join(name)).unwrap();
+            fs::write(
+                source.join(name).join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Fixture\n---\n"),
+            )
+            .unwrap();
+        }
+
+        let (app, cx) = cx.add_window_view({
+            let data_dir = data_dir.clone();
+            move |window, cx| KitterApp::new_in(data_dir, window, cx)
+        });
+        let home = dirs::home_dir();
+        app.update(cx, |app, cx| {
+            for name in [
+                "fixture-filter-global",
+                "fixture-filter-project",
+                "fixture-filter-uninstalled",
+            ] {
+                app.model
+                    .library
+                    .import(
+                        &source.join(name),
+                        crate::SkillRecord {
+                            name: name.into(),
+                            storage_name: String::new(),
+                            description: "Fixture".into(),
+                            custom_description: None,
+                            origin: crate::SkillOrigin::Unknown,
+                            update_available: false,
+                            group_id: None,
+                            last_operated_at: 0,
+                        },
+                    )
+                    .unwrap();
+            }
+            let target = crate::InstallTarget::universal();
+            let library_dir = app.model.library.config.library_dir.clone();
+            crate::project::install(&project, &library_dir, "fixture-filter-project", &[target])
+                .unwrap();
+            app.model.library.config.touch_project(&project);
+            app.model.library.save().unwrap();
+            let tag = app.tags_flow.skills.add("web", None).unwrap();
+            app.tags_flow
+                .skills
+                .toggle_assignment("fixture-filter-project", tag);
+            app.refresh(cx);
+            if let Some(home) = home.clone() {
+                let global_source = app
+                    .model
+                    .library
+                    .config
+                    .library_dir
+                    .join("fixture-filter-global");
+                let snapshot = super::ProjectSnapshot::new(
+                    vec![crate::ProjectSkill {
+                        name: "fixture-filter-global".into(),
+                        installations: vec![crate::ProjectSkillInstallation {
+                            target: crate::InstallTarget::universal(),
+                            path: global_source,
+                            managed: true,
+                        }],
+                    }],
+                    &app.model.skills,
+                );
+                app.projects_view
+                    .project_snapshots
+                    .borrow_mut()
+                    .insert(home, std::sync::Arc::new(snapshot));
+            }
+        });
+        let click = |cx: &mut VisualTestContext, selector: &'static str| {
+            cx.refresh().unwrap();
+            cx.run_until_parked();
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} should be rendered"));
+            cx.simulate_click(bounds.center(), Modifiers::none());
+            cx.run_until_parked();
+            cx.refresh().unwrap();
+            cx.run_until_parked();
+        };
+
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("skill-fixture-filter-uninstalled").is_some());
+
+        click(cx, "skill-filter-trigger");
+        click(cx, "skill-install-filter-projects");
+        assert!(cx.debug_bounds("skill-fixture-filter-project").is_some());
+        assert!(cx.debug_bounds("skill-fixture-filter-uninstalled").is_none());
+        assert!(cx.debug_bounds("skill-install-filter-chip").is_some());
+
+        click(cx, "skill-filter-trigger");
+        click(cx, "skill-install-filter-uninstalled");
+        assert!(cx.debug_bounds("skill-fixture-filter-uninstalled").is_some());
+        assert!(cx.debug_bounds("skill-fixture-filter-project").is_none());
+
+        if home.is_some() {
+            click(cx, "skill-filter-trigger");
+            click(cx, "skill-install-filter-global");
+            assert!(cx.debug_bounds("skill-fixture-filter-global").is_some());
+            assert!(cx.debug_bounds("skill-fixture-filter-project").is_none());
+
+            click(cx, "skill-filter-trigger");
+            click(cx, "skill-install-filter-installed");
+            assert!(cx.debug_bounds("skill-fixture-filter-global").is_some());
+            assert!(cx.debug_bounds("skill-fixture-filter-project").is_some());
+            assert!(cx.debug_bounds("skill-fixture-filter-uninstalled").is_none());
+
+            click(cx, "skill-filter-trigger");
+            click(cx, "skill-tag-filter-1");
+            assert!(cx.debug_bounds("skill-fixture-filter-global").is_none());
+            assert!(cx.debug_bounds("skill-fixture-filter-project").is_some());
+        }
+
+        click(cx, "clear-skill-filters");
+        assert!(cx.debug_bounds("skill-fixture-filter-project").is_some());
+        assert!(cx.debug_bounds("skill-fixture-filter-uninstalled").is_some());
+        assert!(cx.debug_bounds("skill-install-filter-chip").is_none());
     }
 }
 

@@ -23,9 +23,9 @@ use crate::{
 use super::{
     AddKind, AddTask, ContentSnapshot, ContextEstimateCache, DeleteConfirmation, DialogBody,
     GroupDragScope, GroupEdit, Page, PageBody, PresetConfirmation, PresetEdit, PresetTab,
-    ProjectChoice, ProjectSkillFilter, ProjectSkillsTab, SourceChoice, SpinnerView,
-    TagAssignmentTarget, TagDropPosition, TagDropTarget, TagEdit, TagId, TagScope, adoption_list,
-    effective_skills::AgentId, skill_selection::SkillSelection,
+    ProjectChoice, ProjectSkillFilter, ProjectSkillsTab, SkillInstallFilter, SourceChoice,
+    SpinnerView, TagAssignmentTarget, TagDropPosition, TagDropTarget, TagEdit, TagId, TagScope,
+    adoption_list, effective_skills::AgentId, skill_selection::SkillSelection,
 };
 
 pub(super) struct AppModel {
@@ -78,6 +78,7 @@ pub(super) struct SkillsState {
     pub selection: SkillSelection,
     pub selected_file: PathBuf,
     pub skill_search: Entity<InputState>,
+    pub install_filter: Option<SkillInstallFilter>,
     pub content_snapshot: RefCell<Option<ContentSnapshot>>,
     pub content_scroll: ScrollHandle,
     pub content_tree_scroll: ScrollHandle,
