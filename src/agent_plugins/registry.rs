@@ -61,6 +61,7 @@ pub struct AgentDef {
     pub icon: AgentIcon,
     pub global_only: bool,
     pub install: Option<InstallDef>,
+    pub instructions: Option<InstructionsDef>,
     pub skills: Option<SkillsSpec>,
     pub origin: PluginOrigin,
     pub source: PluginSource,
@@ -80,6 +81,11 @@ pub enum AgentIcon {
 pub struct InstallDef {
     pub project: PathValue,
     pub global: PathValue,
+}
+
+#[derive(Clone)]
+pub struct InstructionsDef {
+    pub global: Option<PathValue>,
 }
 
 #[derive(Clone)]
@@ -129,6 +135,12 @@ impl AgentDef {
                     PathTemplate::Template(s) => PathValue::Template(s),
                     PathTemplate::Hook(hook) => PathValue::Hook(hook),
                 },
+            }),
+            instructions: spec.instructions.map(|instructions| InstructionsDef {
+                global: instructions.global.map(|global| match global {
+                    PathTemplate::Template(s) => PathValue::Template(s),
+                    PathTemplate::Hook(hook) => PathValue::Hook(hook),
+                }),
             }),
             skills: spec.skills,
             origin,
@@ -361,7 +373,13 @@ impl AgentRegistry {
             .chain(
                 self.agents
                     .iter()
-                    .filter(|agent| agent.install.is_some())
+                    .filter(|agent| {
+                        agent.install.is_some()
+                            || agent
+                                .instructions
+                                .as_ref()
+                                .is_some_and(|instructions| instructions.global.is_some())
+                    })
                     .map(|agent| InstallTarget::from(agent.id.as_str())),
             )
             .collect()
@@ -388,7 +406,16 @@ impl AgentDef {
 
     pub fn global_dir(&self, home: &Path) -> Option<PathBuf> {
         let install = self.install.as_ref()?;
-        Some(match &install.global {
+        self.resolve_global_path(&install.global, home)
+    }
+
+    pub fn global_instructions_file(&self, home: &Path) -> Option<PathBuf> {
+        let global = self.instructions.as_ref()?.global.as_ref()?;
+        self.resolve_global_path(global, home)
+    }
+
+    fn resolve_global_path(&self, value: &PathValue, home: &Path) -> Option<PathBuf> {
+        Some(match value {
             PathValue::Template(template) => expand_path(template, home, home),
             PathValue::Hook(hook) => {
                 let mut host = JsHost::new(HostContext {
@@ -398,7 +425,8 @@ impl AgentDef {
                     is_global: true,
                 });
                 let value = host.call(&self.source, hook, None).ok()?;
-                PathBuf::from(value.as_str()?)
+                let path = PathBuf::from(value.as_str()?);
+                return path.is_absolute().then_some(path);
             }
         })
     }
@@ -434,6 +462,14 @@ impl InstallTarget {
         }
         let agent = AgentRegistry::global().agent(self.as_str())?;
         agent.global_dir(home)
+    }
+
+    pub fn global_instructions_file(&self, home: &Path) -> Option<PathBuf> {
+        if self.is_universal() {
+            return None;
+        }
+        let agent = AgentRegistry::global().agent(self.as_str())?;
+        agent.global_instructions_file(home)
     }
 }
 

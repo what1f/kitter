@@ -9,6 +9,9 @@ export default defineAgent({
     project: ".factory/skills",
     global: "~/.factory/skills",
   },
+  instructions: {
+    global: "~/.factory/AGENTS.md",
+  },
   skills: standard.skills({
     project: [".factory/skills", ".agents/skills", ".agent/skills"],
     user: ["~/.factory/skills", "~/.agents/skills", "~/.agent/skills"],

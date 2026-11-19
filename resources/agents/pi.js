@@ -9,6 +9,9 @@ export default defineAgent({
     project: ".pi/skills",
     global: "${env:PI_CODING_AGENT_DIR:-~/.pi/agent}/skills",
   },
+  instructions: {
+    global: "${env:PI_CODING_AGENT_DIR:-~/.pi/agent}/AGENTS.md",
+  },
   skills: standard.skills({
     roots(ctx) {
       const agent = ctx.path(ctx.env("PI_CODING_AGENT_DIR") ?? "~/.pi/agent");

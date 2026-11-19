@@ -9,6 +9,9 @@ export default defineAgent({
     project: ".grok/skills",
     global: ctx => ctx.path("skills", grokHome(ctx)),
   },
+  instructions: {
+    global: ctx => ctx.path("AGENTS.md", grokHome(ctx)),
+  },
   skills: standard.skills({
     roots(ctx) {
       const roots = [];

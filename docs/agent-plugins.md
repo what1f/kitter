@@ -66,6 +66,7 @@ export default defineAgent({
 | `icon` | string or `{ light, dark }` | monogram | Inline SVG, theme-specific inline SVG strings, or `builtin:<name>`. Each SVG must start with `<svg` after trimming and be at most 64 KiB. |
 | `globalOnly` | boolean | `false` | Agent is available only at user scope. |
 | `install` | `{ project, global }` | absent | Enables an install target. `project` is a relative directory or `(ctx) => string | null`; `global` is a path template or `(ctx) => string`. Hooks return an absolute path, or `null` when installation is unavailable. Choose one current recommended native directory per scope; use `.agents/skills` when no native directory is suitable. |
+| `instructions` | `{ global? }` | absent | Optional global instruction file for presets containing `AGENTS.md`. `global` is a path template or `(ctx) => string | null`. Omit when the Agent has no standalone global instruction file. |
 | `skills` | object | absent | Enables effective-skill discovery and catalog estimates. Requires `roots`; see below. |
 
 Skill discovery and Agent availability are derived from `skills` paths and hooks. Universal installation badges resolve `<project>/.agents/skills` and `~/.agents/skills` independently against those same roots; `install` does not determine compatibility. Each preferred install directory must be readable by its Agent. The obsolete API v1 `reads` field is accepted but ignored.

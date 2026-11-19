@@ -9,6 +9,9 @@ export default defineAgent({
     project: ".omp/skills",
     global: (ctx) => ctx.path("skills", ctx.native.ompAgentDir()),
   },
+  instructions: {
+    global: (ctx) => ctx.path("AGENTS.md", ctx.native.ompAgentDir()),
+  },
   skills: standard.skills({
     roots(ctx) {
       const settings = readSettings(ctx);

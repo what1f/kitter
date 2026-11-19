@@ -6,6 +6,7 @@ export default defineAgent({
   name: "Amp",
   icon: "builtin:amp",
   install: { project: ".agents/skills", global: "~/.config/agents/skills" },
+  instructions: { global: "~/.config/amp/AGENTS.md" },
   skills: standard.skills({
     roots: ctx => {
       const settings = Object.assign({}, ctx.readJsonc(`${ctx.home}/.config/amp/settings.json`),

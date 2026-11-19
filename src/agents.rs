@@ -6,6 +6,11 @@ pub fn global_target_root(home: &Path, target: &InstallTarget) -> Option<PathBuf
     target.global_dir(home)
 }
 
+/// User-level instruction file for an Agent, when the plugin declares one.
+pub fn global_instructions_file(home: &Path, target: &InstallTarget) -> Option<PathBuf> {
+    target.global_instructions_file(home)
+}
+
 /// OMP profiles use separate agent directories; the default profile honors Pi's
 /// shared environment variable, but keeps its own default directory.
 pub(crate) fn omp_agent_dir(home: &Path) -> PathBuf {
@@ -101,6 +106,9 @@ mod tests {
                 ])
                 .env("KITTER_TEST_ROOTS", "1")
                 .env_remove("CODEX_HOME")
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .env_remove("OPENCODE_CONFIG_DIR")
+                .env_remove("COPILOT_HOME")
                 .env_remove("PI_CODING_AGENT_DIR")
                 .env_remove("XDG_CONFIG_HOME")
                 .env_remove("OMP_PROFILE")
@@ -128,35 +136,90 @@ mod tests {
         )
         .unwrap();
         let expected = [
-            ("universal", ".agents/skills", ".agents/skills"),
-            ("codex", ".codex/skills", ".codex/skills"),
-            ("claude-code", ".claude/skills", ".claude/skills"),
-            ("cursor", ".cursor/skills", ".cursor/skills"),
-            ("opencode", ".opencode/skills", ".config/opencode/skills"),
-            ("pi", ".pi/skills", ".pi/agent/skills"),
-            ("omp", ".omp/skills", ".omp/agent/skills"),
-            ("dimagent", ".agents/skills", ".agents/skills"),
-            ("grok", ".grok/skills", ".grok/skills"),
-            ("openclaw", "skills", ".openclaw/skills"),
-            ("hermes", ".hermes/skills", ".hermes/skills"),
-            ("droid", ".factory/skills", ".factory/skills"),
-            ("amp", ".agents/skills", ".config/agents/skills"),
-            ("antigravity", ".agent/skills", ".gemini/config/skills"),
-            ("copilot", ".github/skills", ".copilot/skills"),
-            ("trae", ".trae/skills", ".trae-cn/skills"),
+            ("universal", ".agents/skills", ".agents/skills", None),
+            (
+                "codex",
+                ".codex/skills",
+                ".codex/skills",
+                Some(".codex/AGENTS.md"),
+            ),
+            (
+                "claude-code",
+                ".claude/skills",
+                ".claude/skills",
+                Some(".claude/CLAUDE.md"),
+            ),
+            ("cursor", ".cursor/skills", ".cursor/skills", None),
+            (
+                "opencode",
+                ".opencode/skills",
+                ".config/opencode/skills",
+                Some(".config/opencode/AGENTS.md"),
+            ),
+            (
+                "pi",
+                ".pi/skills",
+                ".pi/agent/skills",
+                Some(".pi/agent/AGENTS.md"),
+            ),
+            (
+                "omp",
+                ".omp/skills",
+                ".omp/agent/skills",
+                Some(".omp/agent/AGENTS.md"),
+            ),
+            ("dimagent", ".agents/skills", ".agents/skills", None),
+            (
+                "grok",
+                ".grok/skills",
+                ".grok/skills",
+                Some(".grok/AGENTS.md"),
+            ),
+            ("openclaw", "skills", ".openclaw/skills", None),
+            ("hermes", ".hermes/skills", ".hermes/skills", None),
+            (
+                "droid",
+                ".factory/skills",
+                ".factory/skills",
+                Some(".factory/AGENTS.md"),
+            ),
+            (
+                "amp",
+                ".agents/skills",
+                ".config/agents/skills",
+                Some(".config/amp/AGENTS.md"),
+            ),
+            (
+                "antigravity",
+                ".agent/skills",
+                ".gemini/config/skills",
+                Some(".gemini/config/GEMINI.md"),
+            ),
+            (
+                "copilot",
+                ".github/skills",
+                ".copilot/skills",
+                Some(".copilot/copilot-instructions.md"),
+            ),
+            ("trae", ".trae/skills", ".trae-cn/skills", None),
         ];
         let targets = AgentRegistry::global().install_targets();
         assert_eq!(targets.len(), expected.len());
-        for (target, (id, local, global)) in targets.iter().zip(expected) {
+        for (target, (id, local, global, instructions)) in targets.iter().zip(expected) {
             assert_eq!(target.as_str(), id);
             assert_eq!(
                 target.project_root(&project, &home),
                 Some(project.join(local))
             );
             assert_eq!(global_target_root(&home, target), Some(home.join(global)));
+            assert_eq!(
+                global_instructions_file(&home, target),
+                instructions.map(|relative| home.join(relative))
+            );
         }
         let unknown = InstallTarget::from("missing-plugin");
         assert_eq!(installation_root(&project, &unknown), None);
         assert_eq!(global_target_root(&home, &unknown), None);
+        assert_eq!(global_instructions_file(&home, &unknown), None);
     }
 }

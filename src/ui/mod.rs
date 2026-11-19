@@ -3249,6 +3249,60 @@ mod e2e_tests {
         assert!(cx.debug_bounds("skill-fixture-filter-uninstalled").is_some());
         assert!(cx.debug_bounds("skill-install-filter-chip").is_none());
     }
+
+    #[test]
+    fn global_preset_agents_md_install_dialog_filters_supported_agents() {
+        let _locale_guard = LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut cx = TestAppContext::single();
+        init(&mut cx);
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("kitter-data");
+        let project = temp.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+        let (app, cx) = cx.add_window_view({
+            let data_dir = data_dir.clone();
+            move |window, cx| KitterApp::new_in(data_dir, window, cx)
+        });
+        let id = app.update_in(cx, |app, window, cx| {
+            app.projects_view.open_project = Some(project.clone());
+            app.projects_view.global_project_view = true;
+            let id = app.presets_view.store.create("Global AGENTS").unwrap().id;
+            app.presets_view
+                .store
+                .set_agents_md(&id, "Follow workspace rules.")
+                .unwrap();
+            app.open_preset_install_dialog(id.clone(), None, window, cx);
+            id
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+
+        assert!(app.read_with(cx, |app, _| app.install_flow.global));
+        assert!(app.read_with(cx, |app, _| app.install_flow_allows_global()));
+        assert!(cx.debug_bounds("target-universal").is_none());
+        assert!(cx.debug_bounds("target-codex").is_some());
+        assert!(cx.debug_bounds("target-claude-code").is_some());
+        assert!(cx.debug_bounds("target-opencode").is_some());
+        assert!(cx.debug_bounds("target-droid").is_some());
+        assert!(cx.debug_bounds("target-cursor").is_none());
+        assert!(cx.debug_bounds("target-trae").is_none());
+        assert!(cx.debug_bounds("target-dimagent").is_none());
+        assert!(cx.debug_bounds("target-hermes").is_none());
+        assert!(cx.debug_bounds("target-openclaw").is_none());
+
+        // Switching to a project restores universal and every project-capable Agent.
+        app.update(cx, |app, cx| {
+            app.install_flow.global = false;
+            app.notify_dialog(cx);
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("target-universal").is_some());
+        assert!(cx.debug_bounds("target-cursor").is_some());
+        let _ = id;
+    }
 }
 
 fn fit_initial_window_size(display_size: Option<Size<Pixels>>) -> Size<Pixels> {

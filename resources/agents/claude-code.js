@@ -74,4 +74,7 @@ export default defineAgent({
     project: ".claude/skills",
     global: "~/.claude/skills",
   },
+  instructions: {
+    global: "${env:CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md",
+  },
 });

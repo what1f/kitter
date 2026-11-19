@@ -68,6 +68,7 @@ export default defineAgent({
 | `globalOnly` | boolean | `false` | Agent 仅在用户级可用。 |
 | `reads` | string[] | `[]` | Agent 能读取的安装目标 id；`universal` 表示 `.agents/skills`。不用于设置发现目录。 |
 | `install` | `{ project, global }` | 无 | 启用安装目标。`project` 为相对目录；`global` 为路径模板或 `(ctx) => string`。钩子应返回绝对路径。 |
+| `instructions` | `{ global? }` | 无 | 可选的全局指令文件路径，用于全局安装包含 `AGENTS.md` 的预设。`global` 为路径模板或 `(ctx) => string \| null`。若 Agent 没有独立的全局指令文件则省略。 |
 | `skills` | object | 无 | 启用生效 Skill 发现与目录上下文估算。必须提供 `roots`，见下文。 |
 
 内置图标名：`amp`、`antigravity`、`claude`、`codex`、`copilot`、`cursor`、`dimagent`、`droid`、`gemini`、`grok`、`hermes`、`omp`、`openclaw`、`opencode`、`pi`、`trae`。图标名与 Agent id 是两套独立名称。

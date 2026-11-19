@@ -9,6 +9,9 @@ export default defineAgent({
     project: ".github/skills",
     global: "~/.copilot/skills",
   },
+  instructions: {
+    global: "${env:COPILOT_HOME:-~/.copilot}/copilot-instructions.md",
+  },
   skills: standard.skills({
     project: [".github/skills", ".agents/skills", ".claude/skills"],
     user: ["~/.copilot/skills", "~/.agents/skills", "~/.claude/skills"],

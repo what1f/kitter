@@ -1,13 +1,86 @@
 use super::*;
 
 impl KitterApp {
-    /// A preset without skills has nothing to install globally.
+    fn install_flow_requires_global_instructions(&self) -> bool {
+        self.install_flow.global
+            && self
+                .install_flow
+                .preset
+                .as_deref()
+                .is_some_and(|id| self.presets_view.store.has_agents_md(id))
+    }
+
+    fn install_flow_global_instructions_only(&self) -> bool {
+        self.install_flow_requires_global_instructions()
+            && self
+                .install_flow
+                .preset
+                .as_deref()
+                .and_then(|id| self.presets_view.store.preset(id).ok())
+                .is_some_and(|preset| preset.skills.is_empty())
+    }
+
+    pub(super) fn preset_allows_global(&self, id: &str) -> bool {
+        let Ok(preset) = self.presets_view.store.preset(id) else {
+            return false;
+        };
+        let Some(home) = dirs::home_dir() else {
+            return false;
+        };
+        let has_skills = !preset.skills.is_empty();
+        let has_agents_md = self.presets_view.store.has_agents_md(id);
+        if !has_skills && !has_agents_md {
+            return false;
+        }
+        if has_agents_md {
+            crate::agent_plugins::AgentRegistry::global()
+                .agents()
+                .iter()
+                .any(|agent| {
+                    agent.global_instructions_file(&home).is_some()
+                        && (!has_skills || agent.global_dir(&home).is_some())
+                })
+        } else {
+            true
+        }
+    }
+
+    /// A preset without skills or AGENTS.md has nothing to install globally.
     pub(super) fn install_flow_allows_global(&self) -> bool {
         self.install_flow
             .preset
             .as_deref()
-            .and_then(|id| self.presets_view.store.preset(id).ok())
-            .is_none_or(|preset| !preset.skills.is_empty())
+            .is_none_or(|id| self.preset_allows_global(id))
+    }
+
+    fn install_flow_target_allowed(&self, destination: &Path, target: &InstallTarget) -> bool {
+        if self.install_flow_requires_global_instructions() {
+            if target.is_universal() {
+                return false;
+            }
+            let has_skills = self
+                .install_flow
+                .preset
+                .as_deref()
+                .and_then(|id| self.presets_view.store.preset(id).ok())
+                .is_some_and(|preset| !preset.skills.is_empty());
+            target.global_instructions_file(destination).is_some()
+                && (!has_skills || crate::agents::installation_root(destination, target).is_some())
+        } else {
+            target.is_universal()
+                || crate::agents::installation_root(destination, target).is_some()
+        }
+    }
+
+    pub(super) fn install_flow_effective_targets(&self, destination: &Path) -> Vec<InstallTarget> {
+        crate::agent_plugins::AgentRegistry::global()
+            .install_targets()
+            .into_iter()
+            .filter(|target| {
+                self.install_flow.selected_targets.contains(target)
+                    && self.install_flow_target_allowed(destination, target)
+            })
+            .collect()
     }
 
     pub(super) fn install_modal(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -16,12 +89,14 @@ impl KitterApp {
         }
         let p = self.palette();
         let global_allowed = self.install_flow_allows_global();
-        let has_target = !self.install_flow.selected_targets.is_empty()
-            && if self.install_flow.global {
-                global_allowed && dirs::home_dir().is_some()
-            } else {
-                self.projects_view.open_project.is_some()
-            };
+        let destination = if self.install_flow.global {
+            global_allowed.then(dirs::home_dir).flatten()
+        } else {
+            self.projects_view.open_project.clone()
+        };
+        let has_target = destination
+            .as_deref()
+            .is_some_and(|path| !self.install_flow_effective_targets(path).is_empty());
         let selected_keys = self.selected_skill_keys();
         let selected_count = selected_keys.len();
         let preset_name = self
@@ -212,12 +287,7 @@ impl KitterApp {
                 self.projects_view.open_project.clone()
             }
             .ok_or_else(|| anyhow::anyhow!(t!("add.project_required").to_string()))?;
-            let targets = self
-                .install_flow
-                .selected_targets
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>();
+            let targets = self.install_flow_effective_targets(&project);
             let keys = if let Some(id) = &self.install_flow.preset {
                 self.presets_view.store.preset(id)?.skills.clone()
             } else {
@@ -419,17 +489,17 @@ impl KitterApp {
                     })),
             )
             .child(universal_rows);
+        let show_universal = !self.install_flow_requires_global_instructions();
         let mut independent_rows = div().flex().flex_col();
         let independent = crate::agent_plugins::AgentRegistry::global()
             .agents()
             .iter()
             .filter(|agent| {
-                destination.as_ref().is_some_and(|destination| {
-                    crate::agents::installation_root(
+                destination.as_deref().is_some_and(|destination| {
+                    self.install_flow_target_allowed(
                         destination,
                         &InstallTarget::from(agent.id.as_str()),
                     )
-                    .is_some()
                 })
             })
             .collect::<Vec<_>>();
@@ -441,13 +511,15 @@ impl KitterApp {
             );
         }
         let independent_box = kit::card(p)
-            .mt(px(8.))
+            .when(show_universal, |card| card.mt(px(8.)))
             .child(kit::card_header(
                 p,
                 t!("install.agent_specific").to_string(),
             ))
             .child(independent_rows);
-        div().child(universal_box).child(independent_box)
+        div()
+            .when(show_universal, |group| group.child(universal_box))
+            .child(independent_box)
     }
 
     pub(super) fn target_row(
@@ -487,7 +559,12 @@ impl KitterApp {
                     .font_family(mono())
                     .text_size(px(fs_small()))
                     .text_color(p.muted)
-                    .child(if self.install_flow.global {
+                    .child(if self.install_flow_global_instructions_only() {
+                        dirs::home_dir()
+                            .and_then(|home| target.global_instructions_file(&home))
+                            .map(|path| display_path(&path))
+                            .unwrap_or_default()
+                    } else if self.install_flow.global {
                         dirs::home_dir()
                             .and_then(|home| target.global_dir(&home))
                             .map(|root| display_path(&root))

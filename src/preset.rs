@@ -46,12 +46,21 @@ pub struct PresetInstallation {
     /// Hash of the AGENTS.md block body last written by Kitter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_md_hash: Option<String>,
+    /// Global instruction files written for this installation, one per Agent file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub global_agents_md: Vec<OwnedAgentsMd>,
     #[serde(default)]
     pub files: Vec<OwnedFile>,
     #[serde(default)]
     pub created_dirs: Vec<PathBuf>,
     #[serde(default)]
     pub skipped_files: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedAgentsMd {
+    pub path: PathBuf,
+    pub hash: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +153,9 @@ impl PresetStore {
         // Older versions stored Windows paths with the `\\?\` prefix.
         for installation in &mut document.installations {
             installation.project = dunce::simplified(&installation.project).to_path_buf();
+            for entry in &mut installation.global_agents_md {
+                entry.path = dunce::simplified(&entry.path).to_path_buf();
+            }
         }
         Ok(Self { data_dir, document })
     }
@@ -290,6 +302,13 @@ impl PresetStore {
         self.preset_dir(id).join(AGENTS_MD)
     }
 
+    pub fn has_agents_md(&self, id: &str) -> bool {
+        self.agents_md(id)
+            .ok()
+            .and_then(|content| normalized_body(&content))
+            .is_some()
+    }
+
     /// Every project that has at least one preset installed.
     pub fn projects(&self) -> Vec<PathBuf> {
         let mut projects = Vec::new();
@@ -357,9 +376,17 @@ impl PresetStore {
             crate::user_bail!("errors.project_missing", path = project.display());
         }
         self.check_file_decisions(id, project, decisions)?;
-        // Global installs only link skills; instruction files belong to projects.
-        if is_home(project) && self.preset(id)?.skills.is_empty() {
-            crate::user_bail!("errors.preset_global_without_skills");
+        // Global installs support skills and AGENTS.md (for Agents that declare
+        // a global instruction file); extra instruction files belong to projects.
+        if is_home(project) {
+            let has_skills = !self.preset(id)?.skills.is_empty();
+            let has_agents_md = self.has_agents_md(id);
+            if !has_skills && !has_agents_md {
+                crate::user_bail!("errors.preset_global_without_skills");
+            }
+            if has_agents_md && global_agents_md_paths(project, targets).is_empty() {
+                crate::user_bail!("errors.preset_global_agents_md_unsupported");
+            }
         }
         let project = project_key(project);
         let project = project.as_path();
@@ -382,6 +409,7 @@ impl PresetStore {
                 targets: targets.to_vec(),
                 owned: Vec::new(),
                 agents_md_hash: None,
+                global_agents_md: Vec::new(),
                 files: Vec::new(),
                 created_dirs: Vec::new(),
                 skipped_files: Vec::new(),
@@ -586,14 +614,30 @@ impl PresetStore {
         self.release_links(project, id, &extra, skills, &mut report);
 
         let content = self.agents_md(id)?;
-        let hash = if is_home(project) {
-            None
+        let (hash, global_agents_md) = if is_home(project) {
+            let target_paths = global_agents_md_paths(project, &installation.targets);
+            for old in &installation.global_agents_md {
+                if !target_paths.contains(&old.path) {
+                    remove_agents_md_block_at(&old.path, id)?;
+                }
+            }
+            let mut written = Vec::new();
+            for path in &target_paths {
+                if let Some(hash) = write_agents_md_block_at(path, id, &content)? {
+                    written.push(OwnedAgentsMd {
+                        path: path.clone(),
+                        hash,
+                    });
+                }
+            }
+            (None, written)
         } else {
-            write_agents_md_block(project, id, &content)?
+            (write_agents_md_block(project, id, &content)?, Vec::new())
         };
         let installation = &mut self.document.installations[index];
         installation.owned = owned;
         installation.agents_md_hash = hash;
+        installation.global_agents_md = global_agents_md;
         installation.files = file_installation.files;
         installation.created_dirs = file_installation.created_dirs;
         installation.skipped_files = file_installation.skipped_files;
@@ -621,7 +665,21 @@ impl PresetStore {
         self.document.installations.remove(index);
         let mut report = SyncReport::default();
         self.release_links(project, id, &installation.owned, skills, &mut report);
-        if !is_home(project) {
+        if is_home(project) {
+            let mut paths = installation
+                .global_agents_md
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>();
+            for path in global_agents_md_paths(project, &installation.targets) {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+            for path in &paths {
+                remove_agents_md_block_at(path, id)?;
+            }
+        } else {
             remove_agents_md_block(project, id)?;
         }
         self.save()?;
@@ -697,10 +755,44 @@ impl PresetStore {
         id: &str,
         installation: &PresetInstallation,
     ) -> Result<AgentsMdState> {
-        if is_home(&installation.project) {
-            return Ok(AgentsMdState::Current);
-        }
         let desired = normalized_body(&self.agents_md(id)?);
+        if is_home(&installation.project) {
+            let target_paths = global_agents_md_paths(&installation.project, &installation.targets);
+            let mut outdated = false;
+            for owned in &installation.global_agents_md {
+                let current = read_optional(&owned.path)?
+                    .as_deref()
+                    .and_then(|text| find_block(text, id))
+                    .map(|block| block.body);
+                if let Some(current) = &current
+                    && content_hash(current) != owned.hash
+                {
+                    return Ok(AgentsMdState::Modified);
+                }
+                if !target_paths.contains(&owned.path) && current.is_some() {
+                    outdated = true;
+                }
+            }
+            for path in &target_paths {
+                let current = read_optional(path)?
+                    .as_deref()
+                    .and_then(|text| find_block(text, id))
+                    .map(|block| block.body);
+                let up_to_date = match (&desired, &current) {
+                    (None, None) => true,
+                    (Some(desired), Some(current)) => desired == current,
+                    _ => false,
+                };
+                if !up_to_date {
+                    outdated = true;
+                }
+            }
+            return Ok(if outdated {
+                AgentsMdState::Outdated
+            } else {
+                AgentsMdState::Current
+            });
+        }
         let file = read_optional(&installation.project.join(AGENTS_MD))?;
         let current = file
             .as_deref()
@@ -890,15 +982,31 @@ fn render_block(id: &str, body: &str) -> String {
     format!("{}\n{}\n{}\n", start_marker(id), body, end_marker(id))
 }
 
+fn global_agents_md_paths(home: &Path, targets: &[InstallTarget]) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for target in targets {
+        if let Some(path) = crate::agents::global_instructions_file(home, target) {
+            let path = dunce::simplified(&path).to_path_buf();
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
 /// Write the preset's block into the project's AGENTS.md and return the hash of
 /// what was written, or `None` when the preset has no AGENTS.md content.
 fn write_agents_md_block(project: &Path, id: &str, content: &str) -> Result<Option<String>> {
+    write_agents_md_block_at(&project.join(AGENTS_MD), id, content)
+}
+
+fn write_agents_md_block_at(path: &Path, id: &str, content: &str) -> Result<Option<String>> {
     let Some(body) = normalized_body(content) else {
-        remove_agents_md_block(project, id)?;
+        remove_agents_md_block_at(path, id)?;
         return Ok(None);
     };
-    let path = project.join(AGENTS_MD);
-    let existing = read_optional(&path)?.unwrap_or_default();
+    let existing = read_optional(path)?.unwrap_or_default();
     let block = render_block(id, &body);
     let updated = match find_block(&existing, id) {
         Some(found) => format!(
@@ -911,14 +1019,22 @@ fn write_agents_md_block(project: &Path, id: &str, content: &str) -> Result<Opti
         None => format!("{}\n\n{}", existing.trim_end(), block),
     };
     if updated != existing {
-        write_text(&path, &updated)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| {
+                t!("errors.write_failed", path = path.display()).to_string()
+            })?;
+        }
+        write_text(path, &updated)?;
     }
     Ok(Some(content_hash(&body)))
 }
 
 fn remove_agents_md_block(project: &Path, id: &str) -> Result<()> {
-    let path = project.join(AGENTS_MD);
-    let Some(existing) = read_optional(&path)? else {
+    remove_agents_md_block_at(&project.join(AGENTS_MD), id)
+}
+
+fn remove_agents_md_block_at(path: &Path, id: &str) -> Result<()> {
+    let Some(existing) = read_optional(path)? else {
         return Ok(());
     };
     let Some(found) = find_block(&existing, id) else {
@@ -933,10 +1049,10 @@ fn remove_agents_md_block(project: &Path, id: &str) -> Result<()> {
         (false, false) => format!("{before}\n\n{after}"),
     };
     if updated.trim().is_empty() {
-        fs::remove_file(&path)
+        fs::remove_file(path)
             .with_context(|| t!("errors.delete_failed", path = path.display()).to_string())?;
     } else {
-        write_text(&path, &updated)?;
+        write_text(path, &updated)?;
     }
     Ok(())
 }

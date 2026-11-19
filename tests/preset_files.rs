@@ -196,3 +196,161 @@ fn cli_rejects_binary_content_without_creating_a_file() {
     .unwrap();
     assert!(files.is_empty());
 }
+
+#[test]
+fn cli_installs_syncs_and_uninstalls_global_agents_md_for_selected_agents() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude/CLAUDE.md"), "# Personal\n").unwrap();
+
+    let run = |args: &[&str], input: Option<&[u8]>| -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kitter"))
+            .env("KITTER_HOME", &data)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if let Some(bytes) = input {
+            child.stdin.take().unwrap().write_all(bytes).unwrap();
+        }
+        drop(child.stdin.take());
+        child.wait_with_output().unwrap()
+    };
+    let ok = |args: &[&str], input: Option<&[u8]>| -> Output {
+        let output = run(args, input);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+
+    ok(&["preset", "create", "global-rules"], None);
+    ok(
+        &["preset", "agents-md", "global-rules", "--set", "-"],
+        Some(b"Use pnpm.\n"),
+    );
+
+    let unsupported = run(
+        &[
+            "preset",
+            "apply",
+            "global-rules",
+            "--project",
+            home.to_str().unwrap(),
+            "--target",
+            "cursor",
+        ],
+        None,
+    );
+    assert!(!unsupported.status.success());
+
+    ok(
+        &[
+            "preset",
+            "apply",
+            "global-rules",
+            "--project",
+            home.to_str().unwrap(),
+            "--target",
+            "codex",
+            "--target",
+            "claude-code",
+        ],
+        None,
+    );
+    let codex_md = home.join(".codex/AGENTS.md");
+    let claude_md = home.join(".claude/CLAUDE.md");
+    assert_eq!(
+        fs::read_to_string(&codex_md).unwrap(),
+        "<!-- kitter:preset:global-rules -->\nUse pnpm.\n<!-- /kitter:preset:global-rules -->\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&claude_md).unwrap(),
+        "# Personal\n\n<!-- kitter:preset:global-rules -->\nUse pnpm.\n<!-- /kitter:preset:global-rules -->\n"
+    );
+
+    ok(
+        &["preset", "agents-md", "global-rules", "--set", "-"],
+        Some(b"Use pnpm and rustfmt.\n"),
+    );
+    ok(
+        &[
+            "preset",
+            "sync",
+            "global-rules",
+            "--project",
+            home.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(
+        fs::read_to_string(&codex_md)
+            .unwrap()
+            .contains("Use pnpm and rustfmt.")
+    );
+    assert!(
+        fs::read_to_string(&claude_md)
+            .unwrap()
+            .contains("Use pnpm and rustfmt.")
+    );
+
+    // Local edits to any global instruction file require --force.
+    let edited = fs::read_to_string(&claude_md)
+        .unwrap()
+        .replace("Use pnpm and rustfmt.", "Manual tweak.");
+    fs::write(&claude_md, edited).unwrap();
+    assert!(
+        !run(
+            &[
+                "preset",
+                "sync",
+                "global-rules",
+                "--project",
+                home.to_str().unwrap(),
+            ],
+            None,
+        )
+        .status
+        .success()
+    );
+    ok(
+        &[
+            "preset",
+            "sync",
+            "global-rules",
+            "--project",
+            home.to_str().unwrap(),
+            "--force",
+        ],
+        None,
+    );
+    assert!(
+        fs::read_to_string(&claude_md)
+            .unwrap()
+            .contains("Use pnpm and rustfmt.")
+    );
+
+    ok(
+        &[
+            "preset",
+            "uninstall",
+            "global-rules",
+            "--project",
+            home.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(!codex_md.exists());
+    assert_eq!(fs::read_to_string(&claude_md).unwrap(), "# Personal\n");
+}

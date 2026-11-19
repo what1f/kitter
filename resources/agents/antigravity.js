@@ -9,6 +9,9 @@ export default defineAgent({
     project: ".agent/skills",
     global: "~/.gemini/config/skills",
   },
+  instructions: {
+    global: "~/.gemini/config/GEMINI.md",
+  },
   skills: standard.skills({
     roots(ctx) {
       const roots = [];

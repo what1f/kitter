@@ -494,12 +494,9 @@ impl KitterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let has_skills = self
-            .presets_view
-            .store
-            .preset(&id)
-            .is_ok_and(|preset| !preset.skills.is_empty());
-        let global = has_skills
+        self.save_preset_agents_md(cx);
+        let allows_global = self.preset_allows_global(&id);
+        let global = allows_global
             && match &project {
                 Some(path) => dirs::home_dir().as_ref() == Some(path),
                 None => self.projects_view.global_project_view,
@@ -533,11 +530,7 @@ impl KitterApp {
             self.show_notice(t!("add.project_required").to_string(), cx);
             return;
         };
-        let targets = crate::agent_plugins::AgentRegistry::global()
-            .install_targets()
-            .into_iter()
-            .filter(|target| self.install_flow.selected_targets.contains(target))
-            .collect::<Vec<_>>();
+        let targets = self.install_flow_effective_targets(&project);
         let conflicts = self
             .presets_view
             .store

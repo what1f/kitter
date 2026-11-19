@@ -77,4 +77,10 @@ export default defineAgent({
     project: ".opencode/skills",
     global: "${env:XDG_CONFIG_HOME:-~/.config}/opencode/skills",
   },
+  instructions: {
+    global: ctx => ctx.path(
+      "AGENTS.md",
+      ctx.env("OPENCODE_CONFIG_DIR") ?? `${ctx.env("XDG_CONFIG_HOME") ?? `${ctx.home}/.config`}/opencode`,
+    ),
+  },
 });

@@ -58,6 +58,7 @@ pub struct AgentSpec {
     #[serde(default, rename = "reads", skip_serializing)]
     _legacy_reads: Option<serde_json::Value>,
     pub install: Option<InstallSpec>,
+    pub instructions: Option<InstructionsSpec>,
     pub skills: Option<SkillsSpec>,
 }
 impl AgentSpec {
@@ -101,6 +102,12 @@ impl AgentSpec {
 pub struct InstallSpec {
     pub project: PathTemplate,
     pub global: PathTemplate,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstructionsSpec {
+    pub global: Option<PathTemplate>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

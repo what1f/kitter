@@ -85,4 +85,7 @@ export default defineAgent({
     project: ".codex/skills",
     global: "${env:CODEX_HOME:-~/.codex}/skills",
   },
+  instructions: {
+    global: "${env:CODEX_HOME:-~/.codex}/AGENTS.md",
+  },
 });
