@@ -110,6 +110,12 @@ impl PresetStore {
             .with_context(|| t!("errors.write_failed", path = path.display()).to_string())
     }
 
+    /// Replace the root `AGENTS.md` template from raw bytes after UTF-8 text validation.
+    pub fn write_agents_md_bytes(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
+        let content = text(bytes, Path::new(AGENTS_MD))?;
+        self.set_agents_md(id, content)
+    }
+
     pub fn rename_file(&mut self, id: &str, from: &Path, to: &Path) -> Result<()> {
         let from = self.file_path(id, from)?;
         let to = self.file_path(id, to)?;

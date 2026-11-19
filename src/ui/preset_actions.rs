@@ -272,8 +272,25 @@ impl KitterApp {
         Ok(())
     }
 
-    /// Adds dropped files, or every file inside dropped folders, keeping the
-    /// folder name as the first path component.
+    /// Preset relative paths always use `/` across platforms.
+    fn normalize_preset_path(path: &Path) -> PathBuf {
+        PathBuf::from(
+            path.components()
+                .filter(|part| !matches!(part, std::path::Component::CurDir))
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+        )
+    }
+
+    fn expand_preset_ancestors(&mut self, path: &Path) {
+        let mut parent = path.parent();
+        while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
+            self.presets_view.collapsed_dirs.remove(dir);
+            parent = dir.parent();
+        }
+    }
+
     /// Move a file or folder of the preset into `target_dir` (empty for the root).
     pub(super) fn move_preset_entry(
         &mut self,
@@ -286,26 +303,36 @@ impl KitterApp {
         let Some(name) = source.file_name() else {
             return;
         };
-        if source.parent() == Some(target_dir) || (drag.directory && target_dir.starts_with(source))
+        let target_dir = Self::normalize_preset_path(target_dir);
+        if source.parent() == Some(target_dir.as_path())
+            || (drag.directory && target_dir.starts_with(source))
         {
             return;
         }
-        let destination = target_dir.join(name);
-        let moves = self
-            .preset_files(&id)
-            .into_iter()
+        let destination = Self::normalize_preset_path(&target_dir.join(name));
+        let existing = self.preset_files(&id);
+        let moves = existing
+            .iter()
             .filter_map(|file| {
                 let to = if drag.directory {
-                    destination.join(file.strip_prefix(source).ok()?)
+                    Self::normalize_preset_path(&destination.join(file.strip_prefix(source).ok()?))
                 } else if file == source {
                     destination.clone()
                 } else {
                     return None;
                 };
-                Some((file, to))
+                Some((file.clone(), to))
             })
             .collect::<Vec<_>>();
-        if moves.iter().any(|(_, to)| self.preset_file_exists(&id, to)) {
+        let has_conflict = moves.iter().any(|(_, to)| {
+            let to_str = to.to_string_lossy();
+            existing.iter().any(|file| {
+                file.to_string_lossy().eq_ignore_ascii_case(&to_str)
+                    || file.starts_with(to)
+                    || to.starts_with(file)
+            })
+        });
+        if has_conflict {
             self.show_notice(t!("presets.file_exists").to_string(), cx);
             return;
         }
@@ -317,6 +344,7 @@ impl KitterApp {
                     if self.presets_view.selected_file == *from {
                         self.presets_view.selected_file = to.clone();
                     }
+                    self.expand_preset_ancestors(to);
                 }
                 Err(failure) => {
                     error.get_or_insert(failure);
@@ -339,6 +367,8 @@ impl KitterApp {
         target_dir: &Path,
         cx: &mut Context<Self>,
     ) {
+        self.save_preset_agents_md(cx);
+        let target_dir = Self::normalize_preset_path(target_dir);
         let mut added = None;
         let mut error = None;
         for source in paths {
@@ -354,14 +384,26 @@ impl KitterApp {
                 let Ok(relative) = entry.path().strip_prefix(base) else {
                     continue;
                 };
-                let relative = target_dir.join(relative);
-                let relative = relative.as_path();
+                let mut relative = Self::normalize_preset_path(&target_dir.join(relative));
+                let is_root_agents_md = relative.components().count() == 1
+                    && relative.to_string_lossy().eq_ignore_ascii_case(AGENTS_MD);
+                if is_root_agents_md {
+                    relative = PathBuf::from(AGENTS_MD);
+                }
                 let result = std::fs::read(entry.path())
                     .map_err(anyhow::Error::from)
-                    .and_then(|content| self.presets_view.store.write_file(&id, relative, content));
+                    .and_then(|content| {
+                        if is_root_agents_md {
+                            self.presets_view.store.write_agents_md_bytes(&id, &content)
+                        } else {
+                            self.presets_view
+                                .store
+                                .write_file(&id, relative.as_path(), content)
+                        }
+                    });
                 match result {
                     Ok(()) => {
-                        added.get_or_insert_with(|| relative.to_path_buf());
+                        added.get_or_insert(relative);
                     }
                     Err(failure) => {
                         error.get_or_insert(failure);
@@ -370,8 +412,24 @@ impl KitterApp {
             }
         }
         if let Some(path) = added {
-            self.save_preset_agents_md(cx);
-            self.presets_view.selected_file = path;
+            let resolved = if path == Path::new(AGENTS_MD) {
+                path
+            } else {
+                let files = self.preset_files(&id);
+                let target_str = path.to_string_lossy();
+                files
+                    .iter()
+                    .find(|file| *file == &path)
+                    .or_else(|| {
+                        files
+                            .iter()
+                            .find(|file| file.to_string_lossy().eq_ignore_ascii_case(&target_str))
+                    })
+                    .cloned()
+                    .unwrap_or(path)
+            };
+            self.expand_preset_ancestors(&resolved);
+            self.presets_view.selected_file = resolved;
             *self.presets_view.agents_md_for.borrow_mut() = None;
             self.presets_view.statuses.borrow_mut().clear();
         }
@@ -530,7 +588,7 @@ impl KitterApp {
         self.close_dialog(cx);
         self.refresh(cx);
         match result {
-            Ok(report) => self.show_preset_report(&report, t!("presets.installed"), cx),
+            Ok(report) => self.show_preset_report(&report, t!("common.installed"), cx),
             Err(error) => self.show_notice(self.error_message(error), cx),
         }
     }

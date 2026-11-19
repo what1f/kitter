@@ -548,6 +548,7 @@ impl KitterApp {
             .relative()
             .w(px(220.))
             .drag_over::<ExternalPaths>(move |panel, _, _, _| panel.drop_fill(p))
+            .drag_over::<PresetFileDrag>(move |panel, _, _, _| panel.drop_fill(p))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                 this.add_dropped_preset_files(drop_id.clone(), paths.paths(), Path::new(""), cx);
             }))

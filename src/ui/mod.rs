@@ -2959,6 +2959,146 @@ mod e2e_tests {
         });
         assert!(rendered(cx, "empty-new-preset"));
     }
+
+    #[test]
+    fn preset_drag_drop_imports_and_overwrites_files() {
+        use std::path::{Path, PathBuf};
+        let _locale_guard = LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut cx = TestAppContext::single();
+        init(&mut cx);
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("kitter-data");
+        let drop_root = temp.path().join("drop");
+        fs::create_dir_all(drop_root.join("bundle/nested")).unwrap();
+        fs::write(drop_root.join("AGENTS.md"), "# Dropped AGENTS\n").unwrap();
+        fs::write(drop_root.join("note.md"), "v1\n").unwrap();
+        fs::write(drop_root.join("bundle/nested/rule.md"), "rule\n").unwrap();
+        let overwrite_dir = temp.path().join("overwrite");
+        fs::create_dir_all(&overwrite_dir).unwrap();
+        fs::write(overwrite_dir.join("note.md"), "v2\n").unwrap();
+
+        let (app, cx) = cx.add_window_view({
+            let data_dir = data_dir.clone();
+            move |window, cx| KitterApp::new_in(data_dir, window, cx)
+        });
+        let id = app.update(cx, |app, cx| {
+            let id = app.presets_view.store.create("Drop Test").unwrap().id;
+            app.presets_view
+                .store
+                .write_file(&id, Path::new("rules/existing.md"), "existing\n")
+                .unwrap();
+            app.presets_view.selected = Some(id.clone());
+            app.presets_view.tab = super::PresetTab::AgentsMd;
+            app.shell.page = super::Page::Presets;
+            app.refresh(cx);
+            id
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+
+        // Simulate editing AGENTS.md in the editor, then dropping a new AGENTS.md to overwrite it.
+        app.update_in(cx, |app, window, cx| {
+            app.presets_view
+                .agents_md
+                .update(cx, |editor, cx| editor.set_value("Stale", window, cx));
+            app.add_dropped_preset_files(
+                id.clone(),
+                &[drop_root.join("AGENTS.md")],
+                Path::new(""),
+                cx,
+            );
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        app.read_with(cx, |app, cx| {
+            assert!(app.shell.notice.is_none());
+            assert_eq!(
+                app.presets_view.store.agents_md(&id).unwrap(),
+                "# Dropped AGENTS\n"
+            );
+            assert_eq!(
+                app.presets_view.agents_md.read(cx).value().as_ref(),
+                "# Dropped AGENTS\n"
+            );
+        });
+
+        // Drop a folder into a collapsed directory and overwrite the currently open file.
+        app.update(cx, |app, cx| {
+            app.presets_view
+                .collapsed_dirs
+                .insert(PathBuf::from("rules"));
+            app.add_dropped_preset_files(
+                id.clone(),
+                &[drop_root.join("bundle")],
+                Path::new("rules"),
+                cx,
+            );
+            app.add_dropped_preset_files(
+                id.clone(),
+                &[drop_root.join("note.md")],
+                Path::new("rules"),
+                cx,
+            );
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        app.update(cx, |app, cx| {
+            app.add_dropped_preset_files(
+                id.clone(),
+                &[overwrite_dir.join("note.md")],
+                Path::new("rules"),
+                cx,
+            );
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        app.read_with(cx, |app, cx| {
+            assert!(app.shell.notice.is_none());
+            assert!(!app.presets_view.collapsed_dirs.contains(Path::new("rules")));
+            assert_eq!(
+                app.presets_view
+                    .store
+                    .read_file(&id, Path::new("rules/bundle/nested/rule.md"))
+                    .unwrap(),
+                "rule\n"
+            );
+            assert_eq!(
+                app.presets_view
+                    .store
+                    .read_file(&id, Path::new("rules/note.md"))
+                    .unwrap(),
+                "v2\n"
+            );
+            assert_eq!(app.presets_view.agents_md.read(cx).value().as_ref(), "v2\n");
+        });
+
+        // Move a file into a subfolder.
+        app.update(cx, |app, cx| {
+            app.move_preset_entry(
+                id.clone(),
+                &super::PresetFileDrag {
+                    path: PathBuf::from("rules/note.md"),
+                    directory: false,
+                },
+                Path::new("rules/bundle"),
+                cx,
+            );
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        app.read_with(cx, |app, _| {
+            assert!(app.shell.notice.is_none());
+            assert_eq!(
+                app.presets_view
+                    .store
+                    .read_file(&id, Path::new("rules/bundle/note.md"))
+                    .unwrap(),
+                "v2\n"
+            );
+        });
+    }
 }
 
 fn fit_initial_window_size(display_size: Option<Size<Pixels>>) -> Size<Pixels> {
