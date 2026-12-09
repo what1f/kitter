@@ -10,7 +10,7 @@ export interface ReleaseInfo {
 }
 
 const REPO = 'https://github.com/what1f/kitter';
-export const FALLBACK_VERSION = '0.2.6';
+export const FALLBACK_VERSION = '0.2.7';
 
 export function cliKeyFor(asset: AssetKey): CliKey {
   return `cli-${asset}`;

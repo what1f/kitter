@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.7 — 2026-12-10
+
+- Added install status and tag filtering in the Skills list filter popover.
+- Presets can now install `AGENTS.md` globally for supported agents.
+- Scoped agent batch removal so uninstalling from one agent only removes that agent's links.
+- Fixed preset file drag-and-drop to support overwriting `AGENTS.md` and normalizing dropped paths.
+- Fixed selecting an existing group when adding skills so the chosen group is saved and expanded automatically after import.
+- Sorted the skill list alphabetically by name (keeping the built-in `kitter` skill pinned at the top), and allowed dragging skills anywhere into an expanded group.
+- Improved dialog and detail interactions: press `Esc` to close dialogs, press `Enter` to scan a source URL, select and copy skill descriptions on single click (double-click or use the edit button to edit), and rendered sharper agent icons.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v0.2.6...v0.2.7)
+
 ## v0.2.6 — 2026-11-10
 
 - The macOS app is now signed and notarized by Apple, so macOS opens it without a security warning.
