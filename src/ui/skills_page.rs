@@ -57,6 +57,15 @@ fn installable_skills_by_group(
     grouped
 }
 
+fn cmp_skill_name(left: &SkillSummary, right: &SkillSummary) -> std::cmp::Ordering {
+    left.record
+        .name
+        .to_lowercase()
+        .cmp(&right.record.name.to_lowercase())
+        .then_with(|| left.record.name.cmp(&right.record.name))
+        .then_with(|| skill_storage_name(left).cmp(skill_storage_name(right)))
+}
+
 fn install_filter_label(filter: SkillInstallFilter) -> String {
     match filter {
         SkillInstallFilter::Installed => t!("common.installed"),
@@ -84,6 +93,36 @@ fn skill_matches_install_filter(
 }
 
 impl KitterApp {
+    fn skill_drag_changes_group(&self, drag: &SkillDrag, target_group: Option<&str>) -> bool {
+        drag.skills.iter().any(|storage| {
+            self.model.skills.iter().any(|skill| {
+                skill_storage_name(skill) == storage.as_str()
+                    && !skill.record.origin.is_builtin()
+                    && skill.record.group_id.as_deref() != target_group
+            })
+        })
+    }
+
+    fn update_skill_drop_target(
+        &mut self,
+        row_key: &str,
+        hovered: bool,
+        target_group: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let next = hovered.then(|| (row_key.to_string(), target_group));
+        let should_update = next.is_some()
+            || self
+                .groups_flow
+                .skill_drop_target
+                .as_ref()
+                .is_some_and(|(key, _)| key == row_key);
+        if should_update && self.groups_flow.skill_drop_target != next {
+            self.groups_flow.skill_drop_target = next;
+            cx.notify();
+        }
+    }
+
     pub(super) fn skill_list_row(
         &self,
         skill: &SkillSummary,
@@ -192,7 +231,21 @@ impl KitterApp {
             cx.stop_propagation();
             this.toggle_skill_selection(checkbox_name.clone(), cx);
         }));
-        kit::list_row(
+        let row_drop_target = (!built_in).then(|| {
+            if nested {
+                skill.record.group_id.clone()
+            } else {
+                None
+            }
+        });
+        let skill_drop_active = cx.has_active_drag()
+            && row_drop_target.as_ref().is_some_and(|target| {
+                self.groups_flow
+                    .skill_drop_target
+                    .as_ref()
+                    .is_some_and(|(_, active_target)| active_target == target)
+            });
+        let mut row = kit::list_row(
             p,
             ElementId::Name(format!("skill-{storage_name}").into()),
             selected,
@@ -200,6 +253,7 @@ impl KitterApp {
         .min_h(px(row_2()))
         .my(px(1.))
         .ml(px(if nested { 12. } else { 0. }))
+        .when(skill_drop_active, |row| row.drop_fill(p))
         .when(selection_mode, |row| row.child(checkbox))
         .child(Self::icon(
             if built_in {
@@ -290,7 +344,26 @@ impl KitterApp {
                 },
                 |drag, _, _, cx| cx.new(|_| drag.clone()),
             )
-        })
+        });
+        if let Some(target_group) = row_drop_target {
+            let move_key = format!("skill-row-{storage_name}");
+            let move_target = target_group.clone();
+            let drop_target = target_group;
+            row = row
+                .on_drag_move(
+                    cx.listener(move |this, event: &DragMoveEvent<SkillDrag>, _, cx| {
+                        let drag = event.drag(cx);
+                        let hovered = event.bounds.contains(&event.event.position)
+                            && this.skill_drag_changes_group(drag, move_target.as_deref());
+                        this.update_skill_drop_target(&move_key, hovered, move_target.clone(), cx);
+                    }),
+                )
+                .on_drop(cx.listener(move |this, drag: &SkillDrag, _, cx| {
+                    this.assign_skills_group(drag.skills.clone(), drop_target.clone(), cx);
+                    cx.stop_propagation();
+                }));
+        }
+        row
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, _, _, cx| {
@@ -1055,6 +1128,14 @@ impl KitterApp {
             install_group_count,
             &[("count", (install_group_count).to_string())],
         );
+        let group_drop_active = cx.has_active_drag()
+            && self
+                .groups_flow
+                .skill_drop_target
+                .as_ref()
+                .is_some_and(|(_, target)| target.as_deref() == Some(group_id.as_str()));
+        let move_group_key = format!("group-row-{group_id}");
+        let move_group_id = group_id.clone();
         let row = kit::list_row(
             p,
             ElementId::Name(format!("skill-group-{group_id}").into()),
@@ -1063,6 +1144,7 @@ impl KitterApp {
         .h(px(row_1()))
         .mt(px(4.))
         .text_color(p.secondary)
+        .when(group_drop_active, |row| row.drop_fill(p))
         .when(true, |row| {
             self.sortable_group_row(
                 row,
@@ -1131,9 +1213,22 @@ impl KitterApp {
             install_group_count,
             filtered,
         ))
-        .drag_over::<SkillDrag>(move |style, _, _, _| style.drop_fill(p))
+        .on_drag_move(
+            cx.listener(move |this, event: &DragMoveEvent<SkillDrag>, _, cx| {
+                let drag = event.drag(cx);
+                let hovered = event.bounds.contains(&event.event.position)
+                    && this.skill_drag_changes_group(drag, Some(move_group_id.as_str()));
+                this.update_skill_drop_target(
+                    &move_group_key,
+                    hovered,
+                    Some(move_group_id.clone()),
+                    cx,
+                );
+            }),
+        )
         .on_drop(cx.listener(move |this, drag: &SkillDrag, _, cx| {
             this.assign_skills_group(drag.skills.clone(), Some(drop_group_id.clone()), cx);
+            cx.stop_propagation();
         }))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.toggle_skill_group_collapsed(&toggle_key, cx);
@@ -1353,6 +1448,33 @@ impl KitterApp {
         }
     }
 
+    pub(super) fn expand_skill_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.skills_view.collapsed_groups.remove(group_id) {
+            self.persist_collapsed_groups();
+            changed = true;
+        }
+        if self.skills_view.filter_collapsed_groups.1.remove(group_id) {
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn expand_skill_group_by_name(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(group_id) = self
+            .model
+            .library
+            .groups()
+            .into_iter()
+            .find(|group| group.name.eq_ignore_ascii_case(name))
+            .map(|group| group.id)
+        {
+            self.expand_skill_group(&group_id, cx);
+        }
+    }
+
     fn toggle_skill_group_collapsed(&mut self, group_id: &str, cx: &mut Context<Self>) {
         match self.skill_filter_key(cx) {
             None => {
@@ -1433,21 +1555,9 @@ impl KitterApp {
             }
         }
         for skills in grouped.values_mut() {
-            skills.sort_by(|left, right| {
-                right
-                    .record
-                    .last_operated_at
-                    .cmp(&left.record.last_operated_at)
-                    .then_with(|| left.record.name.cmp(&right.record.name))
-            });
+            skills.sort_by(|left, right| cmp_skill_name(left, right));
         }
-        ungrouped.sort_by(|left, right| {
-            right
-                .record
-                .last_operated_at
-                .cmp(&left.record.last_operated_at)
-                .then_with(|| left.record.name.cmp(&right.record.name))
-        });
+        ungrouped.sort_by(|left, right| cmp_skill_name(left, right));
         let mut selection_order = Vec::with_capacity(visible_count);
         selection_order.extend(
             pinned
@@ -1669,6 +1779,19 @@ impl KitterApp {
                 .pb(px(8.))
                 .relative()
                 .overflow_hidden()
+                .on_drag_move(
+                    cx.listener(|this, event: &DragMoveEvent<SkillDrag>, _, cx| {
+                        if !event.bounds.contains(&event.event.position)
+                            && this.groups_flow.skill_drop_target.is_some()
+                        {
+                            this.groups_flow.skill_drop_target = None;
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_drop(cx.listener(|this, drag: &SkillDrag, _, cx| {
+                    this.assign_skills_group(drag.skills.clone(), None, cx);
+                }))
                 .child(virtual_list)
                 .child(kit::scrollbar(
                     "skill-list-scrollbar",
@@ -2033,22 +2156,37 @@ impl KitterApp {
         let can_expand_description = description_lines > DESCRIPTION_COLLAPSED_LINES;
         let description_expanded = can_expand_description
             && self.skills_view.expanded_description.as_deref() == Some(skill.record.name.as_str());
+        let description_empty = skill.record.description.is_empty();
         let mut description_text = div()
             .relative()
+            .min_w_0()
+            .flex_1()
             .font_family(font_ui())
             .text_size(px(fs_emph()))
             .line_height(relative(1.5))
-            .text_color(p.secondary)
-            .child(description);
+            .text_color(if description_empty { p.muted } else { p.secondary });
         if can_expand_description && !description_expanded {
             description_text = description_text
                 .line_clamp(DESCRIPTION_COLLAPSED_LINES)
                 .text_ellipsis()
+                .child(description)
                 .child(kit::clamp_fade(p, "skill-description"));
+        } else if description_empty {
+            description_text = description_text.child(description);
+        } else {
+            description_text = description_text.child(self.selectable_text(
+                "skill-detail-description",
+                102,
+                description,
+                window,
+                cx,
+            ));
         }
         let editing_description =
             self.skills_view.editing_description.as_deref() == Some(storage_name.as_str());
         let edit_storage_name = storage_name.clone();
+        let edit_button_storage_name = storage_name.clone();
+        let edit_label = t!("skills.edit").to_string();
         let mut description_section = div()
             .mt(px(16.))
             .max_w(px(DESCRIPTION_MAX_WIDTH))
@@ -2058,6 +2196,7 @@ impl KitterApp {
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                             if event.keystroke.key == "escape" {
                                 this.skills_view.editing_description = None;
+                                cx.stop_propagation();
                                 cx.notify();
                             }
                         }))
@@ -2071,12 +2210,47 @@ impl KitterApp {
                         .group("skill-description")
                         .mx(px(-6.))
                         .px(px(6.))
+                        .py(px(2.))
                         .rounded(px(r_sm()))
-                        .cursor_text()
-                        .hover_fill(p)
+                        .flex()
+                        .items_start()
+                        .gap(px(6.))
+                        .when(description_empty, |row| row.cursor_text().hover_fill(p))
                         .child(description_text)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.start_description_edit(edit_storage_name.clone(), window, cx);
+                        .child(
+                            div()
+                                .flex_none()
+                                .opacity(0.)
+                                .group_hover("skill-description", |el| el.opacity(1.))
+                                .child(
+                                    kit::icon_button(
+                                        p,
+                                        "edit-skill-description",
+                                        "icons/pencil.svg",
+                                        kit::IconKind::Ghost,
+                                        kit::Size::Sm,
+                                    )
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(edit_label.clone()).build(window, cx)
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.start_description_edit(
+                                            edit_button_storage_name.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                                ),
+                        )
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            if description_empty || event.click_count() >= 2 {
+                                this.start_description_edit(
+                                    edit_storage_name.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
                         })),
                 )
             });

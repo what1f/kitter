@@ -711,10 +711,27 @@ impl KitterApp {
         cx.subscribe_in(
             &add_primary_input,
             window,
-            |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => {
+                    if this.add_flow.task.is_none() && this.add_flow.scan.is_some() {
+                        this.add_flow.scan = None;
+                        this.add_flow.selected.clear();
+                        this.add_flow.error = None;
+                        this.add_flow.group_enabled = true;
+                        this.add_flow.group_chosen = false;
+                        this.add_flow.group_name = None;
+                    }
                     this.notify_dialog(cx);
                 }
+                InputEvent::PressEnter { .. } => {
+                    if this.add_flow.task.is_none()
+                        && this.add_flow.scan.is_none()
+                        && matches!(this.add_flow.kind, AddKind::Npx | AddKind::Claude)
+                    {
+                        this.scan_add_source(cx);
+                    }
+                }
+                InputEvent::Focus | InputEvent::Blur => {}
             },
         )
         .detach();
@@ -929,6 +946,7 @@ impl KitterApp {
             },
             groups_flow: GroupsFlowState {
                 drop_target: None,
+                skill_drop_target: None,
                 name_input: group_name_input,
                 edit: None,
                 delete_pending: None,
@@ -1482,17 +1500,33 @@ impl Render for PageBody {
 }
 
 impl Render for KitterApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.shell.dialog_body.is_some() && window.focused(cx).is_none() {
+            self.shell.focus_handle.focus(window, cx);
+        }
         let p = self.palette();
         let content = self.shell.page_body.clone();
         let mut root = kit::window_ground(p)
             .track_focus(&self.shell.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && this.skills_view.selection.is_multiple()
-                {
-                    this.finish_skill_selection_mode(cx);
-                    cx.stop_propagation();
+                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                    if this.shell.dialog_body.is_some() {
+                        if this.groups_flow.edit.is_some() {
+                            this.groups_flow.edit = None;
+                            this.tags_flow.error = None;
+                            this.notify_dialog(cx);
+                        } else if this.tags_flow.edit.is_some() {
+                            this.tags_flow.edit = None;
+                            this.tags_flow.error = None;
+                            this.notify_dialog(cx);
+                        } else {
+                            this.close_dialog(cx);
+                        }
+                        cx.stop_propagation();
+                    } else if this.skills_view.selection.is_multiple() {
+                        this.finish_skill_selection_mode(cx);
+                        cx.stop_propagation();
+                    }
                 }
             }));
         let main = kit::main_area(p);
@@ -3302,6 +3336,179 @@ mod e2e_tests {
         assert!(cx.debug_bounds("target-universal").is_some());
         assert!(cx.debug_bounds("target-cursor").is_some());
         let _ = id;
+    }
+
+    #[test]
+    fn add_skill_selects_existing_group_saves_and_closes_dialog_on_escape() {
+        let _locale_guard = LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut cx = TestAppContext::single();
+        init(&mut cx);
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("kitter-data");
+        let source = temp.path().join("demo-skill");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join("SKILL.md"),
+            "---\nname: demo-skill\ndescription: Demo\n---\n",
+        )
+        .unwrap();
+
+        let (app, cx) = cx.add_window_view({
+            let data_dir = data_dir.clone();
+            move |window, cx| KitterApp::new_in(data_dir, window, cx)
+        });
+        let group_id = app.update_in(cx, |app, window, cx| {
+            let group_id = app.model.library.create_group("Backend").unwrap().id;
+            app.refresh(cx);
+            app.open_add_dialog(window, cx);
+            app.scan_local_folder(source.clone(), cx);
+            group_id
+        });
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+
+        let candidate = cx.debug_bounds("scan-skill-0").unwrap();
+        cx.simulate_click(candidate.center(), Modifiers::none());
+        cx.refresh().unwrap();
+
+        let selector = cx.debug_bounds("add-group-control").unwrap();
+        cx.simulate_click(
+            point(selector.center().x, selector.bottom() - px(12.)),
+            Modifiers::none(),
+        );
+        cx.refresh().unwrap();
+
+        let option = cx.debug_bounds("add-group-option-0").unwrap();
+        cx.simulate_click(option.center(), Modifiers::none());
+        cx.refresh().unwrap();
+
+        let confirm = cx.debug_bounds("confirm-add").unwrap();
+        cx.simulate_click(confirm.center(), Modifiers::none());
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+
+        cx.read_entity(&app, |app, _| {
+            assert!(app.shell.dialog_body.is_none());
+            assert!(!app.skills_view.collapsed_groups.contains(&group_id));
+            let saved = app
+                .model
+                .skills
+                .iter()
+                .find(|skill| skill.record.name == "demo-skill")
+                .expect("demo-skill should be imported");
+            assert_eq!(saved.record.group_id.as_deref(), Some(group_id.as_str()));
+            assert!(app.skills_view.selection.contains("demo-skill"));
+        });
+        let reopened = crate::SkillLibrary::open_in(&data_dir).unwrap();
+        assert_eq!(
+            reopened.record("demo-skill").unwrap().group_id.as_deref(),
+            Some(group_id.as_str())
+        );
+
+        app.update_in(cx, |app, window, cx| {
+            app.open_add_dialog(window, cx);
+        });
+        cx.refresh().unwrap();
+        cx.simulate_keystrokes("escape");
+        cx.refresh().unwrap();
+        cx.read_entity(&app, |app, _| assert!(app.shell.dialog_body.is_none()));
+    }
+
+    #[test]
+    fn skill_list_sorts_by_name_and_supports_folder_style_group_drag_drop() {
+        let _locale_guard = LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        use gpui::MouseButton;
+        let mut cx = TestAppContext::single();
+        init(&mut cx);
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        for name in ["zeta", "alpha", "delta", "beta"] {
+            fs::create_dir_all(source.join(name)).unwrap();
+            fs::write(
+                source.join(name).join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Test\n---\n"),
+            )
+            .unwrap();
+        }
+        let (app, cx) = cx.add_window_view({
+            let data_dir = temp.path().join("data");
+            move |window, cx| KitterApp::new_in(data_dir, window, cx)
+        });
+        let group_id = app.update(cx, |app, cx| {
+            let scan = crate::source::scan_local(&source).unwrap();
+            let names = ["zeta", "alpha", "delta", "beta"].map(String::from);
+            scan.import_selected(&mut app.model.library, &names.into(), None)
+                .unwrap();
+            let group_id = app.model.library.create_group("Tools").unwrap().id;
+            // Assign alpha before zeta so zeta has a newer last_operated_at than alpha.
+            app.model
+                .library
+                .assign_group_by_storage("alpha", Some(&group_id))
+                .unwrap();
+            app.model
+                .library
+                .assign_group_by_storage("zeta", Some(&group_id))
+                .unwrap();
+            app.refresh(cx);
+            app.expand_skill_group(&group_id, cx);
+            group_id
+        });
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+
+        // Alphabetical order inside group and ungrouped regardless of operation time.
+        let alpha_y = cx.debug_bounds("skill-alpha").unwrap().origin.y;
+        let zeta_y = cx.debug_bounds("skill-zeta").unwrap().origin.y;
+        let beta_y = cx.debug_bounds("skill-beta").unwrap().origin.y;
+        let delta_y = cx.debug_bounds("skill-delta").unwrap().origin.y;
+        assert!(alpha_y < zeta_y, "alpha should appear above zeta");
+        assert!(beta_y < delta_y, "beta should appear above delta");
+
+        let drag_between = |cx: &mut gpui::VisualTestContext, from: &'static str, to: &'static str| {
+            cx.refresh().unwrap();
+            cx.run_until_parked();
+            let start = cx.debug_bounds(from).unwrap().center();
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(
+                start + point(px(5.), px(0.)),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            cx.refresh().unwrap();
+            let end = cx.debug_bounds(to).unwrap().center();
+            cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+            cx.refresh().unwrap();
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        };
+
+        // Drop ungrouped skill "delta" onto grouped skill row "zeta" -> joins "Tools".
+        drag_between(cx, "skill-delta", "skill-zeta");
+        cx.read_entity(&app, |app, _| {
+            let delta = app
+                .model
+                .skills
+                .iter()
+                .find(|s| s.record.name == "delta")
+                .unwrap();
+            assert_eq!(delta.record.group_id.as_deref(), Some(group_id.as_str()));
+        });
+
+        // Drop grouped skill "alpha" onto ungrouped skill row "beta" -> ungroups.
+        drag_between(cx, "skill-alpha", "skill-beta");
+        cx.read_entity(&app, |app, _| {
+            let alpha = app
+                .model
+                .skills
+                .iter()
+                .find(|s| s.record.name == "alpha")
+                .unwrap();
+            assert_eq!(alpha.record.group_id, None);
+        });
     }
 }
 

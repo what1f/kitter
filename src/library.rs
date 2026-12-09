@@ -537,6 +537,9 @@ impl SkillLibrary {
             existing.origin = record.origin;
             existing.description = record.description;
             existing.update_available = false;
+            if record.group_id.is_some() {
+                existing.group_id = record.group_id;
+            }
             record = existing;
         }
         let mut restored_override = None;

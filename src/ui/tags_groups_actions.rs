@@ -226,15 +226,24 @@ impl KitterApp {
         group_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let built_in = self
-            .model
-            .skills
+        self.groups_flow.skill_drop_target = None;
+        let to_move = skills
             .iter()
-            .filter(|skill| skill.record.origin.is_builtin())
-            .map(|skill| skill_storage_name(skill).to_string())
-            .collect::<HashSet<_>>();
+            .filter(|storage| {
+                self.model.skills.iter().any(|skill| {
+                    skill_storage_name(skill) == storage.as_str()
+                        && !skill.record.origin.is_builtin()
+                        && skill.record.group_id != group_id
+                })
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if to_move.is_empty() {
+            cx.notify();
+            return;
+        }
         let mut result = Ok(());
-        for skill in skills.iter().filter(|skill| !built_in.contains(*skill)) {
+        for skill in &to_move {
             result = self
                 .model
                 .library
@@ -245,6 +254,9 @@ impl KitterApp {
         }
         // Show the skills that did move even when a later one failed.
         self.refresh(cx);
+        if let Some(target_group) = group_id.as_deref() {
+            self.expand_skill_group(target_group, cx);
+        }
         match result {
             Ok(()) => self.show_notice(t!("skills.group_updated").to_string(), cx),
             Err(error) => self.show_notice(self.error_message(error), cx),
@@ -277,6 +289,9 @@ impl KitterApp {
                 self.groups_flow.move_skills.clear();
                 self.close_dialog(cx);
                 self.refresh(cx);
+                if let Some(target_group) = group_id.as_deref() {
+                    self.expand_skill_group(target_group, cx);
+                }
                 self.show_notice(t!("skills.group_updated").to_string(), cx);
             }
             Some(error) => self.show_notice(error, cx),

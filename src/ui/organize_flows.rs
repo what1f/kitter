@@ -801,8 +801,12 @@ impl KitterApp {
             )
     }
 
-    /// Several skills default to the source's group; a single skill only joins one the user picked.
+    /// Several skills default to the source's group; a single skill or existing-install adoption
+    /// only joins a group the user picked.
     fn add_group_applies(&self) -> bool {
+        if self.add_flow.kind == AddKind::Existing {
+            return self.add_flow.group_chosen;
+        }
         self.add_flow.selected.len() > 1 || self.add_flow.group_chosen
     }
 
@@ -839,7 +843,14 @@ impl KitterApp {
             .iter()
             .map(|group| group.name.clone())
             .collect::<Vec<_>>();
-        if let Some(default_group) = selected_group.clone()
+        let suggested_group = selected_group.clone().or_else(|| {
+            self.add_flow
+                .scan
+                .as_ref()
+                .map(|scan| scan.default_group_name())
+        });
+        if let Some(default_group) = suggested_group
+            && !default_group.trim().is_empty()
             && !group_options
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(&default_group))
@@ -857,7 +868,11 @@ impl KitterApp {
                     .when(self.add_flow.task.is_some(), |button| button.opacity(0.55)),
             )
             .content(move |_, _, popover_cx| {
-                let mut menu = kit::menu(p).w(px(240.));
+                let mut menu = kit::menu(p)
+                    .id("add-group-menu-scroll")
+                    .w(px(480.))
+                    .max_h(px(260.))
+                    .overflow_y_scroll();
                 let clear_app = app.clone();
                 menu = menu.child(
                     kit::menu_item(

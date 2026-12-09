@@ -482,9 +482,11 @@ impl KitterApp {
             let (import_id, import_dir) = (preset.id.clone(), parent);
             let row = entry
                 .row
+                .drag_over::<PresetFileDrag>(move |row, _, _, _| row.drop_fill(p))
                 .on_drop(cx.listener(move |this, drag: &PresetFileDrag, _, cx| {
                     this.move_preset_entry(drop_id.clone(), drag, &drop_dir, cx);
                 }))
+                .drag_over::<ExternalPaths>(move |row, _, _, _| row.drop_fill(p))
                 .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                     this.add_dropped_preset_files(
                         import_id.clone(),

@@ -45,6 +45,7 @@ impl KitterApp {
         self.tags_flow.assignment_label = None;
         self.tags_flow.return_to_assignment = None;
         self.groups_flow.drop_target = None;
+        self.groups_flow.skill_drop_target = None;
         self.groups_flow.edit = None;
         self.groups_flow.delete_pending = None;
         self.groups_flow.move_skills.clear();

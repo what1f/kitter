@@ -149,6 +149,9 @@ impl KitterApp {
         self.add_flow.selected.clear();
         self.add_flow.adoption_expanded.clear();
         self.add_flow.error = None;
+        self.add_flow.group_enabled = true;
+        self.add_flow.group_chosen = false;
+        self.add_flow.group_name = None;
         self.add_flow.task = Some(AddTask::Scanning);
         self.notify_dialog(cx);
         cx.spawn(async move |this, cx| {
@@ -220,7 +223,15 @@ impl KitterApp {
         let Some(scan) = self.add_flow.adoption_scan.clone() else {
             return;
         };
+        if self.groups_flow.edit == Some(GroupEdit::Create) {
+            self.commit_group_edit(cx);
+            if self.groups_flow.edit.is_some() {
+                return;
+            }
+        }
         let selected = self.add_flow.selected.clone();
+        let group_name = self.add_group_name();
+        let target_group_name = group_name.clone();
         let data_dir = self.model.library.data_dir().to_path_buf();
         self.add_flow.task = Some(AddTask::Importing);
         self.add_flow.error = None;
@@ -230,6 +241,7 @@ impl KitterApp {
                 .background_executor()
                 .spawn(async move {
                     let mut library = SkillLibrary::open_in(data_dir)?;
+                    let mut group_id = None;
                     let mut succeeded = HashSet::new();
                     let mut failures = Vec::new();
                     let mut last = None;
@@ -240,6 +252,17 @@ impl KitterApp {
                             .try_for_each(|c| c.verify())
                             .and_then(|()| {
                                 library.adopt(candidate, &scan.references_for(candidate))
+                            })
+                            .and_then(|storage| {
+                                if let Some(name) = group_name.as_deref() {
+                                    if group_id.is_none() {
+                                        group_id = Some(library.ensure_group(name)?);
+                                    }
+                                    if let Some(id) = group_id.as_deref() {
+                                        library.assign_group_by_storage(&storage, Some(id))?;
+                                    }
+                                }
+                                Ok(storage)
                             });
                         match result {
                             Ok(storage) => {
@@ -270,6 +293,11 @@ impl KitterApp {
                         }
                         this.reset_adoption_rows();
                         this.refresh(cx);
+                        if !succeeded.is_empty()
+                            && let Some(name) = target_group_name.as_deref()
+                        {
+                            this.expand_skill_group_by_name(name, cx);
+                        }
                         if failures.is_empty() {
                             this.close_dialog(cx);
                             let message = crate::i18n::tn(

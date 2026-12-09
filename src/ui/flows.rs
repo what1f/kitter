@@ -20,9 +20,13 @@ impl KitterApp {
             AddKind::Npx => t!("add.source_placeholder").to_string(),
             AddKind::Local | AddKind::Existing => String::new(),
         };
+        let focus_input = matches!(self.add_flow.kind, AddKind::Npx | AddKind::Claude);
         self.add_flow.primary_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.set_placeholder(placeholder, window, cx);
+            if focus_input {
+                input.focus_handle(cx).focus(window, cx);
+            }
         });
         self.open_dialog(DialogKind::Add, cx);
     }
@@ -240,6 +244,13 @@ impl KitterApp {
         };
         let selected = self.add_flow.selected.clone();
         let group_name = self.add_group_name();
+        let target_group_name = group_name.clone();
+        let previous_skills = self
+            .model
+            .skills
+            .iter()
+            .map(|skill| skill_storage_name(skill).to_string())
+            .collect::<HashSet<_>>();
         let local_mode = self.add_flow.local_mode;
         let data_dir = self.model.library.data_dir().to_path_buf();
         self.add_flow.task = Some(AddTask::Importing);
@@ -282,8 +293,24 @@ impl KitterApp {
                                 ],
                             ),
                         };
-                        this.show_notice(message, cx);
                         this.refresh(cx);
+                        if summary.added > 0 {
+                            if let Some(name) = target_group_name.as_deref() {
+                                this.expand_skill_group_by_name(name, cx);
+                            }
+                            if let Some(added_storage) = this
+                                .model
+                                .skills
+                                .iter()
+                                .map(|skill| skill_storage_name(skill))
+                                .find(|storage| !previous_skills.contains(*storage))
+                                .map(str::to_string)
+                            {
+                                this.skills_view.selection.select_one(added_storage);
+                                cx.notify();
+                            }
+                        }
+                        this.show_notice(message, cx);
                     }
                     Err(error) => {
                         this.add_flow.error = Some(this.error_message(error));

@@ -167,6 +167,8 @@ pub(super) struct TagsFlowState {
 
 pub(super) struct GroupsFlowState {
     pub drop_target: Option<(GroupDragScope, String, TagDropPosition)>,
+    /// Active drop highlight while dragging skills: `(hovered_row_key, target_group_id)`.
+    pub skill_drop_target: Option<(String, Option<String>)>,
     pub name_input: Entity<InputState>,
     pub edit: Option<GroupEdit>,
     pub delete_pending: Option<String>,

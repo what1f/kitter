@@ -99,9 +99,6 @@ impl KitterApp {
             });
         let mut form =
             kit::form().child(kit::field(p, t!("add.source").to_string(), source_control));
-        if !self.add_flow.selected.is_empty() && self.add_flow.kind != AddKind::Existing {
-            form = form.child(self.add_group_control(cx));
-        }
         if self.add_flow.kind == AddKind::Existing {
             let root_label = self
                 .add_flow
@@ -402,6 +399,9 @@ impl KitterApp {
                             .child(display_path(Path::new(scan.source_label()))),
                     ),
             );
+        }
+        if !self.add_flow.selected.is_empty() {
+            form = form.child(self.add_group_control(cx));
         }
         let has_scan = self.add_flow.scan.is_some() || self.add_flow.adoption_scan.is_some();
         let ready = !pending
