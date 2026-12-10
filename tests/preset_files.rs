@@ -209,6 +209,9 @@ fn cli_installs_syncs_and_uninstalls_global_agents_md_for_selected_agents() {
     let run = |args: &[&str], input: Option<&[u8]>| -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_kitter"))
             .env("KITTER_HOME", &data)
+            // Windows reads the profile folder from the shell API, so the home
+            // override is what makes this fixture home global on every platform.
+            .env("KITTER_USER_HOME", &home)
             .env("HOME", &home)
             .env("USERPROFILE", &home)
             .env_remove("CODEX_HOME")

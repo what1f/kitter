@@ -939,7 +939,7 @@ fn adopt_skills(
     all: bool,
     json: bool,
 ) -> Result<()> {
-    let home = dirs::home_dir().context(kitter::user_error!("errors.home_missing"))?;
+    let home = kitter::user_home().context(kitter::user_error!("errors.home_missing"))?;
     let roots = if roots.is_empty() {
         vec![home.clone()]
     } else {

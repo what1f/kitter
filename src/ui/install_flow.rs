@@ -24,7 +24,7 @@ impl KitterApp {
         let Ok(preset) = self.presets_view.store.preset(id) else {
             return false;
         };
-        let Some(home) = dirs::home_dir() else {
+        let Some(home) = crate::user_home() else {
             return false;
         };
         let has_skills = !preset.skills.is_empty();
@@ -90,7 +90,7 @@ impl KitterApp {
         let p = self.palette();
         let global_allowed = self.install_flow_allows_global();
         let destination = if self.install_flow.global {
-            global_allowed.then(dirs::home_dir).flatten()
+            global_allowed.then(crate::user_home).flatten()
         } else {
             self.projects_view.open_project.clone()
         };
@@ -131,7 +131,7 @@ impl KitterApp {
         };
         let selected_global = self.install_flow.global;
         let selected_project = self.projects_view.open_project.clone();
-        let home = dirs::home_dir();
+        let home = crate::user_home();
         let project_choices = home
             .iter()
             .filter(|_| global_allowed)
@@ -282,7 +282,7 @@ impl KitterApp {
         self.install_flow.error = None;
         let result = (|| -> anyhow::Result<project::InstallPlan> {
             let project = if self.install_flow.global {
-                dirs::home_dir()
+                crate::user_home()
             } else {
                 self.projects_view.open_project.clone()
             }
@@ -416,7 +416,7 @@ impl KitterApp {
                 )
         };
         let destination = if self.install_flow.global {
-            dirs::home_dir()
+            crate::user_home()
         } else {
             self.projects_view.open_project.clone()
         };
@@ -560,12 +560,12 @@ impl KitterApp {
                     .text_size(px(fs_small()))
                     .text_color(p.muted)
                     .child(if self.install_flow_global_instructions_only() {
-                        dirs::home_dir()
+                        crate::user_home()
                             .and_then(|home| target.global_instructions_file(&home))
                             .map(|path| display_path(&path))
                             .unwrap_or_default()
                     } else if self.install_flow.global {
-                        dirs::home_dir()
+                        crate::user_home()
                             .and_then(|home| target.global_dir(&home))
                             .map(|root| display_path(&root))
                             .unwrap_or_default()
@@ -646,7 +646,7 @@ impl KitterApp {
                 skills,
                 batch,
             } => {
-                let global_scope = dirs::home_dir()
+                let global_scope = crate::user_home()
                     .as_ref()
                     .is_some_and(|home| home == project);
                 let kinds = skills
@@ -954,7 +954,7 @@ impl KitterApp {
                                                 .context_estimates
                                                 .borrow_mut()
                                                 .remove(project);
-                                            if !dirs::home_dir()
+                                            if !crate::user_home()
                                                 .as_ref()
                                                 .is_some_and(|home| home == project)
                                             {

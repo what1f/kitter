@@ -905,7 +905,7 @@ fn project_key(project: &Path) -> PathBuf {
 }
 
 fn is_home(project: &Path) -> bool {
-    dirs::home_dir().is_some_and(|home| project_key(&home) == project_key(project))
+    crate::user_home().is_some_and(|home| project_key(&home) == project_key(project))
 }
 
 fn now() -> u64 {

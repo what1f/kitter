@@ -232,7 +232,7 @@ fn standalone_cli() -> Option<PathBuf> {
     } else {
         "kitter"
     };
-    let path = dirs::home_dir()?.join(".local").join("bin").join(name);
+    let path = crate::user_home()?.join(".local").join("bin").join(name);
     path.is_file().then_some(path)
 }
 

@@ -53,7 +53,7 @@ impl KitterApp {
 
     pub(super) fn install_selected(&mut self, cx: &mut Context<Self>) {
         let Some(project) = (if self.install_flow.global {
-            dirs::home_dir()
+            crate::user_home()
         } else {
             self.projects_view.open_project.clone()
         }) else {
@@ -130,7 +130,7 @@ impl KitterApp {
         if self.add_flow.task.is_some() {
             return;
         }
-        let Some(home) = dirs::home_dir() else {
+        let Some(home) = crate::user_home() else {
             return;
         };
         let projects = self.model.library.config.project_paths();

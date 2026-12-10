@@ -82,7 +82,7 @@ use surface_art::SurfaceExt;
 use theme::*;
 
 fn display_path(path: &Path) -> String {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::user_home() else {
         return path.display().to_string();
     };
     if path == home {
@@ -3174,7 +3174,7 @@ mod e2e_tests {
             let data_dir = data_dir.clone();
             move |window, cx| KitterApp::new_in(data_dir, window, cx)
         });
-        let home = dirs::home_dir();
+        let home = crate::user_home();
         app.update(cx, |app, cx| {
             for name in [
                 "fixture-filter-global",

@@ -29,7 +29,7 @@ impl KitterApp {
                     this.model.skills = this.model.library.list().unwrap_or_default();
                     if this.install_flow.modal {
                         this.install_flow.global =
-                            dirs::home_dir().as_ref() == this.projects_view.open_project.as_ref();
+                            crate::user_home().as_ref() == this.projects_view.open_project.as_ref();
                         this.notify_dialog(cx);
                     } else {
                         cx.notify();

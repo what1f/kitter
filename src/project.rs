@@ -210,7 +210,7 @@ fn is_supported_installation_path(installation: &ProjectSkillInstallation) -> bo
             .target
             .project_dir()
             .is_some_and(|dir| parent.ends_with(dir))
-            || dirs::home_dir().is_some_and(|home| {
+            || crate::user_home().is_some_and(|home| {
                 if parent.ancestors().any(|project| {
                     installation.target.project_root(project, &home).as_deref() == Some(parent)
                 }) {

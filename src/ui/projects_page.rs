@@ -161,7 +161,7 @@ impl KitterApp {
                 .iter()
                 .all(|name| self.projects_view.batch_selected.contains(name));
         let project = open_project.to_path_buf();
-        let global_scope = dirs::home_dir()
+        let global_scope = crate::user_home()
             .as_ref()
             .is_some_and(|home| home == open_project);
         let select_all_label = if all_selected {
@@ -451,7 +451,7 @@ impl KitterApp {
             .value()
             .trim()
             .to_lowercase();
-        let global_root = dirs::home_dir();
+        let global_root = crate::user_home();
         let global_skill_count = global_root
             .as_ref()
             .and_then(|path| self.context_estimate_snapshot(path, cx))

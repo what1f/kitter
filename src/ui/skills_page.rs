@@ -305,7 +305,7 @@ impl KitterApp {
                 )
                 .child(
                     div().text_size(px(fs_small())).text_color(p.muted).child(
-                        if dirs::home_dir()
+                        if crate::user_home()
                             .is_some_and(|home| self.skill_installed_at(skill, &home, cx))
                         {
                             if skill.installed_projects == 0 {
@@ -1510,7 +1510,7 @@ impl KitterApp {
         let home_snapshot = self
             .skills_view
             .install_filter
-            .and_then(|_| dirs::home_dir())
+            .and_then(|_| crate::user_home())
             .and_then(|home| self.project_snapshot(&home, cx));
         let visible_skills = self
             .model
@@ -2450,7 +2450,7 @@ impl KitterApp {
     ) -> Div {
         let p = self.palette();
         let mut body = div().p(px(24.)).flex_1().overflow_hidden();
-        let home = dirs::home_dir();
+        let home = crate::user_home();
         let roots = home
             .iter()
             .cloned()

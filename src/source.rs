@@ -1028,7 +1028,7 @@ fn find_tool(name: &str) -> Option<PathBuf> {
             .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
             .collect();
     }
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::user_home() {
         candidates.extend(names.iter().map(|name| home.join(".local/bin").join(name)));
         let nvm = home.join(".nvm/versions/node");
         if let Ok(versions) = fs::read_dir(nvm) {
@@ -1092,7 +1092,7 @@ fn find_claude_skill(plugin: &str, skill: &str) -> Result<PathBuf> {
 }
 
 fn find_claude_skills(plugin: &str) -> Result<Vec<PathBuf>> {
-    let root = dirs::home_dir()
+    let root = crate::user_home()
         .context(crate::user_error!("errors.home_unavailable"))?
         .join(".claude/plugins/cache");
     let mut candidates = WalkDir::new(root)

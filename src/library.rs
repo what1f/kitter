@@ -324,7 +324,7 @@ impl SkillLibrary {
 
     pub fn list(&self) -> Result<Vec<SkillSummary>> {
         let mut result = vec![];
-        let home = dirs::home_dir().map(|dir| dunce::canonicalize(&dir).unwrap_or(dir));
+        let home = crate::user_home().map(|dir| dunce::canonicalize(&dir).unwrap_or(dir));
         let installed = self
             .config
             .recent_projects
@@ -949,7 +949,7 @@ impl SkillLibrary {
         for project in presets.projects() {
             crate::project::uninstall_all_from_path(&project, &record.name, &path)?;
         }
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = crate::user_home() {
             crate::project::uninstall_all_from_path(&home, &record.name, &path)?;
         }
         if let Some(adopted) = self.registry.adopted_sources.get(storage_name) {

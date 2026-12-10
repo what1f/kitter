@@ -284,7 +284,7 @@ impl KitterApp {
                     this.refresh_context_estimate(refresh_path.clone(), cx);
                 }),
             );
-        let is_global_context = dirs::home_dir().as_ref().is_some_and(|home| home == path);
+        let is_global_context = crate::user_home().as_ref().is_some_and(|home| home == path);
         let mut ordered_estimates = estimates
             .iter()
             .filter(|estimate| {

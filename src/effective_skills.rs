@@ -509,7 +509,7 @@ struct SkillMetadata {
 /// the same resolved roots as discovery; Skill validation and overrides still
 /// determine availability after installation.
 pub fn agents_reading_root(project: &Path, root: &Path) -> Vec<AgentId> {
-    let home = dirs::home_dir().unwrap_or_else(|| project.to_path_buf());
+    let home = crate::user_home().unwrap_or_else(|| project.to_path_buf());
     agents_reading_root_with_home(project, &home, root)
 }
 
@@ -544,7 +544,7 @@ pub fn estimate_project(project: &Path) -> Vec<AgentContextEstimate> {
 }
 
 pub fn estimate_project_view(project: &Path, view: SkillView) -> Vec<AgentContextEstimate> {
-    let home = dirs::home_dir().unwrap_or_else(|| project.to_path_buf());
+    let home = crate::user_home().unwrap_or_else(|| project.to_path_buf());
     let context = DiscoveryContext {
         cwd: project.to_path_buf(),
         home: home.clone(),
@@ -580,7 +580,7 @@ pub fn check_project(
     Vec<AgentContextEstimate>,
     Vec<crate::agent_plugins::PluginDiagnostic>,
 ) {
-    let home = dirs::home_dir().unwrap_or_else(|| project.to_path_buf());
+    let home = crate::user_home().unwrap_or_else(|| project.to_path_buf());
     let context = DiscoveryContext {
         cwd: project.to_path_buf(),
         home: home.clone(),

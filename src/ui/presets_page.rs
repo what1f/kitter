@@ -624,7 +624,7 @@ impl KitterApp {
 
     fn preset_projects_tab(&self, preset: &Preset, cx: &mut Context<Self>) -> Div {
         let p = self.palette();
-        let home = dirs::home_dir();
+        let home = crate::user_home();
         let projects = self
             .presets_view
             .store
@@ -1082,7 +1082,7 @@ impl KitterApp {
                 t!("common.remove").to_string(),
             ),
             PresetConfirmation::Overwrite(_, projects) => {
-                let home = dirs::home_dir();
+                let home = crate::user_home();
                 let names = projects
                     .iter()
                     .map(|project| {

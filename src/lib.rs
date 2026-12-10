@@ -29,3 +29,15 @@ pub mod ui;
 pub use config::AppConfig;
 pub use library::SkillLibrary;
 pub use model::*;
+
+/// The user's home folder, which decides whether an install is global.
+///
+/// `KITTER_USER_HOME` overrides it so tests and portable setups can use a
+/// fixture home. `dirs::home_dir()` is not enough on its own: Windows reads the
+/// profile folder from the shell API and ignores `HOME`/`USERPROFILE`.
+pub fn user_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("KITTER_USER_HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(dirs::home_dir)
+}

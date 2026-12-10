@@ -498,10 +498,10 @@ impl KitterApp {
         let allows_global = self.preset_allows_global(&id);
         let global = allows_global
             && match &project {
-                Some(path) => dirs::home_dir().as_ref() == Some(path),
+                Some(path) => crate::user_home().as_ref() == Some(path),
                 None => self.projects_view.global_project_view,
             };
-        let home = dirs::home_dir();
+        let home = crate::user_home();
         if let Some(path) = project.filter(|path| home.as_ref() != Some(path)) {
             self.projects_view.open_project = Some(path);
         } else if self.projects_view.open_project.is_none() {
@@ -523,7 +523,7 @@ impl KitterApp {
             return;
         };
         let Some(project) = (if self.install_flow.global {
-            dirs::home_dir()
+            crate::user_home()
         } else {
             self.projects_view.open_project.clone()
         }) else {

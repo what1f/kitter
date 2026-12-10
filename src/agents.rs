@@ -43,7 +43,7 @@ pub(crate) fn omp_agent_dir(home: &Path) -> PathBuf {
 }
 
 pub fn installation_root(project: &Path, target: &InstallTarget) -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = crate::user_home()?;
     if crate::effective_skills::same_directory(project, &home) {
         global_target_root(project, target)
     } else {

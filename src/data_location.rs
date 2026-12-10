@@ -146,7 +146,7 @@ fn resolve(path: &Path) -> PathBuf {
 /// Every project Kitter knows, plus the home folder for user-level installs.
 fn install_roots(data_dir: &Path) -> Result<Vec<PathBuf>> {
     let config = AppConfig::load_from(data_dir)?;
-    let mut roots = dirs::home_dir().into_iter().collect::<Vec<_>>();
+    let mut roots = crate::user_home().into_iter().collect::<Vec<_>>();
     roots.extend(config.recent_projects);
     roots.extend(PresetStore::open_in(data_dir)?.projects());
     Ok(roots)
