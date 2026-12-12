@@ -1,0 +1,125 @@
+{
+  "name": "Liquid Glass",
+  "extends": "solid_glass",
+  "shape": {
+    "radius_sm": 7,
+    "radius_md": 10,
+    "radius_lg": 14,
+    "radius_xl": 16,
+    "radius_modal": 20
+  },
+  "materials": {
+    "sidebar": {
+      "border": "glass_rim",
+      "glass": {
+        "enabled": true,
+        "style": "regular",
+        "clarity": 0.45,
+        "tint": "glass_sidebar_tint",
+        "scroll_edge": "soft"
+      }
+    },
+    "pane": {
+      "border": "glass_rim",
+      "shadows": [
+        "inset 0 1 0 0 rim",
+        "inset 0 0 0 1 inner",
+        "0 1 2 0 contact",
+        "0 10 28 -14 shade"
+      ]
+    },
+    "popover": {
+      "border": "glass_popover_edge",
+      "glass": {
+        "enabled": true,
+        "style": "regular",
+        "clarity": 0.25,
+        "tint": "glass_popover_tint"
+      },
+      "shadows": [
+        "inset 0 1 0 0 rim",
+        "0 20 48 -16 shade",
+        "0 6 16 -6 lift"
+      ]
+    },
+    "dialog": {
+      "border": "glass_popover_edge",
+      "glass": {
+        "enabled": true,
+        "style": "regular",
+        "clarity": 0.2,
+        "tint": "glass_dialog_tint"
+      },
+      "shadows": [
+        "inset 0 1 0 0 rim",
+        "0 28 64 -18 shade",
+        "0 8 20 -8 lift"
+      ]
+    },
+    "control": {
+      "fill": "control",
+      "border": "glass_rim",
+      "glass": {
+        "enabled": true,
+        "style": "clear",
+        "clarity": 0.6,
+        "tint": "glass_control_tint"
+      },
+      "shadows": [
+        "inset 0 1 0 0 control_rim",
+        "0 1 2 0 contact"
+      ]
+    },
+    "state": {
+      "fill": "state",
+      "glass": {
+        "enabled": true,
+        "style": "clear",
+        "clarity": 0.5,
+        "tint": "glass_state_tint"
+      },
+      "shadows": [
+        "inset 0 1 0 0 state_rim",
+        "inset 0 0 0 1 state_edge"
+      ]
+    }
+  },
+  "light": {
+    "colors": {
+      "window": "#eceef3",
+      "base": "#eceef3",
+      "sidebar": "#f2f4f8",
+      "pane": "#eceef3",
+      "surface": "#f4f6fa",
+      "elevated": "#f7f8fb",
+      "accent": "#0066d6",
+      "focus": "#0066d680",
+      "glass_rim": "#ffffffa6",
+      "glass_popover_edge": "#2f384a26",
+      "glass_sidebar_tint": "#ffffff59",
+      "glass_popover_tint": "#ffffff78",
+      "glass_dialog_tint": "#ffffff85",
+      "glass_control_tint": "#ffffff4d",
+      "glass_state_tint": "#1e263612"
+    }
+  },
+  "dark": {
+    "colors": {
+      "window": "#0b0c0f",
+      "base": "#0b0c0f",
+      "sidebar": "#101216",
+      "pane": "#0c0d10",
+      "surface": "#1c1e24",
+      "elevated": "#1f2128",
+      "accent": "#6eb4ff",
+      "focus": "#6eb4ff80",
+      "glass_rim": "#ffffff24",
+      "glass_popover_edge": "#ffffff1f",
+      "glass_sidebar_tint": "#1c1f2666",
+      "glass_popover_tint": "#22252e7a",
+      "glass_dialog_tint": "#1e20288a",
+      "glass_control_tint": "#ffffff12",
+      "glass_state_tint": "#ffffff1a"
+    }
+  }
+}
