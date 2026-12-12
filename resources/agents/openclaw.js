@@ -11,6 +11,7 @@ function config(ctx) {
 export default defineAgent({
   apiVersion: 1,
   id: "openclaw",
+  aliases: ["open_claw"],
   name: "OpenClaw",
   icon: "builtin:openclaw",
   install: { project: "skills", global: ctx => ctx.path("skills", stateDir(ctx)) },

@@ -5,6 +5,16 @@ export default defineAgent({
   id: "pi",
   name: "Pi",
   icon: "builtin:pi",
+  adoption: {
+    ignoreDirs: [
+      [".pi", "plugins"],
+      [".pi", "extensions"],
+      [".pi", "packages"],
+      [".pi", "agent", "plugins"],
+      [".pi", "agent", "extensions"],
+      [".pi", "agent", "packages"],
+    ],
+  },
   install: {
     project: ".pi/skills",
     global: "${env:PI_CODING_AGENT_DIR:-~/.pi/agent}/skills",

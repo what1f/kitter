@@ -8,6 +8,18 @@ export default defineAgent({
   id: "codex",
   name: "Codex",
   icon: "builtin:codex",
+  adoption: {
+    ignoreDirs: [
+      [".codex", "plugins"],
+      [".codex", "extensions"],
+      [".codex", "packages"],
+    ],
+  },
+  trigger: {
+    companionFile: "agents/openai.yaml",
+    companionYamlPath: "policy.allow_implicit_invocation",
+    invertBool: true,
+  },
   skills: standard.skills({
     roots(ctx) {
       const roots = [];
