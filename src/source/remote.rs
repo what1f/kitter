@@ -62,7 +62,7 @@ impl RemoteSkill {
     pub(super) fn parse(input: &str) -> Result<Self> {
         let input = input.trim();
         if input.starts_with('-') || input.is_empty() {
-            bail!(t!("errors.source_address_invalid").to_string());
+            crate::user_bail!("errors.source_address_invalid");
         }
         let mut source = Self {
             repository: input.into(),
@@ -112,7 +112,7 @@ impl RemoteSkill {
             // owner/repo[@ref] is a GitHub repository; never guess arbitrary URLs.
             let (repo, reference) = input.split_once('@').unwrap_or((input, ""));
             if repo.split('/').count() != 2 || repo.split('/').any(str::is_empty) {
-                bail!(t!("errors.update_source_missing").to_string());
+                crate::user_bail!("errors.update_source_missing");
             }
             source.repository = format!("https://github.com/{}", repo.trim_end_matches(".git"));
             source.reference = (!reference.is_empty()).then(|| reference.to_owned());
@@ -148,7 +148,7 @@ pub(super) fn prepare(
             } => super::legacy_npx_source(library, repository, skill)
                 .map(Ok)
                 .unwrap_or_else(|| RemoteSkill::parse(repository))?,
-            _ => bail!(t!("errors.update_source_missing").to_string()),
+            _ => crate::user_bail!("errors.update_source_missing"),
         }
     };
     let root = library.skill_path_by_storage(&record.storage_name)?;
@@ -168,7 +168,7 @@ pub(super) fn prepare(
             .path()
             .strip_prefix(&root)?
             .to_str()
-            .context(t!("errors.update_source_missing").to_string())?
+            .context(crate::user_error!("errors.update_source_missing"))?
             .replace('\\', "/");
         let bytes = if path == "SKILL.md" && original.is_some() {
             original.unwrap().skill_md.as_bytes().to_vec()
@@ -180,7 +180,7 @@ pub(super) fn prepare(
         } else if entry.file_type().is_symlink() {
             fs::read_link(entry.path())?
                 .to_str()
-                .context(t!("errors.update_source_missing").to_string())?
+                .context(crate::user_error!("errors.update_source_missing"))?
                 .as_bytes()
                 .to_vec()
         } else {
@@ -252,7 +252,7 @@ fn skill_path(snapshot: &Snapshot, skill: &CheckSkill) -> Result<String> {
             .all(|part| matches!(part, Component::Normal(_)))
             && !path.is_empty()
         {
-            bail!(t!("errors.update_source_missing").to_string());
+            crate::user_bail!("errors.update_source_missing");
         }
         return Ok(path.into());
     }
@@ -271,7 +271,7 @@ fn skill_path(snapshot: &Snapshot, skill: &CheckSkill) -> Result<String> {
         .collect::<Vec<_>>();
     match paths.as_slice() {
         [path] => Ok((*path).into()),
-        _ => bail!(t!("errors.update_source_missing").to_string()),
+        _ => crate::user_bail!("errors.update_source_missing"),
     }
 }
 
@@ -291,7 +291,7 @@ fn compare(snapshot: &Snapshot, skill: &CheckSkill) -> Result<bool> {
     }
     if !remote.contains_key("SKILL.md") {
         // A removed skill cannot be upgraded using the current source.
-        bail!(t!("errors.repository_skill_missing").to_string());
+        crate::user_bail!("errors.repository_skill_missing");
     }
     Ok(remote.len() != skill.files.len()
         || remote.iter().any(|(path, oid)| {
@@ -313,19 +313,19 @@ fn add_comparison_entry(
     let entry = &snapshot.files[source];
     // A submodule needs its own revision/source, including through a link.
     if entry.mode == "160000" {
-        bail!(t!("errors.update_source_missing").to_string());
+        crate::user_bail!("errors.update_source_missing");
     }
     if entry.mode != "120000" || local.get(destination) == Some(&entry.oid) {
         files.insert(destination.into(), entry.oid.clone());
         return Ok(());
     }
     if depth >= 16 {
-        bail!(t!("errors.update_source_missing").to_string());
+        crate::user_bail!("errors.update_source_missing");
     }
     let target = entry
         .link_target
         .as_deref()
-        .context(t!("errors.update_source_missing").to_string())?;
+        .context(crate::user_error!("errors.update_source_missing"))?;
     let mut resolved = Path::new(source)
         .parent()
         .unwrap_or(Path::new(""))
@@ -335,7 +335,7 @@ fn add_comparison_entry(
             Component::Normal(part) => resolved.push(part),
             Component::CurDir => {}
             Component::ParentDir if resolved.pop() => {}
-            _ => bail!(t!("errors.update_source_missing").to_string()),
+            _ => crate::user_bail!("errors.update_source_missing"),
         }
     }
     let resolved = resolved.to_string_lossy().replace('\\', "/");
@@ -362,7 +362,7 @@ fn add_comparison_entry(
         }
     }
     if !found {
-        bail!(t!("errors.update_source_missing").to_string());
+        crate::user_bail!("errors.update_source_missing");
     }
     Ok(())
 }
@@ -396,9 +396,9 @@ fn resolve_revision(key: &RemoteKey) -> Result<String> {
         .or_else(|| revisions.iter().find(|(_, name)| name.ends_with("^{}")))
         .or_else(|| revisions.first())
         .map(|(oid, _)| (*oid).to_owned())
-        .context(t!("errors.update_source_missing").to_string())?;
+        .context(crate::user_error!("errors.update_source_missing"))?;
     if !is_oid(&revision) {
-        bail!(t!("errors.update_source_missing").to_string());
+        crate::user_bail!("errors.update_source_missing");
     }
     Ok(revision)
 }
@@ -464,10 +464,10 @@ fn snapshot(data_dir: &Path, key: &RemoteKey) -> Result<Snapshot> {
         let entry = std::str::from_utf8(entry)?;
         let (metadata, path) = entry
             .split_once('\t')
-            .context(t!("errors.update_source_missing").to_string())?;
+            .context(crate::user_error!("errors.update_source_missing"))?;
         let parts = metadata.split_whitespace().collect::<Vec<_>>();
         if parts.len() != 3 {
-            bail!(t!("errors.update_source_missing").to_string());
+            crate::user_bail!("errors.update_source_missing");
         }
         let link_target = if parts[0] == "120000" {
             let mut show = super::tool_command("git");
@@ -540,7 +540,7 @@ pub(super) fn git_output(command: &mut Command, timeout: Duration) -> Result<Vec
             let _ = child.kill();
             let _ = child.wait();
             waited?;
-            bail!(t!("errors.update_check_timeout").to_string());
+            crate::user_bail!("errors.update_check_timeout");
         }
     };
     use std::io::{Read, Seek};

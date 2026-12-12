@@ -6,6 +6,7 @@ use kitter::_rust_i18n_try_translate;
 use rust_i18n::_tr as t;
 fn main() {
     let _ = fix_path_env::fix();
+    kitter::ensure_valid_temp_dir();
     #[cfg(target_os = "windows")]
     install_windows_panic_reporter();
     kitter::ui::run();

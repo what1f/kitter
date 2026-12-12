@@ -72,28 +72,32 @@ impl fmt::Display for UserError {
 
 impl std::error::Error for UserError {}
 
+fn find_user_error(error: &anyhow::Error) -> Option<&UserError> {
+    error.downcast_ref::<UserError>().or_else(|| {
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<UserError>())
+    })
+}
+
 pub fn error_message(error: &anyhow::Error) -> String {
     eprintln!("Kitter: {error:#}");
-    for cause in error.chain() {
-        if let Some(error) = cause.downcast_ref::<UserError>() {
-            if let Some(detail) = &error.detail {
-                eprintln!("Kitter: {detail}");
-            }
+    if let Some(user_error) = find_user_error(error) {
+        if let Some(detail) = &user_error.detail {
+            eprintln!("Kitter: {detail}");
         }
+        return user_error.message.clone();
     }
-    error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<UserError>())
-        .map(|error| error.message.clone())
-        .unwrap_or_else(|| t!("errors.generic").to_string())
+    t!("errors.generic").to_string()
 }
 
 pub fn error_diagnostic(error: &anyhow::Error) -> String {
-    if let Some(error) = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<UserError>())
-    {
-        return error.detail.as_ref().unwrap_or(&error.message).clone();
+    if let Some(user_error) = find_user_error(error) {
+        return user_error
+            .detail
+            .as_ref()
+            .unwrap_or(&user_error.message)
+            .clone();
     }
     format!("{error:#}")
 }

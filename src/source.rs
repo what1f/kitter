@@ -773,7 +773,7 @@ fn check_one(library: &SkillLibrary, record: &SkillRecord) -> Result<bool> {
     let temp = TempDir::new()?;
     let source = match &record.origin {
         SkillOrigin::Builtin => return Ok(false),
-        SkillOrigin::Git { .. } => bail!(t!("errors.update_source_missing").to_string()),
+        SkillOrigin::Git { .. } => crate::user_bail!("errors.update_source_missing"),
         SkillOrigin::ClaudeMarketplace { plugin, skill } => find_claude_skill(plugin, skill)?,
         SkillOrigin::Local {
             path,

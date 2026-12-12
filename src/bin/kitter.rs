@@ -619,6 +619,7 @@ struct TagOutput {
 }
 
 fn main() {
+    kitter::ensure_valid_temp_dir();
     if let Err(error) = run() {
         eprintln!(
             "{}",

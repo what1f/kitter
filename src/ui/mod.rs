@@ -713,13 +713,15 @@ impl KitterApp {
             window,
             |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
-                    if this.add_flow.task.is_none() && this.add_flow.scan.is_some() {
-                        this.add_flow.scan = None;
-                        this.add_flow.selected.clear();
+                    if this.add_flow.task.is_none() {
                         this.add_flow.error = None;
-                        this.add_flow.group_enabled = true;
-                        this.add_flow.group_chosen = false;
-                        this.add_flow.group_name = None;
+                        if this.add_flow.scan.is_some() {
+                            this.add_flow.scan = None;
+                            this.add_flow.selected.clear();
+                            this.add_flow.group_enabled = true;
+                            this.add_flow.group_chosen = false;
+                            this.add_flow.group_name = None;
+                        }
                     }
                     this.notify_dialog(cx);
                 }
