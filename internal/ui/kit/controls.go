@@ -237,9 +237,6 @@ func Switch(on *ui.Signal[bool], label string) ui.Element {
 	row.Children(func() {
 		track := ui.SwitchBase(on).BaseStyle(
 			s.Direction(s.Horizontal),
-			s.Width(34),
-			s.Height(20),
-			s.Padding(2),
 			s.Align(s.Center),
 			s.NoShrink(true),
 			s.Cursor(s.CursorPointer),
@@ -247,6 +244,9 @@ func Switch(on *ui.Signal[bool], label string) ui.Element {
 			s.FocusVisible(s.BorderWidth(1), s.BorderColor(s.Palette.Focus)),
 			s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),
 		).Style(
+			s.Width(32),
+			s.Height(18),
+			s.Padding(2),
 			s.Dynamic(func() s.Attr {
 				sk := resolveSkin(skin.Get())
 				return s.Of(
@@ -261,20 +261,22 @@ func Switch(on *ui.Signal[bool], label string) ui.Element {
 		}
 		track.Children(func() {
 			ui.Box().BaseStyle(
-				s.Width(16),
-				s.Height(16),
 				s.NoShrink(true),
 				ds.TransitionSwitch(),
 			).Style(
+				s.Width(14),
+				s.Height(14),
 				s.Dynamic(func() s.Attr {
 					sk := resolveSkin(skin.Get())
 					tx := float32(0)
+					thumb := sk.Colors.SwitchThumb
 					if on.Get() {
 						tx = 14
+						thumb = sk.Colors.OnPrimary
 					}
 					return s.Of(
 						s.Radius(sk.Shape.RadiusPill),
-						s.Background(sk.Colors.SwitchThumb),
+						s.Background(thumb),
 						s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: sk.Colors.Shadow}),
 						s.X(tx),
 					)
