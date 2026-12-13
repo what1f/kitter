@@ -27,8 +27,18 @@ func projectsSidebar(
 
 	kit.ColumnPane(func() {
 		kit.PaneHeader(i18n.T("common.projects"), func() {
+			kit.EllipsisButton(i18n.T("common.existing_installations"), func(closeMenu func()) {
+				kit.MenuAction(i18n.T("common.existing_installations"), ds.IconDownload, false, func() {
+					closeMenu()
+					openAdoption()
+				})
+				kit.MenuAction(i18n.T("organize.new_tag"), ds.IconHash, false, func() {
+					closeMenu()
+					newTagInput.Set("")
+					newTagOpen.Set(true)
+				})
+			})
 			kit.IconButton(ds.IconPlus, i18n.T("projects.open_folder"), openFolderPicker, kit.WithSize(kit.SizeSM))
-			kit.IconButton(ds.IconDownload, i18n.T("common.existing_installations"), openAdoption, kit.WithSize(kit.SizeSM))
 		})
 
 		ui.Column().Style(
@@ -40,13 +50,13 @@ func projectsSidebar(
 			kit.SearchField(searchQuery, kit.WithPlaceholder(i18n.T("common.search_projects"))).
 				Style(s.Width(s.Fill))
 
-			tagFilterBar(store, newTagOpen, newTagInput)
+			tagFilterBar(store)
 		})
 
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Padding(4, 6),
+			s.Padding(2, 8, 8, 8),
 			s.Overflow(s.Clip),
 		).Children(func() {
 			ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() {
@@ -54,40 +64,26 @@ func projectsSidebar(
 			}, func() {
 				kit.VirtualList(filtered, func(e app.ProjectEntry) string { return e.Path }, func(entry app.ProjectEntry, _ ui.ListRow) {
 					projectSidebarRow(store, entry, homeDir, openTagEditor, requestRemove)
-				}).EstimatedRowHeight(50)
+				}).EstimatedRowHeight(52)
 			})
 		})
+	})
 
-		kit.Divider()
+	newProjectTagDialog(store, newTagOpen, newTagInput)
+}
+
+func tagFilterBar(store *app.Store) {
+	ui.Show(func() bool { return len(store.Projects.ProjectTags.Get()) > 0 }, func() {
 		ui.Row().Style(
 			s.Direction(s.Horizontal),
 			s.Width(s.Fill),
-			s.Padding(8, 10),
-			s.Gap(6),
+			s.Wrap(true),
 			s.Align(s.Center),
-			s.NoShrink(true),
+			s.Gap(4),
 		).Children(func() {
-			kit.Button(i18n.T("projects.open_folder"), openFolderPicker,
-				kit.WithIcon(ds.IconPlus),
-				kit.WithSize(kit.SizeSM),
-			).Style(s.Grow(1))
-			kit.IconButton(ds.IconDownload, i18n.T("common.existing_installations"), openAdoption, kit.WithSize(kit.SizeSM))
-		})
-	})
-}
-
-func tagFilterBar(store *app.Store, newTagOpen *ui.Signal[bool], newTagInput *ui.Signal[string]) {
-	ui.Row().Style(
-		s.Direction(s.Horizontal),
-		s.Width(s.Fill),
-		s.Wrap(true),
-		s.Align(s.Center),
-		s.Gap(4),
-	).Children(func() {
-		ui.Dynamic(func() {
-			tags := store.Projects.ProjectTags.Get()
-			activeTag := store.Projects.FilterTagID.Get()
-			if len(tags) > 0 {
+			ui.Dynamic(func() {
+				tags := store.Projects.ProjectTags.Get()
+				activeTag := store.Projects.FilterTagID.Get()
 				allTone := kit.ToneNeutral
 				if activeTag == 0 {
 					allTone = kit.ToneAccent
@@ -113,31 +109,6 @@ func tagFilterBar(store *app.Store, newTagOpen *ui.Signal[bool], newTagInput *ui
 						}),
 					)
 				}
-			}
-		})
-
-		addBtn := kit.IconButton(ds.IconHash, i18n.T("organize.new_tag"), func() {
-			newTagInput.Set("")
-			newTagOpen.Set(!newTagOpen.Peek())
-		}, kit.WithSize(kit.SizeSM))
-
-		kit.Popover(addBtn, newTagOpen, func() {
-			submitTag := func() {
-				name := strings.TrimSpace(newTagInput.Peek())
-				if name == "" {
-					return
-				}
-				store.Projects.CreateProjectTag(name, nil)
-				newTagInput.Set("")
-				newTagOpen.Set(false)
-			}
-			kit.TextInput(newTagInput,
-				kit.WithPlaceholder(i18n.T("common.tag_name")),
-				kit.WithOnSubmit(submitTag),
-			).Style(s.Width(180))
-			ui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End), s.Gap(6)).Children(func() {
-				kit.GhostButton(i18n.T("common.cancel"), func() { newTagOpen.Set(false) }, kit.WithSize(kit.SizeSM))
-				kit.PrimaryButton(i18n.T("agent_manage.add_button"), submitTag, kit.WithSize(kit.SizeSM))
 			})
 		})
 	})
@@ -156,14 +127,14 @@ func projectSidebarRow(
 			kit.IconButton(ds.IconHash, i18n.T("common.set_tags"), func() {
 				openTagEditor(entry)
 			}, kit.WithSize(kit.SizeSM))
-			kit.IconButton(ds.IconTrash, i18n.T("projects.remove_project"), func() {
+			kit.DangerIconButton(ds.IconTrash, i18n.T("projects.remove_project"), func() {
 				requestRemove(entry)
 			}, kit.WithSize(kit.SizeSM))
 		}
 	}
 
 	row := kit.ListRow(kit.ListRowOptions{
-		Height: 46,
+		Height: 50,
 		Selected: func() bool {
 			return store.Projects.SelectedProject.Get() == entry.Path
 		},
@@ -175,11 +146,22 @@ func projectSidebarRow(
 			if entry.IsGlobal {
 				icon = ds.IconHouse
 			}
-			kit.Icon(icon, 15)
-			ui.Column().Style(s.Grow(1), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-				kit.Text(projectDisplayName(entry)).Style(s.SingleLine(true))
-				if !entry.IsGlobal {
-					kit.Caption(shortenPath(entry.Path, homeDir)).Style(s.SingleLine(true))
+			kit.Icon(icon, 15).Style(s.Opacity(0.7))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
+				kit.MonoText(projectDisplayName(entry)).Style(
+					s.FontWeight(s.Medium),
+					s.SingleLine(true),
+				)
+				if entry.IsGlobal {
+					kit.MonoText(func() string {
+						_ = store.LocaleVersion.Get()
+						return i18n.TN("projects.user_level_skills", globalSkillCount(store))
+					}).Style(s.Opacity(0.55), s.SingleLine(true))
+				} else {
+					kit.MonoText(shortenPath(entry.Path, homeDir)).Style(
+						s.Opacity(0.55),
+						s.SingleLine(true),
+					)
 				}
 				if len(entry.Tags) > 0 {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(4)).Children(func() {
@@ -215,6 +197,28 @@ func projectSidebarRow(
 			}
 		})
 	}
+}
+
+func newProjectTagDialog(store *app.Store, open *ui.Signal[bool], input *ui.Signal[string]) {
+	submit := func() {
+		name := strings.TrimSpace(input.Peek())
+		if name == "" {
+			return
+		}
+		store.Projects.CreateProjectTag(name, nil)
+		input.Set("")
+		open.Set(false)
+	}
+
+	kit.Dialog(open, i18n.T("organize.new_tag"), func() {
+		kit.TextInput(input,
+			kit.WithPlaceholder(i18n.T("common.tag_name")),
+			kit.WithOnSubmit(submit),
+		).Style(s.Width(s.Fill))
+	}, func() {
+		kit.Button(i18n.T("common.cancel"), func() { open.Set(false) })
+		kit.PrimaryButton(i18n.T("agent_manage.add_button"), submit)
+	})
 }
 
 func projectTagEditorDialog(store *app.Store, open *ui.Signal[bool], projectPath *ui.Signal[string]) {
