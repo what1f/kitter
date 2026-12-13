@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -27,9 +28,9 @@ func Page(store *app.Store) ui.Element {
 				func() { skillsListPane(store, state) },
 				func() { skillDetailPane(store, state) },
 			).Limits(ui.SplitLimits{
-				FirstMin:  250,
-				FirstMax:  460,
-				SecondMin: 360,
+				FirstMin:  240,
+				FirstMax:  420,
+				SecondMin: 380,
 			})
 
 			addSkillDialog(store, state)
@@ -56,7 +57,27 @@ func skillsListPane(store *app.Store, state *pageState) {
 			store.Skills.SortMode.Get() != app.SkillSortRecent
 	})
 
+	countMemo := ui.NewMemo(func() string {
+		n := len(store.Skills.FilteredItems.Get())
+		if n == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%d", n)
+	})
+
+	treeItems := ui.NewMemoFunc(func() []skillListItem {
+		return buildSkillTreeItems(
+			store.Skills.FilteredItems.Get(),
+			store.Skills.Groups.Get(),
+			store.Skills.CollapsedGroups.Get(),
+			strings.TrimSpace(store.Skills.SearchQuery.Get()) != "",
+		)
+	}, nil)
+
 	triggerCheckUpdates := func() {
+		if store.Skills.CheckingUpdates.Peek() || store.Skills.Updating.Peek() {
+			return
+		}
 		ch := store.Skills.CheckUpdates()
 		go func() {
 			if err := <-ch; err != nil {
@@ -79,6 +100,9 @@ func skillsListPane(store *app.Store, state *pageState) {
 	}
 
 	triggerUpdateAll := func() {
+		if store.Skills.Updating.Peek() {
+			return
+		}
 		ch := store.Skills.UpdateAll()
 		go func() {
 			if err := <-ch; err == nil {
@@ -88,23 +112,30 @@ func skillsListPane(store *app.Store, state *pageState) {
 	}
 
 	kit.ColumnPane(func() {
-		kit.PaneHeader(i18n.T("common.skills"), func() {
-			ui.Show(hasUpdates, func() {
-				kit.Button(
-					i18n.T("updates.update_all"),
-					triggerUpdateAll,
-					kit.WithSize(kit.SizeSM),
-					kit.WithDisabledFunc(store.Skills.Updating.Get),
-				)
+		kit.PaneHeaderWithCount(i18n.T("common.skills"), countMemo, func() {
+			kit.EllipsisButton(i18n.T("common.skills"), func(closeMenu func()) {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					kit.MenuAction(i18n.T("common.check_updates"), ds.IconRotateCW, false, func() {
+						closeMenu()
+						triggerCheckUpdates()
+					})
+					ui.Show(hasUpdates, func() {
+						kit.MenuAction(i18n.T("updates.update_all"), ds.IconDownload, false, func() {
+							closeMenu()
+							triggerUpdateAll()
+						})
+					})
+					kit.Divider()
+					kit.MenuAction(i18n.T("common.manage_groups"), ds.IconFolder, false, func() {
+						closeMenu()
+						state.groupsOpen.Set(true)
+					})
+					kit.MenuAction(i18n.T("common.manage_tags"), ds.IconHash, false, func() {
+						closeMenu()
+						state.tagsOpen.Set(true)
+					})
+				})
 			})
-			kit.IconButton(
-				ds.IconRotateCW,
-				i18n.T("common.check_updates"),
-				triggerCheckUpdates,
-				kit.WithDisabledFunc(func() bool {
-					return store.Skills.CheckingUpdates.Get() || store.Skills.Updating.Get()
-				}),
-			)
 			kit.IconButton(
 				ds.IconPlus,
 				i18n.T("common.add_skill"),
@@ -112,13 +143,13 @@ func skillsListPane(store *app.Store, state *pageState) {
 			)
 		})
 
-		// Search bar + filter popover trigger.
+		// Compact search bar + filter popover trigger.
 		ui.Row().Style(
 			s.Direction(s.Horizontal),
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Gap(6),
-			s.Padding(10, 12, 6, 12),
+			s.Padding(10, 12, 8, 12),
 			s.NoShrink(true),
 		).Children(func() {
 			kit.SearchField(
@@ -139,34 +170,36 @@ func skillsListPane(store *app.Store, state *pageState) {
 					func() { state.filterOpen.Set(!state.filterOpen.Peek()) },
 				)
 				ui.Show(hasActiveFilters, func() {
-					kit.StatusDot(kit.ToneAccent, 6)
+					kit.StatusDot(kit.ToneAccent, 5)
 				})
 			})
 			skillsFilterPopover(store, state, filterTrigger, hasActiveFilters)
 		})
 
-		skillsGroupBar(store, state)
 		skillsProgressStrip(store)
-		kit.Divider()
 
-		// Virtualized skill list or empty state.
+		// Virtualized collapsible tree list or empty state.
 		ui.Show(
-			func() bool { return len(store.Skills.FilteredItems.Get()) > 0 },
+			func() bool { return len(treeItems.Get()) > 0 },
 			func() {
 				kit.VirtualList(
-					store.Skills.FilteredItems,
-					func(it domain.SkillSummary) string { return it.Record.EffectiveStorageName() },
-					func(it domain.SkillSummary, _ ui.ListRow) {
-						skillListRow(store, state, it)
+					treeItems,
+					func(item skillListItem) string { return item.key },
+					func(item skillListItem, _ ui.ListRow) {
+						if item.kind == listItemGroupHeader {
+							skillGroupHeaderRow(store, state, item.group, item.count)
+							return
+						}
+						skillListRow(store, state, item.skill, item.indented)
 					},
-				).EstimatedRowHeight(52).Style(s.Padding(6, 8))
+				).EstimatedRowHeight(50).Style(s.Padding(2, 8, 10, 8))
 			},
 			func() {
 				ui.Show(
 					func() bool { return len(store.Skills.Items.Get()) == 0 },
 					func() {
 						kit.EmptyState(
-							ds.IconSparkle,
+							ds.IconPackage,
 							i18n.T("cli.no_skills_found"),
 							i18n.T("skills.empty_hint"),
 							func() {
@@ -208,7 +241,7 @@ func skillsProgressStrip(store *app.Store) {
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Gap(8),
-			s.Padding(4, 12, 8, 12),
+			s.Padding(2, 12, 8, 12),
 			s.NoShrink(true),
 		).Children(func() {
 			kit.StatusDot(kit.ToneAccent, 6)
@@ -228,101 +261,6 @@ func skillsProgressStrip(store *app.Store) {
 			}).Style(s.Grow(1), s.SingleLine(true))
 		})
 	})
-}
-
-func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary) {
-	storage := it.Record.EffectiveStorageName()
-	name := it.Record.Name
-	desc := strings.TrimSpace(it.DisplayDescription())
-	builtin := it.Record.Origin.IsBuiltin()
-
-	row := kit.ListRow(kit.ListRowOptions{
-		Height: 48,
-		Selected: func() bool {
-			return store.Skills.SelectedStorage.Get() == storage
-		},
-		OnClick: func() {
-			store.Skills.Select(storage)
-		},
-		Content: func() {
-			kit.StatusDot(skillStatusTone(it), 7)
-			ui.Column().Style(s.Grow(1), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
-					kit.Text(name).Style(s.Grow(1), s.SingleLine(true))
-					if builtin {
-						kit.Icon(ds.IconCrown, 12)
-					}
-					if it.ManualOnly {
-						kit.Icon(ds.IconHand, 12)
-					}
-				})
-				if desc != "" {
-					kit.MutedText(desc).Style(s.SingleLine(true))
-				}
-			})
-		},
-		Actions: func() {
-			if it.Record.UpdateAvailable {
-				kit.IconButton(
-					ds.IconRotateCW,
-					i18n.T("skills.update"),
-					func() { store.Skills.UpdateSkill(storage) },
-					kit.WithDisabledFunc(store.Skills.Updating.Get),
-				)
-			}
-			kit.IconButton(
-				ds.IconDownload,
-				i18n.T("skills.install_skill"),
-				func() { state.openInstall(storage, name) },
-			)
-		},
-	})
-
-	kit.ContextMenu(row, func() []kit.ContextMenuItem {
-		items := []kit.ContextMenuItem{
-			{
-				Label:   i18n.T("skills.install_skill"),
-				Icon:    ds.IconDownload,
-				OnClick: func() { state.openInstall(storage, name) },
-			},
-		}
-		if it.Record.UpdateAvailable {
-			items = append(items, kit.ContextMenuItem{
-				Label:    i18n.T("skills.update"),
-				Icon:     ds.IconRotateCW,
-				Disabled: store.Skills.Updating.Peek(),
-				OnClick:  func() { store.Skills.UpdateSkill(storage) },
-			})
-		}
-		items = append(items, kit.ContextMenuItem{Separator: true})
-		items = append(items,
-			kit.ContextMenuItem{
-				Label:    i18n.T("common.rename"),
-				Icon:     ds.IconPencil,
-				Disabled: builtin,
-				OnClick:  func() { state.openRenameSkill(storage, name) },
-			},
-			kit.ContextMenuItem{
-				Label:    i18n.T("common.delete"),
-				Icon:     ds.IconTrash,
-				Danger:   true,
-				Disabled: builtin,
-				OnClick:  func() { state.openDeleteSkill(storage, name) },
-			},
-		)
-		return items
-	})
-}
-
-func skillStatusTone(it domain.SkillSummary) kit.Tone {
-	switch {
-	case it.Record.UpdateAvailable:
-		return kit.ToneWarning
-	case it.InstalledProjects > 0:
-		return kit.ToneSuccess
-	default:
-		return kit.ToneNeutral
-	}
 }
 
 func tr(key, en, zh string) string {

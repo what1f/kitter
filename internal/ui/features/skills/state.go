@@ -47,7 +47,7 @@ type pageState struct {
 
 func newPageState() *pageState {
 	return &pageState{
-		splitWidth:            ui.NewSignal[float32](320),
+		splitWidth:            ui.NewSignal[float32](280),
 		filterOpen:            ui.NewSignal(false),
 		addOpen:               ui.NewSignal(false),
 		installOpen:           ui.NewSignal(false),

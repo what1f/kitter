@@ -1,6 +1,8 @@
 package skills
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -15,15 +17,36 @@ import (
 )
 
 func skillDetailPane(store *app.Store, state *pageState) {
+	activeTab := ui.NewSignal(0) // 0: Installs, 1: Content
+	descExpanded := ui.NewSignal(false)
 	editingDesc := ui.NewSignal(false)
 	descDraft := ui.NewSignal("")
 	triggerIdx := ui.NewSignal(0)
 	groupSel := ui.NewSignal("")
 	tagPopoverOpen := ui.NewSignal(false)
-	markdownSig := ui.NewSignal("")
+	selectedFile := ui.NewSignal("SKILL.md")
+	fileContentSig := ui.NewSignal("")
 
 	syncing := false
 	lastStorage := ""
+
+	loadSkillFile := func(d *app.SkillDetail, rel string) {
+		if d == nil {
+			fileContentSig.Set("")
+			return
+		}
+		if rel == "" || rel == "SKILL.md" {
+			fileContentSig.Set(d.Markdown)
+			return
+		}
+		full := filepath.Join(d.Summary.Path, filepath.FromSlash(rel))
+		data, err := os.ReadFile(full)
+		if err != nil {
+			fileContentSig.Set(d.Markdown)
+			return
+		}
+		fileContentSig.Set(string(data))
+	}
 
 	ui.Watch(
 		func() *app.SkillDetail { return store.Skills.SelectedDetail.Get() },
@@ -31,11 +54,13 @@ func skillDetailPane(store *app.Store, state *pageState) {
 			syncing = true
 			if d == nil {
 				lastStorage = ""
+				descExpanded.Set(false)
 				editingDesc.Set(false)
 				descDraft.Set("")
 				triggerIdx.Set(0)
 				groupSel.Set("")
-				markdownSig.Set("")
+				selectedFile.Set("SKILL.md")
+				fileContentSig.Set("")
 				tagPopoverOpen.Set(false)
 				syncing = false
 				return
@@ -43,8 +68,10 @@ func skillDetailPane(store *app.Store, state *pageState) {
 			storage := d.Summary.Record.EffectiveStorageName()
 			if storage != lastStorage {
 				lastStorage = storage
+				descExpanded.Set(false)
 				editingDesc.Set(false)
 				tagPopoverOpen.Set(false)
+				selectedFile.Set("SKILL.md")
 			}
 			if !editingDesc.Peek() {
 				descDraft.Set(d.Summary.DisplayDescription())
@@ -60,12 +87,22 @@ func skillDetailPane(store *app.Store, state *pageState) {
 			if groupSel.Peek() != gid {
 				groupSel.Set(gid)
 			}
-			if markdownSig.Peek() != d.Markdown {
-				markdownSig.Set(d.Markdown)
+			curFile := selectedFile.Peek()
+			if curFile == "" || (curFile != "SKILL.md" && !slices.Contains(d.Files, curFile)) {
+				curFile = "SKILL.md"
+				selectedFile.Set(curFile)
 			}
+			loadSkillFile(d, curFile)
 			syncing = false
 		},
 	)
+
+	ui.Watch(selectedFile.Get, func(rel, _ string) {
+		if syncing {
+			return
+		}
+		loadSkillFile(store.Skills.SelectedDetail.Peek(), rel)
+	})
 
 	ui.Watch(triggerIdx.Get, func(idx, _ int) {
 		if syncing {
@@ -122,25 +159,36 @@ func skillDetailPane(store *app.Store, state *pageState) {
 			func() bool { return store.Skills.SelectedDetail.Get() != nil },
 			func() {
 				detailHeader(store, state)
-				kit.Divider()
+				detailDescriptionAndTags(store, state, descExpanded, tagPopoverOpen)
 
-				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Padding(16),
-						s.Gap(14),
-					).Children(func() {
-						detailDescriptionCard(store, editingDesc, descDraft)
-						detailMetadataCard(store, triggerIdx, groupSel)
-						detailTagsCard(store, state, tagPopoverOpen)
-						detailInstallsCard(store, state)
-						detailMarkdownCard(store, markdownSig)
-					})
+				kit.Tabs(
+					activeTab,
+					i18n.T("skills.installs"),
+					i18n.T("skills.content"),
+				).Style(s.Padding(0, 24, 10, 24))
+
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
+					kit.TabPanels(
+						activeTab,
+						func() { detailInstallsTab(store, state) },
+						func() {
+							detailContentTab(
+								store,
+								state,
+								selectedFile,
+								fileContentSig,
+								triggerIdx,
+								groupSel,
+								editingDesc,
+								descDraft,
+							)
+						},
+					)
 				})
 			},
 			func() {
 				kit.EmptyState(
-					ds.IconSparkle,
+					ds.IconPackage,
 					i18n.T("common.skills"),
 					i18n.T("skills.empty_hint"),
 					func() {
@@ -158,63 +206,109 @@ func skillDetailPane(store *app.Store, state *pageState) {
 }
 
 func detailHeader(store *app.Store, state *pageState) {
+	toggleManual := func() {
+		d := store.Skills.SelectedDetail.Peek()
+		if d == nil {
+			return
+		}
+		next := domain.TriggerManual
+		if d.Summary.ManualOnly {
+			next = domain.TriggerAutomatic
+		}
+		ch := store.Skills.SetTriggerMode(d.Summary.Record.EffectiveStorageName(), next)
+		go func() {
+			if err := <-ch; err == nil {
+				store.Notify(app.ToastSuccess, i18n.T("skills.trigger_timing_updated"), "")
+			}
+		}()
+	}
+
 	ui.Row().Style(
 		s.Direction(s.Horizontal),
 		s.Width(s.Fill),
-		s.Height(52),
-		s.Padding(0, 16),
+		s.Padding(20, 24, 14, 24),
 		s.Align(s.Center),
-		s.Gap(10),
+		s.Gap(12),
 		s.NoShrink(true),
-	).Children(func() {
-		kit.StatusDotFunc(func() kit.Tone {
-			d := store.Skills.SelectedDetail.Get()
-			if d == nil {
-				return kit.ToneNeutral
-			}
-			return skillStatusTone(d.Summary)
-		}, 8)
-
-		kit.Heading(func() string {
-			d := store.Skills.SelectedDetail.Get()
-			if d == nil {
-				return ""
-			}
-			return d.Summary.Record.Name
-		}).Style(s.Grow(1), s.SingleLine(true))
-
+	).DragWindow().Children(func() {
 		ui.Dynamic(func() {
 			d := store.Skills.SelectedDetail.Get()
-			if d == nil {
-				return
+			icon := ds.IconPackage
+			if d != nil && d.Summary.Record.Origin.IsBuiltin() {
+				icon = ds.IconCrown
 			}
-			if d.Summary.Version != nil && strings.TrimSpace(*d.Summary.Version) != "" {
-				kit.Chip(*d.Summary.Version)
-			}
+			kit.IconTile(icon, 36)
+		})
+
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
+			ui.Row().Style(
+				s.Direction(s.Horizontal),
+				s.Align(s.Center),
+				s.Gap(8),
+				s.Width(s.Fill),
+			).Children(func() {
+				kit.Title(func() string {
+					d := store.Skills.SelectedDetail.Get()
+					if d == nil {
+						return ""
+					}
+					return d.Summary.Record.Name
+				}).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+
+				ui.Dynamic(func() {
+					d := store.Skills.SelectedDetail.Get()
+					if d == nil || !d.Summary.ManualOnly {
+						return
+					}
+					kit.Pill(
+						i18n.T("common.manual"),
+						kit.WithPillIcon(ds.IconHand),
+						kit.WithPillTooltip(i18n.T("skills.trigger_timing")),
+						kit.WithPillOnClick(toggleManual),
+					)
+				})
+			})
+
+			ui.Row().Style(
+				s.Direction(s.Horizontal),
+				s.Align(s.Center),
+				s.Gap(6),
+				s.Width(s.Fill),
+			).Children(func() {
+				kit.MutedText(func() string {
+					d := store.Skills.SelectedDetail.Get()
+					if d == nil {
+						return ""
+					}
+					label := strings.TrimSpace(d.Summary.Record.Origin.Source().DefaultLabel())
+					if label == "" {
+						return i18n.T("sources.local_skill")
+					}
+					return label
+				}).Style(s.SingleLine(true))
+
+				ui.Dynamic(func() {
+					d := store.Skills.SelectedDetail.Get()
+					if d == nil || !d.IsLinked {
+						return
+					}
+					kit.Pill(i18n.T("add.local_mode_link"))
+				})
+			})
 		})
 
 		ui.Row().Style(
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
-			s.Gap(6),
+			s.Gap(4),
 			s.NoShrink(true),
 		).Children(func() {
-			kit.PrimaryButton(
-				i18n.T("common.install"),
-				func() {
-					if d := store.Skills.SelectedDetail.Peek(); d != nil {
-						state.openInstall(d.Summary.Record.EffectiveStorageName(), d.Summary.Record.Name)
-					}
-				},
-				kit.WithIcon(ds.IconDownload),
-				kit.WithSize(kit.SizeSM),
-			)
-
 			ui.Show(func() bool {
 				d := store.Skills.SelectedDetail.Get()
 				return d != nil && d.CanUpdate
 			}, func() {
-				kit.Button(
+				kit.IconButton(
+					ds.IconRotateCW,
 					i18n.T("skills.update"),
 					func() {
 						if d := store.Skills.SelectedDetail.Peek(); d != nil {
@@ -226,31 +320,15 @@ func detailHeader(store *app.Store, state *pageState) {
 							}()
 						}
 					},
-					kit.WithIcon(ds.IconRotateCW),
-					kit.WithSize(kit.SizeSM),
 					kit.WithDisabledFunc(store.Skills.Updating.Get),
 				)
 			})
 
-			kit.IconButton(
-				ds.IconPencil,
-				i18n.T("common.rename"),
-				func() {
-					if d := store.Skills.SelectedDetail.Peek(); d != nil {
-						state.openRenameSkill(d.Summary.Record.EffectiveStorageName(), d.Summary.Record.Name)
-					}
-				},
-				kit.WithDisabledFunc(func() bool {
-					d := store.Skills.SelectedDetail.Get()
-					return d == nil || d.Summary.Record.Origin.IsBuiltin()
-				}),
-			)
-
-			kit.IconButton(
+			kit.DangerIconButton(
 				ds.IconTrash,
 				i18n.T("skills.delete_skill"),
 				func() {
-					if d := store.Skills.SelectedDetail.Peek(); d != nil {
+					if d := store.Skills.SelectedDetail.Peek(); d != nil && !d.Summary.Record.Origin.IsBuiltin() {
 						state.openDeleteSkill(d.Summary.Record.EffectiveStorageName(), d.Summary.Record.Name)
 					}
 				},
@@ -259,178 +337,97 @@ func detailHeader(store *app.Store, state *pageState) {
 					return d == nil || d.Summary.Record.Origin.IsBuiltin()
 				}),
 			)
-		})
-	})
-}
 
-func detailDescriptionCard(
-	store *app.Store,
-	editingDesc *ui.Signal[bool],
-	descDraft *ui.Signal[string],
-) {
-	saveDesc := func(val string) {
-		d := store.Skills.SelectedDetail.Peek()
-		if d == nil {
-			return
-		}
-		storage := d.Summary.Record.EffectiveStorageName()
-		ch := store.Skills.SetCustomDescription(storage, val)
-		go func() {
-			if err := <-ch; err == nil {
-				store.Post(func() { editingDesc.Set(false) })
-				store.Notify(app.ToastSuccess, i18n.T("cli.description_saved"), "")
-			}
-		}()
-	}
-
-	kit.Card(func() {
-		kit.SectionHeader(i18n.T("install.skill"), func() {
-			ui.Show(func() bool {
-				d := store.Skills.SelectedDetail.Get()
-				return !editingDesc.Get() && d != nil && d.Summary.Record.CustomDescription != nil &&
-					strings.TrimSpace(*d.Summary.Record.CustomDescription) != ""
-			}, func() {
-				kit.GhostButton(i18n.T("skills.clear"), func() { saveDesc("") }, kit.WithSize(kit.SizeSM))
-			})
-			ui.Show(func() bool { return !editingDesc.Get() }, func() {
-				kit.GhostButton(i18n.T("skills.edit"), func() {
+			kit.IconButton(
+				ds.IconDownload,
+				i18n.T("skills.install_skill"),
+				func() {
 					if d := store.Skills.SelectedDetail.Peek(); d != nil {
-						descDraft.Set(d.Summary.DisplayDescription())
+						state.openInstall(d.Summary.Record.EffectiveStorageName(), d.Summary.Record.Name)
 					}
-					editingDesc.Set(true)
-				}, kit.WithIcon(ds.IconPencil), kit.WithSize(kit.SizeSM))
+				},
+			)
+		})
+	})
+}
+
+func detailDescriptionAndTags(
+	store *app.Store,
+	state *pageState,
+	descExpanded *ui.Signal[bool],
+	tagPopoverOpen *ui.Signal[bool],
+) {
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(0, 24, 16, 24),
+		s.Gap(10),
+		s.NoShrink(true),
+	).Children(func() {
+		ui.Dynamic(func() {
+			d := store.Skills.SelectedDetail.Get()
+			if d == nil {
+				return
+			}
+			desc := strings.TrimSpace(d.Summary.DisplayDescription())
+			if desc == "" {
+				kit.MutedText(i18n.T("skills.description_empty"))
+				return
+			}
+			longDesc := isLongDescription(desc)
+			expanded := descExpanded.Get()
+			shown := desc
+			if longDesc && !expanded {
+				shown = truncateDescription(desc, 180)
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				kit.SecondaryText(shown)
+				if longDesc {
+					label := i18n.T("skills.more")
+					icon := ds.IconChevronDown
+					if expanded {
+						label = i18n.T("skills.less")
+						icon = ds.IconChevronUp
+					}
+					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center)).Children(func() {
+						kit.GhostButton(
+							label,
+							func() { descExpanded.Set(!descExpanded.Peek()) },
+							kit.WithIcon(icon),
+							kit.WithSize(kit.SizeSM),
+						)
+					})
+				}
 			})
 		})
 
-		ui.Show(
-			editingDesc,
-			func() {
-				kit.TextArea(
-					descDraft,
-					kit.WithPlaceholder(i18n.T("skills.description_empty")),
-					kit.WithLines(2, 6),
-				).Style(s.Width(s.Fill))
-				ui.Row().Style(
-					s.Direction(s.Horizontal),
-					s.Width(s.Fill),
-					s.Justify(s.End),
-					s.Gap(8),
-				).Children(func() {
-					kit.Button(i18n.T("common.cancel"), func() {
-						editingDesc.Set(false)
-					}, kit.WithSize(kit.SizeSM))
-					kit.PrimaryButton(i18n.T("presets.save"), func() {
-						saveDesc(strings.TrimSpace(descDraft.Peek()))
-					}, kit.WithSize(kit.SizeSM))
-				})
-			},
-			func() {
-				kit.SecondaryText(func() string {
-					d := store.Skills.SelectedDetail.Get()
-					if d == nil {
-						return ""
-					}
-					if desc := strings.TrimSpace(d.Summary.DisplayDescription()); desc != "" {
-						return desc
-					}
-					return i18n.T("skills.description_empty")
-				})
-			},
-		)
+		ui.Row().Style(
+			s.Direction(s.Horizontal),
+			s.Width(s.Fill),
+			s.Wrap(true),
+			s.Align(s.Center),
+			s.Gap(6),
+		).Children(func() {
+			ui.Dynamic(func() {
+				d := store.Skills.SelectedDetail.Get()
+				if d == nil || len(d.Tags) == 0 {
+					return
+				}
+				storage := d.Summary.Record.EffectiveStorageName()
+				for _, t := range d.Tags {
+					tag := t
+					kit.TagChip(tag.Name, func() {
+						store.Skills.ToggleTag(storage, tag.ID)
+					})
+				}
+			})
+
+			addTrigger := kit.GhostButton(
+				i18n.T("skills.add_tag"),
+				func() { tagPopoverOpen.Set(!tagPopoverOpen.Peek()) },
+				kit.WithIcon(ds.IconPlus),
+				kit.WithSize(kit.SizeSM),
+			)
+			detailTagPopover(store, state, addTrigger, tagPopoverOpen)
+		})
 	})
-}
-
-func detailMetadataCard(
-	store *app.Store,
-	triggerIdx *ui.Signal[int],
-	groupSel *ui.Signal[string],
-) {
-	kit.Card(func() {
-		kit.CardRow(
-			func() { kit.Text(i18n.T("skills.trigger_timing")) },
-			func() {
-				kit.Segmented(
-					triggerIdx,
-					i18n.T("skills.follow_skill"),
-					i18n.T("skills.manual_trigger"),
-					i18n.T("skills.automatic_trigger"),
-				)
-			},
-		)
-		kit.Divider()
-		kit.CardRow(
-			func() { kit.Text(i18n.T("common.group")) },
-			func() {
-				kit.SelectNamed(
-					groupSel,
-					func() []string { return groupOptionIDs(store.Skills.Groups.Peek()) },
-					func(id string) string { return groupOptionLabel(store.Skills.Groups.Get(), id) },
-					kit.WithSelectPlaceholder(i18n.T("organize.no_group")),
-					kit.WithSelectLabel(i18n.T("common.group")),
-				)
-			},
-		)
-		kit.Divider()
-		kit.CardRow(
-			func() { kit.Text(i18n.T("add.source")) },
-			func() {
-				ui.Dynamic(func() {
-					d := store.Skills.SelectedDetail.Get()
-					if d == nil {
-						return
-					}
-					label := d.Summary.Record.Origin.Source().DefaultLabel()
-					if label == "" {
-						label = i18n.T("sources.local_skill")
-					}
-					kit.SecondaryText(label).Style(s.SingleLine(true))
-					if d.IsLinked {
-						kit.Chip(i18n.T("add.local_mode_link"))
-					}
-				})
-			},
-		)
-	})
-}
-
-func groupOptionIDs(groups []domain.SkillGroup) []string {
-	ids := make([]string, 0, len(groups)+1)
-	ids = append(ids, "")
-	for _, g := range groups {
-		ids = append(ids, g.ID)
-	}
-	return ids
-}
-
-func groupOptionLabel(groups []domain.SkillGroup, id string) string {
-	if id == "" {
-		return i18n.T("organize.no_group")
-	}
-	idx := slices.IndexFunc(groups, func(g domain.SkillGroup) bool { return g.ID == id })
-	if idx >= 0 {
-		return groups[idx].Name
-	}
-	return id
-}
-
-func triggerModeToIndex(m domain.TriggerMode) int {
-	switch m {
-	case domain.TriggerManual:
-		return 1
-	case domain.TriggerAutomatic:
-		return 2
-	default:
-		return 0
-	}
-}
-
-func indexToTriggerMode(idx int) domain.TriggerMode {
-	switch idx {
-	case 1:
-		return domain.TriggerManual
-	case 2:
-		return domain.TriggerAutomatic
-	default:
-		return domain.TriggerFollowSkill
-	}
 }
