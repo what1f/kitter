@@ -75,14 +75,14 @@ func SidebarLayout(selected *ui.Signal[string], topItems func(), bottomItems ...
 	return ui.Column().BaseStyle(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(0, 8, 10, 8),
+		s.Padding(0, 8, 8, 8),
 	).Style(
 		s.TextColor(func() s.Color { return resolveSkin(skin.Get()).Colors.SidebarText }),
 	).Children(func() {
-		// Top drag clearance aligned with hiddenInset traffic lights.
+		// Top drag clearance aligned with hiddenInset traffic lights (46px + 8px gap).
 		ui.Box().BaseStyle(
 			s.Width(s.Fill),
-			s.Height(46),
+			s.Height(54),
 			s.NoShrink(true),
 		).DragWindow()
 
@@ -92,7 +92,7 @@ func SidebarLayout(selected *ui.Signal[string], topItems func(), bottomItems ...
 
 		ui.Column().BaseStyle(
 			s.Width(s.Fill),
-			s.Gap(2),
+			s.Gap(1),
 		).Children(topItems)
 
 		ui.Box().BaseStyle(s.Grow(1), s.Width(s.Fill)).DragWindow()
@@ -100,7 +100,9 @@ func SidebarLayout(selected *ui.Signal[string], topItems func(), bottomItems ...
 		if len(bottomItems) > 0 && bottomItems[0] != nil {
 			ui.Column().BaseStyle(
 				s.Width(s.Fill),
-				s.Gap(2),
+				s.MinHeight(46),
+				s.Justify(s.End),
+				s.Gap(1),
 				s.NoShrink(true),
 			).Children(bottomItems[0])
 		}
@@ -160,7 +162,7 @@ func SidebarItem(id string, icon ds.IconName, label string, trailing ...func()) 
 		s.Align(s.Center),
 		s.Gap(8),
 		s.Width(s.Fill),
-		s.Padding(0, 10),
+		s.Padding(0, 8),
 		s.Cursor(s.CursorPointer),
 		ds.TransitionHover(),
 		s.FocusVisible(s.BorderWidth(1), s.BorderColor(s.Palette.Focus)),
@@ -168,16 +170,14 @@ func SidebarItem(id string, icon ds.IconName, label string, trailing ...func()) 
 		s.Dynamic(func() s.Attr {
 			sk := resolveSkin(skin.Get())
 			bg := s.Transparent
-			fw := s.Regular
 			if isSelected() {
 				bg = sk.Colors.Selected
-				fw = s.Medium
 			}
 			return s.Of(
 				s.Height(sk.Size.ControlMD),
 				s.Radius(sk.Shape.RadiusMD),
-				s.FontSize(sk.Text.Base),
-				s.FontWeight(fw),
+				s.FontSize(sk.Text.MD),
+				s.FontWeight(s.Regular),
 				s.Background(bg),
 				s.TextColor(sk.Colors.SidebarText),
 				s.Hover(s.Background(sk.Colors.Hover)),
@@ -384,23 +384,11 @@ func EmptyState(icon ds.IconName, title string, description string, action ...fu
 		s.Gap(8),
 	).Children(func() {
 		if icon != "" {
-			ui.Box().BaseStyle(
-				s.Width(36),
-				s.Height(36),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).Style(
-				s.Dynamic(func() s.Attr {
-					sk := resolveSkin(skin.Get())
-					return s.Of(
-						s.Radius(sk.Shape.RadiusLG),
-						s.Background(sk.Colors.Raised),
-						s.TextColor(sk.Colors.Muted),
-					)
-				}),
-			).Children(func() {
-				Icon(icon, 18)
-			})
+			if title != "" {
+				IconTile(icon, 48)
+			} else {
+				Icon(icon, 24).Style(s.TextColor(func() s.Color { return resolveSkin(skin.Get()).Colors.Muted }))
+			}
 		}
 		if title != "" {
 			ui.Text(title).BaseStyle(

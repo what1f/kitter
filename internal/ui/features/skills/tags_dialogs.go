@@ -99,8 +99,10 @@ func manageTagsDialog(store *app.Store, state *pageState) {
 						func(ft flatTag) domain.TagID { return ft.Tag.ID },
 						func(ft flatTag, _ ui.ListRow) {
 							tag := ft.Tag
-							indent := float32(ft.Depth) * 16
-							kit.ListRow(kit.ListRowOptions{
+							indent := float32(ft.Depth) * 18
+							over := ui.NewSignal(false)
+							kit.DropLine(over.Get)
+							row := kit.ListRow(kit.ListRowOptions{
 								Height: 34,
 								Content: func() {
 									ui.Row().Style(
@@ -110,8 +112,8 @@ func manageTagsDialog(store *app.Store, state *pageState) {
 										s.Gap(6),
 										s.PaddingLeft(indent),
 									).Children(func() {
-										kit.Icon(ds.IconHash, 13)
-										kit.Text(tag.Name).Style(s.Grow(1), s.SingleLine(true))
+										kit.Grip()
+										kit.MonoLabel("#" + tag.Name).Style(s.Grow(1), s.SingleLine(true))
 									})
 								},
 								Actions: func() {
@@ -120,13 +122,30 @@ func manageTagsDialog(store *app.Store, state *pageState) {
 										i18n.T("common.rename"),
 										func() { state.openRenameTag(tag) },
 									)
-									kit.IconButton(
+									kit.DangerIconButton(
 										ds.IconTrash,
 										i18n.T("common.delete"),
 										func() { state.openDeleteTag(store, tag) },
 									)
 								},
 							})
+							row.Drag(tag.ID).
+								OnDragOver(func(v domain.TagID, isOver bool) {
+									if v != tag.ID {
+										over.Set(isOver)
+									}
+								}).
+								OnDrop(func(v domain.TagID, _ ui.Point) {
+									over.Set(false)
+									if v == 0 || v == tag.ID {
+										return
+									}
+									go func() {
+										if err := <-store.Skills.MoveTag(v, tag.ID, false); err != nil {
+											store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+										}
+									}()
+								})
 						},
 					).EstimatedRowHeight(36)
 				})

@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -14,362 +15,370 @@ import (
 	"github.com/what1f/kitter/internal/ui/kit"
 )
 
-// Page constructs the Projects & Adoption feature page using MyGO 1.0 retained tree + signals.
+type projectsState struct {
+	splitWidth    *ui.Signal[float32]
+	searchQuery   *ui.Signal[string]
+	activeTab     *ui.Signal[int] // 0: Skills, 1: Plugins, 2: Presets
+	selectedAgent *ui.Signal[string]
+	ctxExpanded   *ui.Signal[bool]
+	expandedPlugs *ui.Signal[map[string]bool]
+
+	removeProjOpen *ui.Signal[bool]
+	removeProjPath *ui.Signal[string]
+	removeProjName *ui.Signal[string]
+}
+
+func newProjectsState() *projectsState {
+	return &projectsState{
+		splitWidth:     ui.NewSignal[float32](280),
+		searchQuery:    ui.NewSignal(""),
+		activeTab:      ui.NewSignal(0),
+		selectedAgent:  ui.NewSignal(""),
+		ctxExpanded:    ui.NewSignal(false),
+		expandedPlugs:  ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil),
+		removeProjOpen: ui.NewSignal(false),
+		removeProjPath: ui.NewSignal(""),
+		removeProjName: ui.NewSignal(""),
+	}
+}
+
+// Page renders Projects matching 14_projects_main.png, 23_projects_plugins_tab.png, 24_projects_presets_tab.png.
 func Page(store *app.Store) ui.Element {
 	store.BindCurrentUI()
+	st := newProjectsState()
 
-	ui.OnCleanup(func() {
-		store.Projects.CancelEffectiveScan()
-		store.Adoption.CancelScan()
-	})
-
+	// Ensure effective scan runs on first visit.
 	if len(store.Projects.EffectiveEstimates.Peek()) == 0 && !store.Projects.Scanning.Peek() {
-		store.Projects.RefreshEffective()
+		go func() { _ = <-store.Projects.RefreshEffective() }()
 	}
 
-	splitWidth := ui.NewSignal[float32](248)
-	activeTab := ui.NewSignal(0)
-	searchQuery := ui.NewSignal("")
-	adoptionOpen := ui.NewSignal(false)
-	quickInstallOpen := ui.NewSignal(false)
-	uninstallOpen := ui.NewSignal(false)
-	uninstallTarget := ui.NewSignalFunc[*domain.ProjectSkill](nil, nil)
-	removeProjOpen := ui.NewSignal(false)
-	removeProjTarget := ui.NewSignal("")
-	removeProjName := ui.NewSignal("")
-	tagEditorOpen := ui.NewSignal(false)
-	tagEditorPath := ui.NewSignal("")
-	selectedAgentID := ui.NewSignal(domain.AgentID(""))
-	agentsExpanded := ui.NewSignal(false)
-	newTagOpen := ui.NewSignal(false)
-	newTagInput := ui.NewSignal("")
-
-	ui.Watch(store.Projects.SelectedProject.Get, func(cur, prev string) {
-		if prev != "" && cur != prev {
-			selectedAgentID.Set("")
-			agentsExpanded.Set(false)
-		}
-	})
-
-	agentsMap := ui.NewMemoFunc(func() map[domain.AgentID]agentMeta {
-		return agentLookupMap(store.Settings.Agents.Get())
-	}, nil)
-
-	filteredProjects := ui.NewMemoFunc(func() []app.ProjectEntry {
-		_ = store.LocaleVersion.Get()
-		all := store.Projects.Projects.Get()
-		q := strings.ToLower(strings.TrimSpace(searchQuery.Get()))
-		if q == "" {
-			return all
-		}
-		out := make([]app.ProjectEntry, 0, len(all))
-		for _, entry := range all {
-			name := strings.ToLower(projectDisplayName(entry))
-			path := strings.ToLower(entry.Path)
-			if strings.Contains(name, q) || (!entry.IsGlobal && strings.Contains(path, q)) {
-				out = append(out, entry)
-			}
-		}
-		return out
-	}, nil)
-
-	selectedEntry := ui.NewMemoFunc(func() app.ProjectEntry {
-		sel := store.Projects.SelectedProject.Get()
-		for _, entry := range store.Projects.Projects.Get() {
-			if entry.Path == sel {
-				return entry
-			}
-		}
-		return app.ProjectEntry{
-			Path:     app.GlobalProjectPath,
-			IsGlobal: true,
-		}
-	}, nil)
-
-	openFolderPicker := func() {
-		title := i18n.T("projects.folder_picker")
-		go func() {
-			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-				Title:     title,
-				Directory: true,
+	return ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.DynamicOn(store.LocaleVersion.Get, func(_ int) {
+			kit.SplitPane(
+				st.splitWidth,
+				func() { renderProjectsSidebar(store, st) },
+				func() { renderProjectsDetail(store, st) },
+			).Limits(ui.SplitLimits{
+				FirstMin:  220,
+				FirstMax:  420,
+				SecondMin: 380,
 			})
-			if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
-				store.Projects.AddProject(paths[0])
+
+			renderRemoveProjectDialog(store, st)
+		})
+	})
+}
+
+func renderProjectsSidebar(store *app.Store, st *projectsState) {
+	openPicker := func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title:     i18n.T("projects.folder_picker"),
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+			return
+		}
+		go func() {
+			if err := <-store.Projects.AddProject(paths[0]); err != nil {
+				store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
 			}
 		}()
 	}
 
-	openAdoption := func() {
-		adoptionOpen.Set(true)
-		store.Adoption.StartScan()
-	}
-
-	openUninstall := func(sk domain.ProjectSkill) {
-		cp := sk
-		cp.Installations = append([]domain.ProjectSkillInstallation(nil), sk.Installations...)
-		uninstallTarget.Set(&cp)
-		uninstallOpen.Set(true)
-	}
-
-	requestRemoveProject := func(entry app.ProjectEntry) {
-		if entry.IsGlobal {
-			return
-		}
-		removeProjTarget.Set(entry.Path)
-		removeProjName.Set(projectDisplayName(entry))
-		removeProjOpen.Set(true)
-	}
-
-	openTagEditor := func(entry app.ProjectEntry) {
-		if entry.IsGlobal {
-			return
-		}
-		tagEditorPath.Set(entry.Path)
-		tagEditorOpen.Set(true)
-	}
-
-	homeDir := store.HomeDir()
-
-	root := ui.Box().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Overflow(s.Clip),
-	)
-
-	root.Children(func() {
-		ui.Dynamic(func() {
-			_ = store.LocaleVersion.Get()
-
-			kit.SplitPane(splitWidth, func() {
-				projectsSidebar(
-					store,
-					filteredProjects,
-					searchQuery,
-					newTagOpen,
-					newTagInput,
-					openFolderPicker,
-					openAdoption,
-					openTagEditor,
-					requestRemoveProject,
-				)
-			}, func() {
-				projectWorkspace(
-					store,
-					selectedEntry,
-					activeTab,
-					selectedAgentID,
-					agentsExpanded,
-					agentsMap,
-					quickInstallOpen,
-					openAdoption,
-					openUninstall,
-					requestRemoveProject,
-				)
-			}).Limits(ui.SplitLimits{
-				FirstMin:  200,
-				FirstMax:  340,
-				SecondMin: 460,
-			})
-
-			adoptionDialog(store, adoptionOpen)
-			quickInstallDialog(store, quickInstallOpen)
-			uninstallSkillDialog(store, uninstallOpen, uninstallTarget, agentsMap, homeDir)
-			projectTagEditorDialog(store, tagEditorOpen, tagEditorPath)
-
-			kit.Dialog(removeProjOpen, i18n.T("projects.remove_project"), func() {
-				kit.SecondaryText(removeProjName)
-			}, func() {
-				kit.Button(i18n.T("common.cancel"), func() { removeProjOpen.Set(false) })
-				kit.DangerButton(i18n.T("common.remove"), func() {
-					removeProjOpen.Set(false)
-					if target := removeProjTarget.Peek(); target != "" {
-						store.Projects.RemoveProject(target)
-					}
-				})
-			})
+	kit.ColumnPane(func() {
+		kit.PaneHeader(i18n.T("common.projects"), func() {
+			kit.IconButton(ds.IconPlus, i18n.T("projects.open_folder"), openPicker, kit.WithSize(kit.SizeSM))
 		})
-	})
 
-	return root
-}
+		ui.Box().Style(s.Width(s.Fill), s.Padding(8, 12)).Children(func() {
+			kit.SearchField(st.searchQuery, kit.WithPlaceholder(i18n.T("common.search_projects")))
+		})
 
-func projectWorkspace(
-	store *app.Store,
-	selectedEntry *ui.Memo[app.ProjectEntry],
-	activeTab *ui.Signal[int],
-	selectedAgentID *ui.Signal[domain.AgentID],
-	agentsExpanded *ui.Signal[bool],
-	agentsMap *ui.Memo[map[domain.AgentID]agentMeta],
-	quickInstallOpen *ui.Signal[bool],
-	openAdoption func(),
-	openUninstall func(domain.ProjectSkill),
-	requestRemoveProject func(app.ProjectEntry),
-) {
-	homeDir := store.HomeDir()
-
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Overflow(s.Clip),
-	).Children(func() {
-		projectDetailHeader(store, selectedEntry, homeDir, quickInstallOpen, requestRemoveProject)
-		kit.Divider()
-
-		brokenLinksNotice(store)
-		diagnosticsNotice(store)
-
-		agentEstimateOverviewCard(store, selectedAgentID, agentsExpanded, agentsMap)
-
-		ui.Box().Style(
-			s.Width(s.Fill),
-			s.Padding(6, 20, 0, 20),
-			s.NoShrink(true),
-		).Children(func() {
-			kit.Tabs(
-				activeTab,
-				i18n.T("common.skills"),
-				i18n.T("common.plugins"),
-				i18n.T("presets.title"),
-			).Children(func() {
-				ui.Box().Style(s.Grow(1))
-				ui.Dynamic(func() {
-					aid := selectedAgentID.Get()
-					if aid == "" {
-						return
-					}
-					name := string(aid)
-					if meta, ok := agentsMap.Get()[aid]; ok && meta.Name != "" {
-						name = meta.Name
-					}
-					kit.Pill(name, kit.WithPillIcon(ds.IconX), kit.WithPillOnClick(func() {
-						selectedAgentID.Set("")
-					}))
-				})
-				kit.IconButton(ds.IconPlus, i18n.T("skills.install_skill"), func() {
-					quickInstallOpen.Set(true)
-				}, kit.WithSize(kit.SizeSM))
-				kit.IconButton(ds.IconDownload, i18n.T("common.existing_installations"), openAdoption, kit.WithSize(kit.SizeSM))
+		// Pinned Global scope entry (mx 8, mb 6, min_h 48).
+		ui.Box().Style(s.Width(s.Fill), s.Padding(0, 8, 6, 8), s.NoShrink(true)).Children(func() {
+			kit.ListRow(kit.ListRowOptions{
+				Height: 48,
+				Selected: func() bool {
+					return store.Projects.SelectedProject.Get() == app.GlobalProjectPath
+				},
+				OnClick: func() {
+					st.selectedAgent.Set("")
+					go func() { _ = <-store.Projects.SelectProject(app.GlobalProjectPath) }()
+				},
+				Content: func() {
+					kit.IconToned(ds.IconHouse, kit.ToneNeutral, 16)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						kit.MonoLabel(i18n.T("common.global")).Style(s.SingleLine(true))
+						kit.MonoMuted(func() string {
+							if store.Projects.Scanning.Get() && store.Projects.SelectedProject.Get() == app.GlobalProjectPath {
+								return i18n.T("projects.scanning_project")
+							}
+							return i18n.TN("projects.user_level_skills", countUniqueEffectiveSkills(store))
+						}).Style(s.SingleLine(true))
+					})
+				},
 			})
 		})
 
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Grow(1),
-			s.Overflow(s.Clip),
-		).Children(func() {
-			kit.TabPanels(activeTab, func() {
-				effectiveSkillsTabPanel(store, selectedAgentID, agentsMap, quickInstallOpen, openUninstall, false)
-			}, func() {
-				effectiveSkillsTabPanel(store, selectedAgentID, agentsMap, quickInstallOpen, openUninstall, true)
-			}, func() {
-				presetsTabPanel(store)
-			})
-		})
-	})
-}
-
-func projectDetailHeader(
-	store *app.Store,
-	selectedEntry *ui.Memo[app.ProjectEntry],
-	homeDir string,
-	quickInstallOpen *ui.Signal[bool],
-	requestRemoveProject func(app.ProjectEntry),
-) {
-	ui.Row().Style(
-		s.Direction(s.Horizontal),
-		s.Width(s.Fill),
-		s.Padding(14, 20),
-		s.Align(s.Center),
-		s.Gap(12),
-		s.NoShrink(true),
-	).DragWindow().Children(func() {
-		ui.DynamicOn(func() bool { return selectedEntry.Get().IsGlobal }, func(isGlobal bool) {
-			if isGlobal {
-				kit.IconTile(ds.IconHouse, 36)
-			} else {
-				kit.IconTile(ds.IconFolder, 36)
-			}
-		})
-
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-			kit.Title(func() string {
-				_ = store.LocaleVersion.Get()
-				return projectDisplayName(selectedEntry.Get())
-			}).Style(s.SingleLine(true))
-			kit.MonoText(func() string {
-				_ = store.LocaleVersion.Get()
-				entry := selectedEntry.Get()
-				if entry.IsGlobal {
-					return i18n.TN("projects.user_level_skills", globalSkillCount(store))
-				}
-				return shortenPath(entry.Path, homeDir)
-			}).Style(s.Opacity(0.55), s.SingleLine(true))
-		})
-
-		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
-			kit.IconButton(ds.IconPlus, i18n.T("skills.install_skill"), func() {
-				quickInstallOpen.Set(true)
-			}, kit.WithSize(kit.SizeSM))
-			kit.IconButton(ds.IconRotateCW, i18n.T("projects.refresh_context"), func() {
-				_ = store.Projects.Refresh()
-				store.Projects.RefreshEffective()
-			}, kit.WithSize(kit.SizeSM))
-			ui.Show(func() bool { return !selectedEntry.Get().IsGlobal }, func() {
-				kit.DangerIconButton(ds.IconTrash, i18n.T("projects.remove_project"), func() {
-					requestRemoveProject(selectedEntry.Peek())
-				}, kit.WithSize(kit.SizeSM))
-			})
-		})
-	})
-}
-
-func brokenLinksNotice(store *app.Store) {
-	ui.Show(func() bool { return len(store.Projects.BrokenLinks.Get()) > 0 }, func() {
-		ui.Box().Style(s.Width(s.Fill), s.Padding(12, 20, 0, 20), s.NoShrink(true)).Children(func() {
+		// Scrollable recent projects list.
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 			ui.Dynamic(func() {
-				broken := store.Projects.BrokenLinks.Get()
-				if len(broken) == 0 {
-					return
-				}
-				names := make([]string, 0, len(broken))
-				for _, b := range broken {
-					if b.Name != "" {
-						names = append(names, b.Name)
-					} else {
-						names = append(names, b.Path)
-					}
-				}
-				kit.DangerNote(
-					i18n.T("cli.data_stale_links"),
-					strings.Join(names, ", "),
-					func() {
-						ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
-							kit.Button(i18n.T("presets.sync"), func() {
-								store.Projects.RepairBrokenLinks(false)
-							}, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM))
-							kit.DangerButton(i18n.T("common.remove"), func() {
-								store.Projects.CleanBrokenLinks()
-							}, kit.WithSize(kit.SizeSM))
+				q := strings.ToLower(strings.TrimSpace(st.searchQuery.Get()))
+				entries := store.Projects.Projects.Get()
+				ui.Column().Style(s.Width(s.Fill), s.Padding(0, 8, 10, 8), s.Gap(2)).Children(func() {
+					for _, e := range entries {
+						if e.IsGlobal {
+							continue
+						}
+						if q != "" && !strings.Contains(strings.ToLower(e.Name+"\n"+e.Path), q) {
+							continue
+						}
+						proj := e
+						row := kit.ListRow(kit.ListRowOptions{
+							Height: 48,
+							Selected: func() bool {
+								return store.Projects.SelectedProject.Get() == proj.Path
+							},
+							OnClick: func() {
+								st.selectedAgent.Set("")
+								go func() { _ = <-store.Projects.SelectProject(proj.Path) }()
+							},
+							Content: func() {
+								kit.IconToned(ds.IconFolder, kit.ToneNeutral, 16)
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+									kit.MonoLabel(proj.Name).Style(s.SingleLine(true))
+									kit.MonoMuted(abbreviateHome(proj.Path, store.HomeDir())).Style(s.SingleLine(true))
+								})
+							},
 						})
-					},
-				)
+						kit.ContextMenu(row, func() []kit.ContextMenuItem {
+							return []kit.ContextMenuItem{
+								{
+									Label:   i18n.T("common.show_in_finder"),
+									Icon:    ds.IconFolder,
+									OnClick: func() { _ = store.OpenPath(proj.Path) },
+								},
+								{Separator: true},
+								{
+									Label:  i18n.T("projects.remove_project"),
+									Icon:   ds.IconTrash,
+									Danger: true,
+									OnClick: func() {
+										st.removeProjPath.Set(proj.Path)
+										st.removeProjName.Set(proj.Name)
+										st.removeProjOpen.Set(true)
+									},
+								},
+							}
+						})
+					}
+				})
 			})
 		})
 	})
 }
 
-func diagnosticsNotice(store *app.Store) {
-	ui.Show(func() bool { return len(store.Projects.EffectiveDiagnostics.Get()) > 0 }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 20, 0, 20), s.Gap(6), s.NoShrink(true)).Children(func() {
-			ui.Dynamic(func() {
-				for _, diag := range store.Projects.EffectiveDiagnostics.Get() {
-					title := diag.AgentID
-					if title == "" {
-						title = diag.File
+func renderProjectsDetail(store *app.Store, st *projectsState) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
+		// Detail header (40px house/folder tile + mono 20px title + mono 12px path).
+		ui.DynamicOn(store.Projects.SelectedProject.Get, func(sel string) {
+			isGlobal := sel == "" || sel == app.GlobalProjectPath
+			icon := ds.IconFolder
+			title := filepath.Base(sel)
+			sub := abbreviateHome(sel, store.HomeDir())
+			if isGlobal {
+				icon = ds.IconHouse
+				title = i18n.T("common.global")
+				sub = "~"
+			}
+			ui.Box().Style(s.Width(s.Fill), s.Padding(24, 24, 16, 24), s.NoShrink(true)).Children(func() {
+				kit.DetailHeader(kit.DetailHeaderOptions{
+					Icon:         icon,
+					Title:        title,
+					Subtitle:     sub,
+					SubtitleMono: true,
+				})
+			})
+			kit.Divider()
+		})
+
+		// Context budget grid card (px 28, pt 10, pb 12).
+		renderContextBudgetCard(store, st)
+
+		// Tabs: Skills | Plugins | Presets.
+		kit.Tabs(
+			st.activeTab,
+			i18n.T("common.skills"),
+			i18n.T("common.plugins"),
+			i18n.T("presets.title"),
+		)
+
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
+			kit.TabPanels(
+				st.activeTab,
+				func() { renderProjectSkillsTab(store, st) },
+				func() { renderProjectPluginsTab(store, st) },
+				func() { renderProjectPresetsTab(store, st) },
+			)
+		})
+	})
+}
+
+func renderContextBudgetCard(store *app.Store, st *projectsState) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 28, 12, 28), s.NoShrink(true)).Children(func() {
+		ui.Dynamic(func() {
+			scanning := store.Projects.Scanning.Get()
+			estimates := store.Projects.EffectiveEstimates.Get()
+			if scanning && len(estimates) == 0 {
+				kit.FlushCard(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Height(86), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						kit.MutedText(i18n.T("projects.scanning_project"))
+					})
+				})
+				return
+			}
+			if len(estimates) == 0 {
+				return
+			}
+
+			iconByAgent := buildAgentIconLookup(store)
+			expanded := st.ctxExpanded.Get()
+			visible := estimates
+			canExpand := len(estimates) > 6
+			if canExpand && !expanded {
+				visible = estimates[:6]
+			}
+
+			kit.FlushCard(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Position(s.Relative)).Children(func() {
+					// Top-right refresh button (top 7, right 7).
+					ui.Box().Style(s.Position(s.Absolute), s.Top(7), s.Right(7)).Children(func() {
+						kit.IconButton(ds.IconRotateCW, i18n.T("projects.refresh_context"), func() {
+							go func() { _ = <-store.Projects.RefreshEffective() }()
+						}, kit.WithSize(kit.SizeSM))
+					})
+
+					ui.Row().Style(
+						s.Direction(s.Horizontal),
+						s.Wrap(true),
+						s.Width(s.Fill),
+						s.Padding(8, 42, 8, 8),
+						s.Gap(4),
+					).Children(func() {
+						for _, est := range visible {
+							captured := est
+							aid := string(captured.AgentID)
+							autoCnt, manualCnt := countEstimateVisibilities(captured.Skills)
+							kit.ContextBudgetTile(
+								kit.ContextBudgetTileData{
+									AgentID:        aid,
+									Name:           captured.AgentName,
+									Icon:           iconByAgent[captured.AgentID],
+									Tokens:         captured.EstimatedTokens,
+									AutomaticCount: autoCnt,
+									ManualCount:    manualCnt,
+								},
+								func() bool { return st.selectedAgent.Get() == aid },
+								func() {
+									if st.selectedAgent.Peek() == aid {
+										st.selectedAgent.Set("")
+									} else {
+										st.selectedAgent.Set(aid)
+									}
+								},
+							)
+						}
+					})
+				})
+
+				if canExpand {
+					ic := ds.IconChevronDown
+					lbl := i18n.T("skills.more")
+					if expanded {
+						ic = ds.IconChevronUp
+						lbl = i18n.T("skills.less")
 					}
-					kit.DangerNote(title, diag.Message)
+					ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						kit.IconButton(ic, lbl, func() {
+							st.ctxExpanded.Set(!st.ctxExpanded.Peek())
+						}, kit.WithSize(kit.SizeSM))
+					})
 				}
 			})
 		})
 	})
+	kit.Divider()
+}
+
+func renderRemoveProjectDialog(store *app.Store, st *projectsState) {
+	ui.DynamicOn(st.removeProjOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		path := st.removeProjPath.Peek()
+		name := st.removeProjName.Peek()
+		kit.ConfirmDialog(st.removeProjOpen, kit.ConfirmDialogOptions{
+			Title:        i18n.T("projects.remove_project"),
+			Message:      name + " (" + abbreviateHome(path, store.HomeDir()) + ")",
+			ConfirmLabel: i18n.T("common.remove"),
+			CancelLabel:  i18n.T("common.cancel"),
+			Danger:       true,
+			OnConfirm: func() {
+				go func() {
+					if err := <-store.Projects.RemoveProject(path); err != nil {
+						store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+					}
+				}()
+			},
+		})
+	})
+}
+
+func buildAgentIconLookup(store *app.Store) map[domain.AgentID]domain.AgentIcon {
+	out := map[domain.AgentID]domain.AgentIcon{}
+	for _, a := range store.Settings.Agents.Peek() {
+		out[a.ID] = a.Icon
+	}
+	return out
+}
+
+func countEstimateVisibilities(skills []domain.EffectiveSkill) (automatic int, manual int) {
+	for _, sk := range skills {
+		if sk.Visibility == domain.VisibilityManualOnly {
+			manual++
+		} else {
+			automatic++
+		}
+	}
+	return automatic, manual
+}
+
+func countUniqueEffectiveSkills(store *app.Store) int {
+	seen := map[string]bool{}
+	for _, est := range store.Projects.EffectiveEstimates.Get() {
+		for _, sk := range est.Skills {
+			if sk.Source == domain.EntrySourcePlugin {
+				continue
+			}
+			seen[sk.Name+"\x00"+sk.Dir] = true
+		}
+	}
+	if len(seen) > 0 {
+		return len(seen)
+	}
+	return len(store.Projects.InstalledSkills.Get())
+}
+
+func abbreviateHome(p, home string) string {
+	p = filepath.Clean(p)
+	if home != "" && strings.HasPrefix(p, home) {
+		rest := strings.TrimPrefix(p, home)
+		if rest == "" {
+			return "~"
+		}
+		if strings.HasPrefix(rest, string(filepath.Separator)) {
+			return "~" + rest
+		}
+	}
+	return p
 }

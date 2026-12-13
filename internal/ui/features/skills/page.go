@@ -187,7 +187,7 @@ func skillsListPane(store *app.Store, state *pageState) {
 					func(item skillListItem) string { return item.key },
 					func(item skillListItem, _ ui.ListRow) {
 						if item.kind == listItemGroupHeader {
-							skillGroupHeaderRow(store, state, item.group, item.count)
+							skillGroupHeaderRow(store, state, item.group, item.count, item.hasUpdate)
 							return
 						}
 						skillListRow(store, state, item.skill, item.indented)

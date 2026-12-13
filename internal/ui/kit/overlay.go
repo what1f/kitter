@@ -8,8 +8,15 @@ import (
 )
 
 // Dialog presents a modal panel backed by MaterialDialog over a themed backdrop scrim.
-// Clicking outside or pressing Escape sets open to false.
 func Dialog(open *ui.Signal[bool], title string, body func(), footer ...func()) {
+	DialogSized(open, 420, title, body, footer...)
+}
+
+// DialogSized presents a modal panel with exact width (420 / 520 / 600) matching original Kitter.
+func DialogSized(open *ui.Signal[bool], width float32, title string, body func(), footer ...func()) {
+	if width <= 0 {
+		width = 420
+	}
 	skin := ActiveSkin()
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.BaseStyle(
@@ -23,11 +30,8 @@ func Dialog(open *ui.Signal[bool], title string, body func(), footer ...func()) 
 		ds.ApplySurface(panel, skin, ds.MaterialDialog)
 		panel.Label(title).BaseStyle(
 			s.Direction(s.Vertical),
-			s.MinWidth(320),
-			s.MaxWidth(540),
-			s.Width(440),
-			s.Padding(20),
-			s.Gap(16),
+			s.Width(width),
+			s.MaxHeight(680),
 			s.Overflow(s.Clip),
 			ds.TransitionPanel(),
 			s.Enter(s.Opacity(0), s.Scale(0.97), s.Y(6)),
@@ -36,17 +40,40 @@ func Dialog(open *ui.Signal[bool], title string, body func(), footer ...func()) 
 			s.Radius(func() float32 { return resolveSkin(skin.Get()).Shape.RadiusModal }),
 		)
 
-		ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		// Modal header (min_h 52, pl 20, pr 16, pt 16)
+		ui.Row().BaseStyle(
+			s.Direction(s.Horizontal),
+			s.Width(s.Fill),
+			s.MinHeight(52),
+			s.Padding(16, 16, 0, 20),
+			s.Align(s.Center),
+			s.Gap(8),
+			s.NoShrink(true),
+		).Children(func() {
 			Heading(title).Style(s.Grow(1), s.SingleLine(true))
 			IconButton(ds.IconX, "Close", func() { open.Set(false) }, WithSize(SizeSM))
 		})
 
 		if body != nil {
-			ui.Column().BaseStyle(s.Width(s.Fill), s.Gap(12)).Children(body)
+			ui.Column().BaseStyle(
+				s.Width(s.Fill),
+				s.Padding(16, 20, 20, 20),
+				s.Gap(12),
+			).Children(body)
 		}
 
 		if len(footer) > 0 && footer[0] != nil {
-			FormFooter(footer[0])
+			ui.Row().BaseStyle(
+				s.Direction(s.Horizontal),
+				s.Width(s.Fill),
+				s.Padding(12, 16),
+				s.Justify(s.End),
+				s.Align(s.Center),
+				s.Gap(8),
+				s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(s.Palette.Border),
+				s.NoShrink(true),
+			).Children(footer[0])
 		}
 	})
 }
@@ -82,7 +109,7 @@ func ConfirmDialog(open *ui.Signal[bool], opts ConfirmDialogOptions) {
 			SecondaryText(opts.Message)
 		}
 	}, func() {
-		Button(cancelLabel, func() {
+		GhostButton(cancelLabel, func() {
 			open.Set(false)
 			if opts.OnCancel != nil {
 				opts.OnCancel()

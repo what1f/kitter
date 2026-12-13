@@ -24,6 +24,7 @@ const (
 	IconClock         IconName = "clock-3"
 	IconCrown         IconName = "crown"
 	IconDownload      IconName = "download"
+	IconEllipsis      IconName = "ellipsis"
 	IconFile          IconName = "file"
 	IconFolder        IconName = "folder"
 	IconFolderOpen    IconName = "folder-open"
@@ -51,7 +52,7 @@ const (
 func AllIconNames() []IconName {
 	return []IconName{
 		IconCheck, IconChevronDown, IconChevronRight, IconChevronUp,
-		IconClock, IconCrown, IconDownload, IconFile, IconFolder, IconFolderOpen,
+		IconClock, IconCrown, IconDownload, IconEllipsis, IconFile, IconFolder, IconFolderOpen,
 		IconGitHub, IconHand, IconHash, IconHouse, IconLayers, IconListFilter,
 		IconPackage, IconPencil, IconPlus, IconPuzzle, IconRotateCW, IconSearch,
 		IconSettings, IconSidebar, IconSparkle, IconTrash, IconTriangleAlert, IconX,
@@ -72,25 +73,13 @@ type BrandIcon struct {
 	OffsetY      float32
 }
 
-// brandOpticalTable is keyed strictly by asset SVG filenames (never agent IDs)
-// so visual balancing stays completely decoupled from agent business logic.
+// brandOpticalTable matches original Kitter optical balancing (src/ui/components.rs:241-250),
+// keyed strictly by asset SVG filenames so visual balancing stays decoupled from agent IDs.
 var brandOpticalTable = map[string]BrandOpticalCorrection{
-	"provider-amp.svg":         {Scale: 0.96, OffsetY: 0},
-	"provider-antigravity.svg": {Scale: 1.04, OffsetY: 0},
-	"provider-claude.svg":      {Scale: 1.08, OffsetY: 0},
-	"provider-codex.svg":       {Scale: 0.96, OffsetY: 0},
-	"provider-copilot.svg":     {Scale: 1.06, OffsetY: 0},
-	"provider-cursor.svg":      {Scale: 0.94, OffsetY: 0},
-	"provider-dimagent.svg":    {Scale: 0.96, OffsetY: 0},
-	"provider-droid.svg":       {Scale: 0.98, OffsetY: 0},
-	"provider-gemini.svg":      {Scale: 1.04, OffsetY: 0},
-	"provider-grok.svg":        {Scale: 1.02, OffsetY: 0},
-	"provider-hermes.svg":      {Scale: 1.02, OffsetY: 0},
-	"provider-omp.svg":         {Scale: 1.08, OffsetY: 0},
-	"provider-openclaw.svg":    {Scale: 0.96, OffsetY: 0},
-	"provider-opencode.svg":    {Scale: 0.92, OffsetY: 0},
-	"provider-pi.svg":          {Scale: 1.02, OffsetY: 0},
-	"provider-trae.svg":        {Scale: 0.90, OffsetY: 0},
+	"provider-claude.svg":   {Scale: 1.4, OffsetY: 0},
+	"provider-codex.svg":    {Scale: 1.25, OffsetY: 0},
+	"provider-opencode.svg": {Scale: 1.1, OffsetY: 0},
+	"provider-grok.svg":     {Scale: 1.1, OffsetY: 0},
 }
 
 var (

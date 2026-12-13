@@ -1,10 +1,8 @@
 package settings
 
 import (
-	"context"
+	"fmt"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -13,394 +11,249 @@ import (
 	"github.com/what1f/kitter/internal/app"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
-	"github.com/what1f/kitter/internal/platform"
 	"github.com/what1f/kitter/internal/ui/ds"
 	"github.com/what1f/kitter/internal/ui/kit"
 )
 
-type agentRowModel struct {
-	id           domain.AgentID
-	name         string
-	icon         domain.AgentIcon
-	enabled      bool
-	builtin      bool
-	overridden   bool
-	hasSource    bool
-	sourceLabel  string
-	sourceDetail string
+type agentDragPayload struct {
+	ID string
 }
 
-func renderAgentsSection(ctx context.Context, store *app.Store, st *settingsState) {
-	rows := ui.NewMemoFunc(func() []agentRowModel {
-		list := store.Settings.Agents.Get()
-		out := make([]agentRowModel, 0, len(list))
-		for _, item := range list {
-			row := agentRowModel{
-				id:         item.ID,
-				name:       item.Name,
-				icon:       item.Icon,
-				enabled:    item.Enabled,
-				builtin:    item.Builtin,
-				overridden: item.Overridden,
+func renderAgentsSection(store *app.Store, st *settingsState) {
+	renderSectionTitle(i18n.T("settings.agents"), false, func() {
+		kit.IconButton(ds.IconFolder, i18n.T("common.show_in_folder"), func() {
+			if _, err := store.Settings.OpenAgentsDir(); err != nil {
+				kit.NotifyError(i18n.T("errors.generic"), err.Error())
 			}
-			if row.name == "" {
-				row.name = string(item.ID)
-			}
-			if item.Source != nil {
-				row.hasSource = true
-				row.sourceDetail = formatAgentSource(item.Source)
-				row.sourceLabel = compactAgentSource(item.Source)
-			}
-			out = append(out, row)
-		}
-		return out
-	}, slices.Equal)
+		}, kit.WithVariant(kit.ButtonSecondary), kit.WithSize(kit.SizeSM))
 
-	openAgentsDir := func() {
-		dataDir := store.Settings.DataDir.Peek()
-		if dataDir == "" {
-			dataDir = store.DataDirPath()
-		}
-		if dataDir == "" {
-			return
-		}
-		dir := filepath.Join(dataDir, "agents")
-		go func() {
-			if ctx.Err() != nil {
-				return
-			}
-			if err := openPluginDir(ctx, dir); err != nil {
-				store.Notify(app.ToastError, i18n.T("settings.plugin_directory_failed", "error", err.Error()), "")
-			}
-		}()
-	}
+		kit.IconButton(ds.IconPlus, i18n.T("agent_manage.add"), func() {
+			openAddAgentDialog(st)
+		}, kit.WithVariant(kit.ButtonSecondary), kit.WithSize(kit.SizeSM))
+	})
 
-	openAdd := func() {
-		st.addAgent.reset()
-		st.addAgent.open.Set(true)
-	}
-
-	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-		settingsSectionHeader(i18n.T("settings.agents"), func() {
-			kit.IconButton(ds.IconFolder, i18n.T("agent_manage.open_directory"), openAgentsDir,
-				kit.WithVariant(kit.ButtonSecondary),
-				kit.WithSize(kit.SizeSM),
-			)
-			kit.IconButton(ds.IconPlus, i18n.T("agent_manage.add"), openAdd,
-				kit.WithVariant(kit.ButtonSecondary),
-				kit.WithSize(kit.SizeSM),
-			)
-		})
+	ui.Dynamic(func() {
+		agents := store.Settings.Agents.Get()
+		diags := store.Settings.AgentDiagnostics.Get()
 
 		kit.FlushCard(func() {
-			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
-				kit.EmptyState(ds.IconPuzzle, i18n.T("agent_manage.no_candidates"), "")
-			}, func() {
-				ui.For(rows, agentRowKey, func(row agentRowModel) {
-					renderAgentRow(ctx, store, st, row)
-				})
-			})
-		})
-
-		ui.Show(func() bool { return len(store.Settings.AgentDiagnostics.Get()) > 0 }, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				ui.For(store.Settings.AgentDiagnostics, diagnosticKey, func(diag domain.PluginDiagnostic) {
-					title := strings.TrimSpace(diag.AgentID)
-					if title == "" {
-						title = strings.TrimSpace(diag.File)
-					}
-					if title == "" {
-						title = i18n.T("settings.agents")
-					}
-					kit.DangerNote(title, diag.Message)
-				})
-			})
+			for i, item := range agents {
+				renderAgentRow(store, st, item, i == len(agents)-1 && len(diags) == 0)
+			}
+			for i, d := range diags {
+				renderDiagnosticRow(d, i == len(diags)-1)
+			}
 		})
 	})
 }
 
-func renderAgentRow(ctx context.Context, store *app.Store, st *settingsState, row agentRowModel) {
-	enabledSig := ui.NewSignal(row.enabled)
-	lastDesired := row.enabled
-
-	ui.Watch(func() bool {
-		return agentEnabledState(store.Settings.Agents.Get(), row.id, row.enabled)
-	}, func(ext, _ bool) {
-		if ext == lastDesired && enabledSig.Peek() == ext {
-			return
-		}
-		lastDesired = ext
-		enabledSig.Set(ext)
-	})
+func renderAgentRow(store *app.Store, st *settingsState, item app.AgentListItem, isLast bool) {
+	id := string(item.ID)
+	dragOver := ui.NewSignal(false)
+	enabledSig := ui.NewSignal(item.Enabled)
 
 	ui.Watch(enabledSig.Get, func(on, _ bool) {
-		if on == lastDesired {
+		if on == item.Enabled {
 			return
 		}
-		lastDesired = on
-		c := ui.Current()
-		ch := store.Settings.ToggleAgent(string(row.id), on)
+		item.Enabled = on
 		go func() {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-ch:
-				if err != nil {
-					postUI(store, c, func() {
-						actual := agentEnabledState(store.Settings.Agents.Peek(), row.id, !on)
-						lastDesired = actual
-						enabledSig.Set(actual)
-					})
-				}
+			if err := <-store.Settings.ToggleAgent(id, on); err != nil {
+				store.Post(func() {
+					enabledSig.Set(!on)
+					kit.NotifyError(i18n.T("errors.generic"), err.Error())
+				})
 			}
 		}()
 	})
 
-	moveUp := func() {
-		prevID, _ := agentNeighbors(store.Settings.Agents.Peek(), row.id)
-		if prevID == "" {
-			return
-		}
-		ch := store.Settings.MoveAgent(string(row.id), prevID, false)
-		go func() {
-			select {
-			case <-ctx.Done():
-			case <-ch:
+	wrap := ui.Column().Style(s.Width(s.Fill))
+	wrap.Drag(agentDragPayload{ID: id}).
+		OnDragOver(func(v agentDragPayload, over bool) {
+			if v.ID != id {
+				dragOver.Set(over)
 			}
-		}()
-	}
-
-	moveDown := func() {
-		_, nextID := agentNeighbors(store.Settings.Agents.Peek(), row.id)
-		if nextID == "" {
-			return
-		}
-		ch := store.Settings.MoveAgent(string(row.id), nextID, true)
-		go func() {
-			select {
-			case <-ctx.Done():
-			case <-ch:
-			}
-		}()
-	}
-
-	updateAgent := func() {
-		ch := store.Settings.UpdateAgent(string(row.id))
-		go func() {
-			select {
-			case <-ctx.Done():
+		}).
+		OnDrop(func(v agentDragPayload, _ ui.Point) {
+			dragOver.Set(false)
+			if v.ID == "" || v.ID == id {
 				return
-			case err := <-ch:
-				if err == nil {
-					store.Notify(app.ToastSuccess, i18n.T("agent_manage.updated", "id", row.name), "")
-				}
 			}
-		}()
-	}
-
-	requestRemove := func() {
-		st.removeAgentID.Set(string(row.id))
-		st.removeAgentName.Set(row.name)
-		st.removeAgentOpen.Set(true)
-	}
-
-	ui.Column().Style(s.Width(s.Fill)).Children(func() {
-		ui.Show(func() bool {
-			return !isFirstAgent(store.Settings.Agents.Get(), row.id)
-		}, func() {
-			kit.Divider()
+			go func() {
+				if err := <-store.Settings.MoveAgent(v.ID, id, false); err != nil {
+					store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+				}
+			}()
 		})
 
-		kit.FlushCardRow(func() {
-			kit.AgentMark(row.icon, row.name, 20)
-			kit.Text(row.name).Style(
-				s.FontWeight(s.Medium),
-				s.SingleLine(true),
-			)
-			ui.Show(func() bool {
-				return agentHasUpdate(store.Settings.Agents.Get(), row.id)
-			}, func() {
-				kit.Tooltip(kit.StatusDot(kit.ToneAccent, 7), i18n.T("updates.available"))
-			})
-		}, func() {
-			ui.Row().Style(
-				s.Align(s.Center),
-				s.Gap(2),
-				s.NoShrink(true),
-				s.Opacity(0),
-				s.GroupHover(s.Opacity(1)),
-				s.GroupFocusWithin(s.Opacity(1)),
-				ds.TransitionHover(),
-			).Children(func() {
-				kit.IconButton(ds.IconChevronUp, i18n.T("settings.data_move"), moveUp,
-					kit.WithDisabledFunc(func() bool {
-						prevID, _ := agentNeighbors(store.Settings.Agents.Get(), row.id)
-						return prevID == "" || store.Settings.AgentUpdating.Get()
-					}),
-				)
-				kit.IconButton(ds.IconChevronDown, i18n.T("settings.data_move"), moveDown,
-					kit.WithDisabledFunc(func() bool {
-						_, nextID := agentNeighbors(store.Settings.Agents.Get(), row.id)
-						return nextID == "" || store.Settings.AgentUpdating.Get()
-					}),
-				)
-			})
+	wrap.Children(func() {
+		kit.DropLine(dragOver.Get)
+		row := ui.Row().Group().Style(
+			s.Direction(s.Horizontal),
+			s.Align(s.Center),
+			s.Width(s.Fill),
+			s.MinHeight(48),
+			s.Padding(0, 16),
+			s.Gap(12),
+		)
+		row.Children(func() {
+			kit.Grip().Style(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+			kit.AgentAvatar(item.Icon, item.Name, 24)
+			kit.Text(item.Name).Style(s.Grow(1), s.SingleLine(true))
 
-			if row.builtin && !row.overridden {
+			if item.Builtin {
 				kit.Pill(i18n.T("projects.built_in"))
-			} else {
-				pillLabel := row.sourceLabel
-				if pillLabel == "" && row.overridden {
-					pillLabel = i18n.T("cli.origin_override")
-				}
-				if pillLabel == "" {
-					pillLabel = i18n.T("agent_manage.local")
-				}
-				if row.sourceDetail != "" {
-					kit.Pill(pillLabel, kit.WithPillTooltip(row.sourceDetail))
-				} else {
-					kit.Pill(pillLabel)
-				}
-				if row.hasSource {
-					kit.IconButton(ds.IconRotateCW, i18n.T("skills.update"), updateAgent,
-						kit.WithDisabledFunc(store.Settings.AgentUpdating.Get),
-					)
-				}
-				kit.DangerIconButton(ds.IconTrash, i18n.T("common.remove"), requestRemove,
-					kit.WithDisabledFunc(store.Settings.AgentUpdating.Get),
-				)
 			}
 
-			kit.Switch(enabledSig, "").Style(s.MarginLeft(4))
-		}).Group().Style(s.Padding(11, 16), s.MinHeight(48))
+			if item.UpdateAvailable {
+				kit.IconButton(ds.IconRotateCW, i18n.T("skills.update"), func() {
+					go func() {
+						if err := <-store.Settings.UpdateAgent(id); err != nil {
+							store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+						}
+					}()
+				}, kit.WithSize(kit.SizeSM))
+			}
+
+			kit.Switch(enabledSig, "")
+
+			if item.Source != nil || !item.Builtin {
+				captured := item
+				kit.EllipsisButton(i18n.T("agent_manage.more"), func(closeMenu func()) {
+					if captured.Source != nil {
+						kit.MenuAction(i18n.T("agent_manage.source"), ds.IconGitHub, false, func() {
+							closeMenu()
+							cp := captured
+							st.sourceAgent.Set(&cp)
+							st.sourceModalOpen.Set(true)
+						})
+						kit.MenuAction(i18n.T("agent_manage.reload"), ds.IconRotateCW, false, func() {
+							closeMenu()
+							go func() {
+								if err := <-store.Settings.ReloadAgents(); err != nil {
+									store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+								}
+							}()
+						})
+						kit.Divider()
+						kit.MenuAction(i18n.T("common.remove"), ds.IconTrash, true, func() {
+							closeMenu()
+							st.removeAgentID.Set(string(captured.ID))
+							st.removeName.Set(captured.Name)
+							st.removeOpen.Set(true)
+						})
+					} else {
+						kit.MenuAction(i18n.T("common.show_in_folder"), ds.IconFolder, false, func() {
+							closeMenu()
+							_, _ = store.Settings.OpenAgentsDir()
+						})
+					}
+				})
+			} else {
+				// 28px spacer so built-in switches align vertically with custom rows (agents_settings.rs:409).
+				ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true))
+			}
+		})
+		if !isLast {
+			kit.Divider()
+		}
+	})
+}
+
+func renderDiagnosticRow(d domain.PluginDiagnostic, isLast bool) {
+	name := strings.TrimSpace(d.AgentID)
+	if name == "" && d.File != "" {
+		name = filepath.Base(d.File)
+	}
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(
+			s.Direction(s.Horizontal),
+			s.Align(s.Center),
+			s.Width(s.Fill),
+			s.MinHeight(48),
+			s.Padding(0, 16),
+			s.Gap(12),
+		).Children(func() {
+			ui.Box().Style(s.Width(16), s.NoShrink(true))
+			kit.AgentAvatar(domain.AgentIcon{}, name, 24)
+			kit.Text(name).Style(s.Grow(1), s.SingleLine(true))
+			kit.IconToned(ds.IconTriangleAlert, kit.ToneDanger, 14).Tooltip(d.Message)
+			ui.Box().Style(s.Width(28), s.NoShrink(true))
+		})
+		if !isLast {
+			kit.Divider()
+		}
+	})
+}
+
+func renderAgentSourceDialog(store *app.Store, st *settingsState) {
+	ui.DynamicOn(st.sourceModalOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		item := st.sourceAgent.Peek()
+		if item == nil || item.Source == nil {
+			return
+		}
+		src := item.Source
+		kit.DialogSized(st.sourceModalOpen, 420, i18n.T("agent_manage.source"), func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10)).Children(func() {
+				kit.AgentAvatar(item.Icon, item.Name, 24)
+				kit.Text(item.Name).Style(s.FontWeight(s.Medium))
+			})
+			kit.InsetBox(func() {
+				if src.Kind == "github" {
+					renderSourceKV("Repository", src.Repo)
+					if src.Branch != "" {
+						renderSourceKV("Branch", src.Branch)
+					}
+					if src.Commit != "" {
+						short := src.Commit
+						if len(short) > 7 {
+							short = short[:7]
+						}
+						renderSourceKV("Commit", short)
+					}
+					if src.Path != "" {
+						renderSourceKV("Path", src.Path)
+					}
+				} else {
+					renderSourceKV("Path", abbreviateHome(src.Path, store.HomeDir()))
+				}
+			})
+		}, func() {
+			kit.GhostButton(i18n.T("agent_manage.close"), func() { st.sourceModalOpen.Set(false) })
+		})
+	})
+}
+
+func renderSourceKV(k, v string) {
+	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.Gap(12)).Children(func() {
+		kit.MutedText(k).Style(s.Width(80), s.NoShrink(true))
+		kit.MonoSecondary(v).Style(s.Grow(1), s.SingleLine(true))
 	})
 }
 
 func renderRemoveAgentDialog(store *app.Store, st *settingsState) {
-	confirmRemove := func() {
-		id := st.removeAgentID.Peek()
-		name := st.removeAgentName.Peek()
-		st.removeAgentOpen.Set(false)
-		if id == "" {
+	ui.DynamicOn(st.removeOpen.Get, func(open bool) {
+		if !open {
 			return
 		}
-		ch := store.Settings.RemoveAgent(id)
-		go func() {
-			if err := <-ch; err == nil {
-				store.Notify(app.ToastSuccess, i18n.T("agent_manage.removed", "id", name), "")
-			}
-		}()
-	}
-
-	kit.Dialog(st.removeAgentOpen, i18n.T("common.remove"), func() {
-		kit.SecondaryText(func() string {
-			name := st.removeAgentName.Get()
-			if name == "" {
-				return st.removeAgentID.Get()
-			}
-			return name
+		id := st.removeAgentID.Peek()
+		name := st.removeName.Peek()
+		kit.ConfirmDialog(st.removeOpen, kit.ConfirmDialogOptions{
+			Title:        fmt.Sprintf("Remove %s?", name),
+			Message:      i18n.T("presets.uninstall_hint"),
+			ConfirmLabel: i18n.T("common.remove"),
+			CancelLabel:  i18n.T("common.cancel"),
+			Danger:       true,
+			OnConfirm: func() {
+				go func() {
+					if err := <-store.Settings.RemoveAgent(id); err != nil {
+						store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+					}
+				}()
+			},
 		})
-	}, func() {
-		kit.Button(i18n.T("common.cancel"), func() { st.removeAgentOpen.Set(false) })
-		kit.DangerButton(i18n.T("common.remove"), confirmRemove)
 	})
-}
-
-func openPluginDir(ctx context.Context, dir string) error {
-	if err := platform.EnsureDir(dir); err != nil {
-		return err
-	}
-	var cmd string
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = "open"
-	case "windows":
-		cmd = "explorer"
-	default:
-		cmd = "xdg-open"
-	}
-	_, err := platform.RunCommand(ctx, "", 0, cmd, dir)
-	return err
-}
-
-func isFirstAgent(list []app.AgentListItem, id domain.AgentID) bool {
-	return len(list) > 0 && list[0].ID == id
-}
-
-func agentNeighbors(list []app.AgentListItem, id domain.AgentID) (prevID, nextID string) {
-	for i, item := range list {
-		if item.ID != id {
-			continue
-		}
-		if i > 0 {
-			prevID = string(list[i-1].ID)
-		}
-		if i+1 < len(list) {
-			nextID = string(list[i+1].ID)
-		}
-		return prevID, nextID
-	}
-	return "", ""
-}
-
-func agentEnabledState(list []app.AgentListItem, id domain.AgentID, fallback bool) bool {
-	for _, item := range list {
-		if item.ID == id {
-			return item.Enabled
-		}
-	}
-	return fallback
-}
-
-func agentHasUpdate(list []app.AgentListItem, id domain.AgentID) bool {
-	for _, item := range list {
-		if item.ID == id {
-			return item.UpdateAvailable
-		}
-	}
-	return false
-}
-
-func formatAgentSource(src *domain.AgentSourceRecord) string {
-	if src == nil {
-		return ""
-	}
-	if src.Repo != "" {
-		return src.Repo
-	}
-	return src.Path
-}
-
-func compactAgentSource(src *domain.AgentSourceRecord) string {
-	if src == nil {
-		return ""
-	}
-	if repo := strings.TrimSpace(src.Repo); repo != "" {
-		repo = strings.TrimPrefix(repo, "https://github.com/")
-		repo = strings.TrimPrefix(repo, "http://github.com/")
-		repo = strings.TrimSuffix(repo, ".git")
-		return repo
-	}
-	if p := strings.TrimSpace(src.Path); p != "" {
-		base := filepath.Base(p)
-		if base != "" && base != "." && base != string(filepath.Separator) {
-			return base
-		}
-		return p
-	}
-	return ""
-}
-
-func agentRowKey(r agentRowModel) string {
-	if r.overridden {
-		return string(r.id) + "\x00override\x00" + r.sourceDetail
-	}
-	if r.builtin {
-		return string(r.id) + "\x00builtin"
-	}
-	return string(r.id) + "\x00custom\x00" + r.sourceDetail
-}
-
-func diagnosticKey(d domain.PluginDiagnostic) string {
-	return d.AgentID + "\x00" + d.File + "\x00" + d.Message
 }

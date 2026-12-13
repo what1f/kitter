@@ -159,7 +159,7 @@ func compilePalette(raw map[string]string, dark bool) PaletteColors {
 
 func compileShape(in domain.ThemeShapeTokens) ShapeTokens {
 	return ShapeTokens{
-		RadiusXS:    posOr(in.RadiusXS, 4),
+		RadiusXS:    posOr(in.RadiusXS, 2),
 		RadiusSM:    posOr(in.RadiusSM, 6),
 		RadiusMD:    posOr(in.RadiusMD, 8),
 		RadiusLG:    posOr(in.RadiusLG, 10),
@@ -187,9 +187,9 @@ func compileSize(in domain.ThemeSizeTokens) SizeTokens {
 	return SizeTokens{
 		ControlSM: posOr(in.ControlSM, 28),
 		ControlMD: posOr(in.ControlMD, 32),
-		ControlLG: posOr(in.ControlLG, 38),
+		ControlLG: posOr(in.ControlLG, 36),
 		RowHeight: posOr(in.RowHeight, 32),
-		SidebarW:  posOr(in.SidebarW, 220),
+		SidebarW:  posOr(in.SidebarW, 180),
 		Spacing:   posOr(in.Spacing, 4),
 		IconXS:    12,
 		IconSM:    14,
@@ -330,8 +330,8 @@ func buildUITheme(c PaletteColors, sh ShapeTokens, tx TextTokens, sz SizeTokens,
 	base.Success = c.Success
 	base.Selection = c.Selected
 	base.Focus = c.Focus
-	base.FocusRingWidth = 2
-	base.FocusRingOffset = 1
+	base.FocusRingWidth = 0
+	base.FocusRingOffset = 0
 	base.Scrollbar = scrollThumb
 	base.ScrollbarWidth = 6
 	base.ScrollbarStyle = ui.ScrollbarStyle{

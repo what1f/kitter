@@ -58,11 +58,13 @@ const (
 
 // InstallTargetOption describes one selectable skill/preset installation target for UI pickers.
 type InstallTargetOption struct {
-	Target     domain.InstallTarget
-	Name       string
-	Icon       domain.AgentIcon
-	Universal  bool
-	GlobalOnly bool
+	Target            domain.InstallTarget
+	Name              string
+	Icon              domain.AgentIcon
+	Universal         bool
+	SupportsUniversal bool
+	GlobalOnly        bool
+	RelativePath      string
 }
 
 // ClassifyRemoval reports whether deleting inst removes a managed link, an external link,
@@ -78,10 +80,15 @@ func (s *Store) InstallTargetOptions(global bool) []InstallTargetOption {
 	reg := s.agents
 	s.mu.RUnlock()
 
+	uniPath := ".agents/skills"
+	if global {
+		uniPath = "~/.agents/skills"
+	}
 	opts := []InstallTargetOption{{
-		Target:    domain.UniversalTarget,
-		Name:      "Universal",
-		Universal: true,
+		Target:       domain.UniversalTarget,
+		Name:         "Universal",
+		Universal:    true,
+		RelativePath: uniPath,
 	}}
 	if reg == nil {
 		return opts
@@ -90,14 +97,53 @@ func (s *Store) InstallTargetOptions(global bool) []InstallTargetOption {
 		if !global && def.Spec.GlobalOnly {
 			continue
 		}
+		var rel string
+		if def.Spec.Install != nil {
+			if global {
+				rel = def.Spec.Install.Global.Template
+			} else {
+				rel = def.Spec.Install.Project.Template
+			}
+		}
+		supportsUni := agentSupportsUniversal(def.Spec, global)
 		opts = append(opts, InstallTargetOption{
-			Target:     domain.InstallTarget(def.ID),
-			Name:       def.Spec.Name,
-			Icon:       def.Spec.Icon,
-			GlobalOnly: def.Spec.GlobalOnly,
+			Target:            domain.InstallTarget(def.ID),
+			Name:              def.Spec.Name,
+			Icon:              def.Spec.Icon,
+			SupportsUniversal: supportsUni,
+			GlobalOnly:        def.Spec.GlobalOnly,
+			RelativePath:      rel,
 		})
 	}
 	return opts
+}
+
+func agentSupportsUniversal(spec *agent.AgentSpec, global bool) bool {
+	if spec == nil {
+		return false
+	}
+	if spec.Install != nil {
+		tpl := spec.Install.Project.Template
+		if global {
+			tpl = spec.Install.Global.Template
+		}
+		if strings.Contains(tpl, ".agents/skills") {
+			return true
+		}
+	}
+	if spec.Skills == nil || spec.Skills.Roots.Decl == nil {
+		return false
+	}
+	roots := spec.Skills.Roots.Decl.Project
+	if global {
+		roots = spec.Skills.Roots.Decl.User
+	}
+	for _, r := range roots {
+		if strings.Contains(r, ".agents/skills") {
+			return true
+		}
+	}
+	return false
 }
 
 // SkillScanSession wraps a pending local or remote skill scan so UI dialogs can

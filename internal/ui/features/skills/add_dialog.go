@@ -2,9 +2,8 @@ package skills
 
 import (
 	"context"
-	"slices"
+	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -13,215 +12,118 @@ import (
 	"github.com/what1f/kitter/internal/app"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
+	"github.com/what1f/kitter/internal/ui/ds"
 	"github.com/what1f/kitter/internal/ui/kit"
 )
 
-func addSkillDialog(store *app.Store, state *pageState) {
-	sourceTab := ui.NewSignal(0) // 0: local folder, 1: remote (Git/GitHub/skills.sh/Claude)
-	localPath := ui.NewSignal("")
-	localModeIdx := ui.NewSignal(0) // 0: link, 1: copy
-	remoteInput := ui.NewSignal("")
-	groupName := ui.NewSignal("")
+const (
+	addSourceNpx    = "npx"
+	addSourceClaude = "claude"
+	addSourceLocal  = "local"
+)
 
+// addSkillDialog renders the 520px Add Skill dialog matching original Kitter (06_dialog_add_skill_local.png):
+// Source dropdown -> Address input (or Local Link/Copy + folder picker) -> scanned skills -> Group selector.
+func addSkillDialog(store *app.Store, state *pageState) {
+	sourceKind := ui.NewSignal(addSourceNpx)
+	address := ui.NewSignal("")
+	localModeIdx := ui.NewSignal(0) // 0=Link, 1=Copy
+	localPath := ui.NewSignal("")
 	scanning := ui.NewSignal(false)
 	importing := ui.NewSignal(false)
 	errMsg := ui.NewSignal("")
 	scanned := ui.NewSignalFunc[[]app.ScannedSkill](nil, nil)
-	selectedNames := ui.NewSignalFunc[[]string](nil, slices.Equal)
+	selected := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
+	groupName := ui.NewSignal("")
 
-	var (
-		scanMu     sync.Mutex
-		scanCancel context.CancelFunc
-		session    *app.SkillScanSession
-		scanSeq    uint64
-	)
-
+	var activeSession *app.SkillScanSession
 	closeSession := func() {
-		scanMu.Lock()
-		if scanCancel != nil {
-			scanCancel()
-			scanCancel = nil
-		}
-		cur := session
-		session = nil
-		scanSeq++
-		scanMu.Unlock()
-		if cur != nil {
-			_ = cur.Close()
+		if activeSession != nil {
+			_ = activeSession.Close()
+			activeSession = nil
 		}
 	}
-
-	resetDialog := func() {
+	resetScan := func() {
 		closeSession()
-		scanning.Set(false)
-		importing.Set(false)
-		errMsg.Set("")
 		scanned.Set(nil)
-		selectedNames.Set(nil)
+		selected.Set(map[string]bool{})
 		groupName.Set("")
+		errMsg.Set("")
 	}
-
-	ui.OnCleanup(closeSession)
 
 	ui.Watch(state.addOpen.Get, func(open, _ bool) {
 		if !open {
-			resetDialog()
+			resetScan()
+			address.Set("")
+			localPath.Set("")
+			sourceKind.Set(addSourceNpx)
 		}
 	})
+	ui.Watch(sourceKind.Get, func(_, _ string) { resetScan() })
 
-	ui.Watch(sourceTab.Get, func(_, prev int) {
-		if state.addOpen.Peek() {
-			closeSession()
-			scanning.Set(false)
-			errMsg.Set("")
-			scanned.Set(nil)
-			selectedNames.Set(nil)
-			groupName.Set("")
-		}
-		_ = prev
-	})
-
-	applyScanResult := func(seq uint64, sess *app.SkillScanSession, err error) {
-		scanMu.Lock()
-		stale := seq != scanSeq
-		if !stale && err == nil {
-			if session != nil {
-				_ = session.Close()
-			}
-			session = sess
-		}
-		scanMu.Unlock()
-		if stale {
-			if sess != nil {
-				_ = sess.Close()
-			}
+	runScan := func() {
+		if scanning.Peek() {
 			return
 		}
-		store.Post(func() {
-			scanning.Set(false)
-			if err != nil {
-				errMsg.Set(err.Error())
-				scanned.Set(nil)
-				selectedNames.Set(nil)
-				return
-			}
-			items := sess.Skills()
-			all := make([]string, 0, len(items))
-			for _, it := range items {
-				all = append(all, it.Name)
-			}
-			errMsg.Set("")
-			scanned.Set(items)
-			selectedNames.Set(all)
-			if strings.TrimSpace(groupName.Peek()) == "" {
-				groupName.Set(sess.DefaultGroupName())
-			}
-		})
-	}
-
-	runLocalScan := func(dir string) {
-		dir = strings.TrimSpace(dir)
-		if dir == "" {
+		kind := sourceKind.Peek()
+		var target string
+		if kind == addSourceLocal {
+			target = strings.TrimSpace(localPath.Peek())
+		} else {
+			target = strings.TrimSpace(address.Peek())
+		}
+		if target == "" {
 			return
 		}
-		closeSession()
-		scanMu.Lock()
-		seq := scanSeq
-		scanMu.Unlock()
+		resetScan()
 		scanning.Set(true)
-		errMsg.Set("")
-		scanned.Set(nil)
-		selectedNames.Set(nil)
-		groupName.Set("")
-
 		go func() {
-			sess, err := store.Skills.ScanLocal(dir)
-			applyScanResult(seq, sess, err)
-		}()
-	}
-
-	runRemoteScan := func() {
-		input := strings.TrimSpace(remoteInput.Peek())
-		if input == "" {
-			return
-		}
-		closeSession()
-		ctx, cancel := context.WithCancel(context.Background())
-		scanMu.Lock()
-		scanCancel = cancel
-		seq := scanSeq
-		scanMu.Unlock()
-
-		scanning.Set(true)
-		errMsg.Set("")
-		scanned.Set(nil)
-		selectedNames.Set(nil)
-		groupName.Set("")
-
-		go func() {
-			sess, err := store.Skills.ScanRemote(ctx, input)
-			applyScanResult(seq, sess, err)
-		}()
-	}
-
-	chooseLocalFolder := func() {
-		title := i18n.T("add.choose_skill_folder")
-		go func() {
-			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-				Title:     title,
-				Directory: true,
-			})
-			if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
-				return
+			var sess *app.SkillScanSession
+			var err error
+			if kind == addSourceLocal {
+				sess, err = store.Skills.ScanLocal(target)
+			} else {
+				sess, err = store.Skills.ScanRemote(context.Background(), target)
 			}
-			chosen := paths[0]
 			store.Post(func() {
-				localPath.Set(chosen)
-				runLocalScan(chosen)
+				scanning.Set(false)
+				if err != nil {
+					errMsg.Set(err.Error())
+					return
+				}
+				activeSession = sess
+				list := sess.Skills()
+				sel := make(map[string]bool, len(list))
+				for _, sk := range list {
+					sel[sk.Name] = true
+				}
+				selected.Set(sel)
+				groupName.Set(sess.DefaultGroupName())
+				scanned.Set(list)
 			})
 		}()
 	}
 
-	setSkillSelected := func(name string, on bool) {
-		cur := selectedNames.Peek()
-		has := slices.Contains(cur, name)
-		if has == on {
+	runImport := func() {
+		if activeSession == nil || importing.Peek() {
 			return
 		}
-		if on {
-			next := append(append([]string(nil), cur...), name)
-			selectedNames.Set(next)
-			return
-		}
-		next := make([]string, 0, len(cur))
-		for _, n := range cur {
-			if n != name {
-				next = append(next, n)
+		selMap := selected.Peek()
+		var ids []string
+		for _, sk := range scanned.Peek() {
+			if selMap[sk.Name] {
+				ids = append(ids, sk.Name)
 			}
 		}
-		selectedNames.Set(next)
-	}
-
-	doImport := func() {
-		sel := append([]string(nil), selectedNames.Peek()...)
-		if len(sel) == 0 {
+		if len(ids) == 0 {
 			return
 		}
-		scanMu.Lock()
-		sess := session
-		scanMu.Unlock()
-		if sess == nil {
-			return
+		mode := domain.LocalInstallLink
+		if localModeIdx.Peek() == 1 {
+			mode = domain.LocalInstallCopy
 		}
-		mode := domain.LocalInstallCopy
-		if sourceTab.Peek() == 0 && localModeIdx.Peek() == 0 {
-			mode = domain.LocalInstallLink
-		}
-		grp := strings.TrimSpace(groupName.Peek())
 		importing.Set(true)
-		errMsg.Set("")
-
-		ch := sess.Import(sel, grp, mode)
+		ch := activeSession.Import(ids, strings.TrimSpace(groupName.Peek()), mode)
 		go func() {
 			err := <-ch
 			store.Post(func() {
@@ -230,161 +132,133 @@ func addSkillDialog(store *app.Store, state *pageState) {
 					errMsg.Set(err.Error())
 					return
 				}
+				closeSession()
 				state.addOpen.Set(false)
-				store.Notify(app.ToastSuccess, i18n.TN("add.added_skills", len(sel)), "")
 			})
 		}()
 	}
 
-	kit.Dialog(state.addOpen, i18n.T("common.add_skill"), func() {
-		kit.SegmentedFill(
-			sourceTab,
-			i18n.T("common.local_folder"),
-			i18n.T("add.source"),
-		)
+	sourceOptions := []string{addSourceNpx, addSourceClaude, addSourceLocal}
 
-		ui.Show(
-			func() bool { return sourceTab.Get() == 0 },
-			func() {
-				kit.Field(i18n.T("common.local_folder"), func() {
-					ui.Row().Style(s.Direction(s.Horizontal), s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						kit.TextInput(
-							localPath,
-							kit.WithPlaceholder(i18n.T("add.choose_skill_folder")),
-							kit.WithOnSubmit(func() { runLocalScan(localPath.Peek()) }),
-						).Style(s.Grow(1))
-						kit.Button(i18n.T("common.choose"), chooseLocalFolder, kit.WithSize(kit.SizeSM))
-						kit.Button(
-							i18n.T("add.scan"),
-							func() { runLocalScan(localPath.Peek()) },
-							kit.WithSize(kit.SizeSM),
-							kit.WithDisabledFunc(func() bool {
-								return scanning.Get() || strings.TrimSpace(localPath.Get()) == ""
-							}),
-						)
-					})
-				})
-
-				kit.Field(i18n.T("add.local_mode"), func() {
-					kit.SegmentedFill(
-						localModeIdx,
-						i18n.T("add.local_mode_link"),
-						i18n.T("add.local_mode_copy"),
-					)
-				})
-			},
-			func() {
-				kit.Field(i18n.T("add.address"), func() {
-					ui.Row().Style(s.Direction(s.Horizontal), s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						kit.TextInput(
-							remoteInput,
-							kit.WithPlaceholder(i18n.T("add.source_placeholder")),
-							kit.WithOnSubmit(runRemoteScan),
-						).Style(s.Grow(1))
-						kit.Button(
-							i18n.T("add.scan"),
-							runRemoteScan,
-							kit.WithSize(kit.SizeSM),
-							kit.WithDisabledFunc(func() bool {
-								return scanning.Get() || strings.TrimSpace(remoteInput.Get()) == ""
-							}),
-						)
-					})
-				}, kit.WithDescription(i18n.T("add.plugin_placeholder")))
-			},
-		)
-
-		ui.Show(scanning, func() {
-			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8)).Children(func() {
-				kit.StatusDot(kit.ToneAccent, 7)
-				kit.SecondaryText(func() string {
-					if sourceTab.Get() == 0 {
-						return i18n.T("add.scanning_skills")
-					}
-					return i18n.T("add.fetching_skills")
-				})
+	kit.DialogSized(state.addOpen, 520, i18n.T("common.add_skill"), func() {
+		kit.Field(i18n.T("add.source"), func() {
+			kit.SelectNamed(sourceKind, sourceOptions, func(v string) string {
+				switch v {
+				case addSourceClaude:
+					return i18n.T("common.claude_plugin")
+				case addSourceLocal:
+					return i18n.T("common.local_folder")
+				default:
+					return "skills.sh / github"
+				}
 			})
+		})
+
+		ui.DynamicOn(sourceKind.Get, func(kind string) {
+			if kind == addSourceLocal {
+				kit.Field(i18n.T("add.local_mode"), func() {
+					kit.SegmentedFill(localModeIdx, i18n.T("add.local_mode_link"), i18n.T("add.local_mode_copy"))
+				})
+				kit.Field(i18n.T("common.local_folder"), func() {
+					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+						kit.Button(i18n.T("add.choose_skill_folder"), func() {
+							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+								Title:     i18n.T("add.choose_skill_folder"),
+								Directory: true,
+							})
+							if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+								return
+							}
+							localPath.Set(paths[0])
+							runScan()
+						}, kit.WithIcon(ds.IconFolder))
+						kit.MonoMuted(func() string {
+							if p := strings.TrimSpace(localPath.Get()); p != "" {
+								return abbreviateHome(p, store.HomeDir())
+							}
+							return ""
+						}).Style(s.Grow(1), s.SingleLine(true))
+					})
+				})
+			} else {
+				ph := i18n.T("add.source_placeholder")
+				if kind == addSourceClaude {
+					ph = i18n.T("add.plugin_placeholder")
+				}
+				kit.Field(i18n.T("add.address"), func() {
+					kit.TextInput(address, kit.WithPlaceholder(ph), kit.WithOnSubmit(runScan))
+				})
+			}
 		})
 
 		kit.FieldError(errMsg)
 
-		ui.Show(func() bool { return len(scanned.Get()) > 0 }, func() {
-			kit.Field(i18n.T("common.group_name"), func() {
-				kit.TextInput(
-					groupName,
-					kit.WithPlaceholder(i18n.T("organize.no_group")),
-				).Style(s.Width(s.Fill))
-			})
-
-			ui.Row().Style(s.Direction(s.Horizontal), s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				kit.SecondaryText(func() string {
-					return i18n.TN("add.found_skills", len(scanned.Get()))
-				}).Style(s.Grow(1))
-				kit.GhostButton(i18n.T("common.select_all"), func() {
-					items := scanned.Peek()
-					all := make([]string, 0, len(items))
-					for _, it := range items {
-						all = append(all, it.Name)
+		ui.Dynamic(func() {
+			list := scanned.Get()
+			if len(list) == 0 {
+				return
+			}
+			kit.FlushCard(func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(220)).Children(func() {
+					for i, sk := range list {
+						item := sk
+						chk := ui.NewSignal(selected.Peek()[item.Name])
+						ui.Watch(chk.Get, func(on, _ bool) {
+							m := make(map[string]bool, len(selected.Peek())+1)
+							for k, v := range selected.Peek() {
+								m[k] = v
+							}
+							if on {
+								m[item.Name] = true
+							} else {
+								delete(m, item.Name)
+							}
+							selected.Set(m)
+						})
+						ui.Row().Style(
+							s.Direction(s.Horizontal),
+							s.Align(s.Center),
+							s.Width(s.Fill),
+							s.MinHeight(40),
+							s.Padding(0, 12),
+							s.Gap(10),
+						).Children(func() {
+							kit.Checkbox(chk, "")
+							kit.MonoLabel(item.Name).Style(s.Grow(1), s.SingleLine(true))
+						})
+						if i < len(list)-1 {
+							kit.Divider()
+						}
 					}
-					selectedNames.Set(all)
-				}, kit.WithSize(kit.SizeSM))
-				kit.GhostButton(i18n.T("add.clear_all"), func() {
-					selectedNames.Set(nil)
-				}, kit.WithSize(kit.SizeSM))
+				})
 			})
 
-			ui.Box().Style(s.Width(s.Fill), s.Height(180)).Children(func() {
-				kit.VirtualList(
-					scanned,
-					func(it app.ScannedSkill) string { return it.Name },
-					func(it app.ScannedSkill, _ ui.ListRow) {
-						item := it
-						checked := ui.NewSignal(slices.Contains(selectedNames.Peek(), item.Name))
-						ui.Watch(
-							func() bool { return slices.Contains(selectedNames.Get(), item.Name) },
-							func(v, _ bool) {
-								if checked.Peek() != v {
-									checked.Set(v)
-								}
-							},
-						)
-						ui.Watch(checked.Get, func(v, _ bool) {
-							setSkillSelected(item.Name, v)
-						})
-
-						kit.ListRow(kit.ListRowOptions{
-							Height: 40,
-							OnClick: func() {
-								checked.Set(!checked.Peek())
-							},
-							Content: func() {
-								kit.Checkbox(checked, "")
-								ui.Column().Style(s.Grow(1), s.Gap(1), s.Overflow(s.Clip)).Children(func() {
-									kit.Text(item.Name).Style(s.SingleLine(true))
-									if strings.TrimSpace(item.Description) != "" {
-										kit.Caption(item.Description).Style(s.SingleLine(true))
-									}
-								})
-							},
-						})
-					},
-				).EstimatedRowHeight(42)
+			kit.Field(i18n.T("common.group"), func() {
+				kit.TextInput(groupName, kit.WithPlaceholder(i18n.T("organize.no_group")))
 			})
 		})
 	}, func() {
-		kit.Button(i18n.T("common.cancel"), func() { state.addOpen.Set(false) })
+		kit.GhostButton(i18n.T("common.cancel"), func() { state.addOpen.Set(false) })
 		ui.Dynamic(func() {
-			n := len(selectedNames.Get())
-			busy := importing.Get()
-			label := i18n.T("common.add_count", "count", n)
-			if busy {
-				label = i18n.T("add.adding")
+			n := len(scanned.Get())
+			if n == 0 {
+				if sourceKind.Get() == addSourceLocal {
+					return
+				}
+				kit.PrimaryButton(i18n.T("add.scan"), runScan, kit.WithDisabledFunc(func() bool {
+					return scanning.Get() || strings.TrimSpace(address.Get()) == ""
+				}))
+				return
 			}
-			kit.PrimaryButton(
-				label,
-				doImport,
-				kit.WithDisabled(n == 0 || busy || scanning.Get()),
-			)
+			cnt := 0
+			for _, on := range selected.Get() {
+				if on {
+					cnt++
+				}
+			}
+			kit.PrimaryButton(fmt.Sprintf("%s (%d)", i18n.T("agent_manage.add_button"), cnt), runImport, kit.WithDisabledFunc(func() bool {
+				return importing.Get() || cnt == 0
+			}))
 		})
 	})
 }

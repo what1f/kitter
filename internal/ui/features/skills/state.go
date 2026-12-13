@@ -43,6 +43,14 @@ type pageState struct {
 	deleteSkillOpen    *ui.Signal[bool]
 	deleteSkillStorage *ui.Signal[string]
 	deleteSkillName    *ui.Signal[string]
+
+	moveGroupOpen    *ui.Signal[bool]
+	moveGroupStorage *ui.Signal[string]
+	moveGroupName    *ui.Signal[string]
+
+	assignTagsOpen    *ui.Signal[bool]
+	assignTagsStorage *ui.Signal[string]
+	assignTagsName    *ui.Signal[string]
 }
 
 func newPageState() *pageState {
@@ -76,6 +84,12 @@ func newPageState() *pageState {
 		deleteSkillOpen:       ui.NewSignal(false),
 		deleteSkillStorage:    ui.NewSignal(""),
 		deleteSkillName:       ui.NewSignal(""),
+		moveGroupOpen:         ui.NewSignal(false),
+		moveGroupStorage:      ui.NewSignal(""),
+		moveGroupName:         ui.NewSignal(""),
+		assignTagsOpen:        ui.NewSignal(false),
+		assignTagsStorage:     ui.NewSignal(""),
+		assignTagsName:        ui.NewSignal(""),
 	}
 }
 
@@ -95,6 +109,18 @@ func (st *pageState) openDeleteSkill(storage, name string) {
 	st.deleteSkillStorage.Set(storage)
 	st.deleteSkillName.Set(name)
 	st.deleteSkillOpen.Set(true)
+}
+
+func (st *pageState) openMoveGroup(storage, name string) {
+	st.moveGroupStorage.Set(storage)
+	st.moveGroupName.Set(name)
+	st.moveGroupOpen.Set(true)
+}
+
+func (st *pageState) openAssignTags(storage, name string) {
+	st.assignTagsStorage.Set(storage)
+	st.assignTagsName.Set(name)
+	st.assignTagsOpen.Set(true)
 }
 
 func (st *pageState) openRenameGroup(g domain.SkillGroup) {

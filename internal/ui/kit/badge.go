@@ -208,20 +208,18 @@ func TagChip(label string, onRemove ...func()) ui.Element {
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
 		s.Gap(4),
-		s.Height(22),
-		s.Padding(0, 7),
 		s.NoShrink(true),
 	).Style(
+		s.Height(24),
+		s.Padding(0, 8),
 		s.Dynamic(func() s.Attr {
 			sk := resolveSkin(skin.Get())
 			return s.Of(
 				s.Radius(sk.Shape.RadiusSM),
 				s.Background(sk.Colors.Raised),
-				s.BorderWidth(sk.Shape.Border),
-				s.BorderColor(sk.Colors.Border),
 				s.TextColor(sk.Colors.Secondary),
-				s.FontSize(sk.Text.XS),
-				s.FontWeight(s.Medium),
+				s.Font(sk.Font.Mono),
+				s.FontSize(sk.Text.SM),
 			)
 		}),
 	)

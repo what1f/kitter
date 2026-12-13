@@ -160,7 +160,7 @@ func resolveShapeTokens(doc map[string]any, fb *domain.ResolvedTheme) domain.The
 }
 
 func resolveSizeTokens(doc map[string]any, fb *domain.ResolvedTheme) domain.ThemeSizeTokens {
-	out := domain.ThemeSizeTokens{ControlSM: 28, ControlMD: 32, ControlLG: 36, RowHeight: 32, SidebarW: 168, Spacing: 4}
+	out := domain.ThemeSizeTokens{ControlSM: 28, ControlMD: 32, ControlLG: 36, RowHeight: 32, SidebarW: 180, Spacing: 4}
 	if fb != nil {
 		out = fb.Size
 	}

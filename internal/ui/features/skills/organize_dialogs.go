@@ -22,6 +22,8 @@ func organizeDialogs(store *app.Store, state *pageState) {
 	deleteTagDialog(store, state)
 	renameSkillDialog(store, state)
 	deleteSkillDialog(store, state)
+	moveGroupDialog(store, state)
+	assignTagsDialog(store, state)
 }
 
 func manageGroupsDialog(store *app.Store, state *pageState) {
@@ -81,11 +83,14 @@ func manageGroupsDialog(store *app.Store, state *pageState) {
 						func(g domain.SkillGroup) string { return g.ID },
 						func(g domain.SkillGroup, _ ui.ListRow) {
 							grp := g
-							kit.ListRow(kit.ListRowOptions{
+							over := ui.NewSignal(false)
+							kit.DropLine(over.Get)
+							row := kit.ListRow(kit.ListRowOptions{
 								Height: 36,
 								Content: func() {
+									kit.Grip()
 									kit.Icon(ds.IconFolder, 14)
-									kit.Text(grp.Name).Style(s.Grow(1), s.SingleLine(true))
+									kit.MonoLabel(grp.Name).Style(s.Grow(1), s.SingleLine(true))
 								},
 								Actions: func() {
 									kit.IconButton(
@@ -93,13 +98,30 @@ func manageGroupsDialog(store *app.Store, state *pageState) {
 										i18n.T("common.rename"),
 										func() { state.openRenameGroup(grp) },
 									)
-									kit.IconButton(
+									kit.DangerIconButton(
 										ds.IconTrash,
 										i18n.T("skills.delete_group"),
 										func() { state.openDeleteGroup(store, grp) },
 									)
 								},
 							})
+							row.Drag(groupDragPayload{ID: grp.ID}).
+								OnDragOver(func(v groupDragPayload, isOver bool) {
+									if v.ID != grp.ID {
+										over.Set(isOver)
+									}
+								}).
+								OnDrop(func(v groupDragPayload, _ ui.Point) {
+									over.Set(false)
+									if v.ID == "" || v.ID == grp.ID {
+										return
+									}
+									go func() {
+										if err := <-store.Skills.MoveGroup(v.ID, grp.ID, false); err != nil {
+											store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+										}
+									}()
+								})
 						},
 					).EstimatedRowHeight(38)
 				})
@@ -246,23 +268,91 @@ func renameSkillDialog(store *app.Store, state *pageState) {
 	})
 }
 
-func deleteSkillDialog(store *app.Store, state *pageState) {
-	kit.Dialog(state.deleteSkillOpen, i18n.T("skills.delete_skill"), func() {
-		kit.Subheading(func() string {
-			return i18n.T("install.delete_confirm", "name", state.deleteSkillName.Get())
-		})
-		kit.SecondaryText(i18n.T("skills.delete_warning"))
-	}, func() {
-		kit.Button(i18n.T("common.cancel"), func() { state.deleteSkillOpen.Set(false) })
-		kit.DangerButton(i18n.T("common.delete"), func() {
-			storage := state.deleteSkillStorage.Peek()
-			state.deleteSkillOpen.Set(false)
-			ch := store.Skills.Remove(storage)
-			go func() {
-				if err := <-ch; err == nil {
-					store.Notify(app.ToastSuccess, i18n.T("install.skills_deleted"), "")
+func moveGroupDialog(store *app.Store, state *pageState) {
+	ui.DynamicOn(state.moveGroupOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		storage := state.moveGroupStorage.Peek()
+		name := state.moveGroupName.Peek()
+		groups := store.Skills.Groups.Peek()
+
+		kit.DialogSized(state.moveGroupOpen, 420, i18n.T("common.move_to_group"), func() {
+			kit.MonoMuted(name)
+			kit.FlushCard(func() {
+				kit.ListRow(kit.ListRowOptions{
+					Height: 40,
+					OnClick: func() {
+						state.moveGroupOpen.Set(false)
+						go func() { _ = <-store.Skills.MoveToGroup(storage, nil) }()
+					},
+					Content: func() {
+						kit.Text(i18n.T("organize.no_group")).Style(s.Grow(1))
+					},
+				})
+				for _, g := range groups {
+					gid := g.ID
+					kit.Divider()
+					kit.ListRow(kit.ListRowOptions{
+						Height: 40,
+						OnClick: func() {
+							state.moveGroupOpen.Set(false)
+							go func() { _ = <-store.Skills.MoveToGroup(storage, &gid) }()
+						},
+						Content: func() {
+							kit.Icon(ds.IconFolder, 14)
+							kit.MonoLabel(g.Name).Style(s.Grow(1), s.SingleLine(true))
+						},
+					})
 				}
-			}()
+			})
+		})
+	})
+}
+
+func assignTagsDialog(store *app.Store, state *pageState) {
+	ui.DynamicOn(state.assignTagsOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		storage := state.assignTagsStorage.Peek()
+		name := state.assignTagsName.Peek()
+
+		kit.DialogSized(state.assignTagsOpen, 420, i18n.T("common.set_tags"), func() {
+			kit.MonoMuted(name)
+			ui.Dynamic(func() {
+				allTags := store.Skills.Tags.Get()
+				assigned := map[domain.TagID]bool{}
+				for _, tid := range store.Skills.TagAssignments.Get()[storage] {
+					assigned[tid] = true
+				}
+				kit.FlushCard(func() {
+					for i, t := range allTags {
+						tid := t.ID
+						has := assigned[tid]
+						kit.ListRow(kit.ListRowOptions{
+							Height: 38,
+							OnClick: func() {
+								go func() { _ = <-store.Skills.ToggleTag(storage, tid) }()
+							},
+							Content: func() {
+								kit.MonoLabel("#" + formatTagPath(t, allTags)).Style(s.Grow(1), s.SingleLine(true))
+								if has {
+									kit.Icon(ds.IconCheck, 14)
+								}
+							},
+						})
+						if i < len(allTags)-1 {
+							kit.Divider()
+						}
+					}
+					kit.Divider()
+					kit.CardAddRow(i18n.T("organize.new_tag"), func() {
+						state.assignTagsOpen.Set(false)
+						state.tagsOpen.Set(true)
+					})
+				})
+			})
 		})
 	})
 }

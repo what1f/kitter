@@ -1,334 +1,316 @@
 package presets
 
 import (
-	"slices"
+	"fmt"
+	"path/filepath"
+	"strings"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/what1f/kitter/internal/app"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/ui/ds"
 	"github.com/what1f/kitter/internal/ui/kit"
 )
 
-func renderDialogs(st *presetsState) {
-	renderTextInputDialog(textInputDialogSpec{
-		open:        st.createOpen,
-		title:       i18n.T("presets.new"),
-		fieldLabel:  i18n.T("presets.name_placeholder"),
-		placeholder: i18n.T("presets.name_placeholder"),
-		confirmText: i18n.T("presets.create"),
-		value:       st.createName,
-		errMsg:      st.createErr,
-		onSubmit:    st.submitCreate,
-	})
-
-	renderTextInputDialog(textInputDialogSpec{
-		open:        st.renameOpen,
-		title:       i18n.T("common.rename"),
-		fieldLabel:  i18n.T("presets.name_placeholder"),
-		placeholder: i18n.T("presets.name_placeholder"),
-		confirmText: i18n.T("presets.save"),
-		value:       st.renameName,
-		errMsg:      st.renameErr,
-		onSubmit:    st.submitRename,
-	})
-
-	renderDeletePresetDialog(st)
-	renderAddSkillDialog(st)
-
-	renderTextInputDialog(textInputDialogSpec{
-		open:        st.newFileOpen,
-		title:       i18n.T("presets.new_file"),
-		fieldLabel:  i18n.T("agent_manage.path"),
-		placeholder: i18n.T("presets.file_path_placeholder"),
-		confirmText: i18n.T("presets.create"),
-		value:       st.newFilePath,
-		errMsg:      st.newFileErr,
-		mono:        true,
-		onSubmit:    st.submitNewFile,
-	})
-
-	renderTextInputDialog(textInputDialogSpec{
-		open:        st.moveFileOpen,
-		title:       i18n.T("common.rename"),
-		fieldLabel:  i18n.T("agent_manage.path"),
-		placeholder: i18n.T("presets.file_path_placeholder"),
-		confirmText: i18n.T("presets.save"),
-		value:       st.moveFileTo,
-		errMsg:      st.moveFileErr,
-		mono:        true,
-		onSubmit:    st.submitMoveFile,
-	})
-
-	renderDeleteFileDialog(st)
-	renderSyncDialogs(st)
-}
-
-type textInputDialogSpec struct {
-	open        *ui.Signal[bool]
-	title       string
-	fieldLabel  string
-	placeholder string
-	confirmText string
-	value       *ui.Signal[string]
-	errMsg      *ui.Signal[string]
-	mono        bool
-	onSubmit    func()
-}
-
-func renderTextInputDialog(spec textInputDialogSpec) {
-	kit.Dialog(spec.open, spec.title, func() {
-		opts := []kit.InputOption{
-			kit.WithPlaceholder(spec.placeholder),
-			kit.WithInputLabel(spec.fieldLabel),
-			kit.WithOnChange(func() { spec.errMsg.Set("") }),
-			kit.WithOnSubmit(spec.onSubmit),
+func renderNameDialog(store *app.Store, st *presetsState) {
+	ui.DynamicOn(st.nameDialogOpen.Get, func(open bool) {
+		if !open {
+			return
 		}
-		if spec.mono {
-			opts = append(opts, kit.WithMono())
+		mode := st.nameDialogMode.Peek()
+		title := i18n.T("presets.new")
+		confirm := i18n.T("presets.create")
+		placeholder := i18n.T("presets.name_placeholder")
+		switch mode {
+		case "rename_preset":
+			title = i18n.T("common.rename")
+			confirm = i18n.T("presets.save")
+		case "new_file":
+			title = i18n.T("presets.new_file")
+			confirm = i18n.T("presets.create")
+			placeholder = "docs/guide.md"
+		case "rename_file":
+			title = i18n.T("common.rename")
+			confirm = i18n.T("presets.save")
 		}
-		kit.Field(spec.fieldLabel, func() {
-			kit.TextInput(spec.value, opts...).Style(s.Width(s.Fill))
-		}, kit.WithFieldErrorSignal(spec.errMsg))
-	}, func() {
-		kit.Button(i18n.T("common.cancel"), func() { spec.open.Set(false) })
-		kit.PrimaryButton(spec.confirmText, spec.onSubmit)
-	})
-}
 
-func renderDeletePresetDialog(st *presetsState) {
-	kit.Dialog(st.deleteOpen, i18n.T("presets.delete_title"), func() {
-		kit.Text(func() string {
-			return i18n.T("install.delete_confirm", "name", st.deleteTargetName.Get())
-		})
-		kit.MutedText(i18n.T("presets.delete_hint"))
-	}, func() {
-		kit.Button(i18n.T("common.cancel"), func() { st.deleteOpen.Set(false) })
-		kit.DangerButton(i18n.T("common.delete"), st.submitDelete)
-	})
-}
-
-func renderDeleteFileDialog(st *presetsState) {
-	kit.Dialog(st.deleteFileOpen, i18n.T("presets.delete_file_title"), func() {
-		kit.Text(func() string {
-			return i18n.T("install.delete_confirm", "name", st.deleteFilePath.Get())
-		})
-	}, func() {
-		kit.Button(i18n.T("common.cancel"), func() { st.deleteFileOpen.Set(false) })
-		kit.DangerButton(i18n.T("common.delete"), st.submitDeleteFile)
-	})
-}
-
-func renderAddSkillDialog(st *presetsState) {
-	kit.Dialog(st.addSkillOpen, i18n.T("common.add_skill"), func() {
-		kit.SearchField(st.addSkillSearch, kit.WithPlaceholder(i18n.T("common.search_skills"))).Style(s.Width(s.Fill))
-
-		ui.Box().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.Clip)).Children(func() {
-			ui.Show(func() bool { return len(st.availableSkills.Get()) > 0 }, func() {
-				kit.VirtualList(st.availableSkills, func(sk domain.SkillSummary) string {
-					return sk.Record.EffectiveStorageName()
-				}, func(sk domain.SkillSummary, _ ui.ListRow) {
-					skill := sk
-					storage := skill.Record.EffectiveStorageName()
-					title := skill.Record.Name
-					if title == "" {
-						title = storage
+		submit := func() {
+			val := strings.TrimSpace(st.nameDialogInput.Peek())
+			if val == "" {
+				return
+			}
+			presetID := store.Presets.SelectedID.Peek()
+			target := st.nameDialogTarget.Peek()
+			var ch <-chan error
+			switch mode {
+			case "new_preset":
+				ch = store.Presets.Create(val)
+			case "rename_preset":
+				ch = store.Presets.Rename(target, val)
+			case "new_file":
+				ch = store.Presets.SetFile(presetID, val, "")
+			case "rename_file":
+				ch = store.Presets.MoveFile(presetID, target, val)
+			}
+			if ch == nil {
+				return
+			}
+			go func() {
+				err := <-ch
+				store.Post(func() {
+					if err != nil {
+						st.nameDialogErr.Set(err.Error())
+						return
 					}
-					source := skillSourceLabel(skill)
-					kit.ListRow(kit.ListRowOptions{
-						Height:  46,
-						OnClick: func() { st.addSkillToPreset(storage) },
-						Content: func() {
-							if skill.Record.Origin.IsBuiltin() {
-								kit.IconToned(ds.IconCrown, kit.ToneNeutral, 15)
-							} else {
-								kit.IconToned(ds.IconPackage, kit.ToneNeutral, 15)
+					st.nameDialogOpen.Set(false)
+					if mode == "new_file" || mode == "rename_file" {
+						st.selectedDoc.Set(val)
+					}
+				})
+			}()
+		}
+
+		kit.DialogSized(st.nameDialogOpen, 420, title, func() {
+			kit.TextInput(st.nameDialogInput, kit.WithPlaceholder(placeholder), kit.WithOnSubmit(submit))
+			kit.FieldError(st.nameDialogErr)
+		}, func() {
+			kit.GhostButton(i18n.T("common.cancel"), func() { st.nameDialogOpen.Set(false) })
+			kit.PrimaryButton(confirm, submit, kit.WithDisabledFunc(func() bool {
+				return strings.TrimSpace(st.nameDialogInput.Get()) == ""
+			}))
+		})
+	})
+}
+
+// renderAddPresetSkillsDialog renders the 520px searchable Add Skill dialog matching 28_dialog_preset_add_skills.png.
+func renderAddPresetSkillsDialog(store *app.Store, st *presetsState) {
+	query := ui.NewSignal("")
+	selected := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
+
+	ui.Watch(st.addSkillsOpen.Get, func(open, _ bool) {
+		if open {
+			query.Set("")
+			selected.Set(map[string]bool{})
+		}
+	})
+
+	ui.DynamicOn(st.addSkillsOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		presetID := store.Presets.SelectedID.Peek()
+		existing := map[string]bool{}
+		for _, sn := range store.Presets.Skills.Peek() {
+			existing[sn] = true
+		}
+
+		kit.DialogSized(st.addSkillsOpen, 520, i18n.T("common.add_skill"), func() {
+			kit.SearchField(query, kit.WithPlaceholder(i18n.T("common.search_skills")))
+
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(320)).Children(func() {
+				ui.Dynamic(func() {
+					q := strings.ToLower(strings.TrimSpace(query.Get()))
+					all := store.Skills.Items.Get()
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
+						for _, it := range all {
+							storage := it.Record.EffectiveStorageName()
+							if existing[storage] {
+								continue
 							}
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-								kit.MonoText(title).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
-								if source != "" {
-									kit.MonoText(source).Style(s.SingleLine(true), s.Opacity(0.55))
+							src := presetSkillSource(it.Record)
+							if q != "" && !strings.Contains(strings.ToLower(it.Record.Name+"\n"+src), q) {
+								continue
+							}
+							sn := storage
+							name := it.Record.Name
+							chk := ui.NewSignal(selected.Peek()[sn])
+							ui.Watch(chk.Get, func(on, _ bool) {
+								m := make(map[string]bool, len(selected.Peek())+1)
+								for k, v := range selected.Peek() {
+									m[k] = v
 								}
+								if on {
+									m[sn] = true
+								} else {
+									delete(m, sn)
+								}
+								selected.Set(m)
 							})
-							kit.IconButton(ds.IconPlus, i18n.T("agent_manage.add_button"), func() {
-								st.addSkillToPreset(storage)
+							ui.Row().Style(
+								s.Direction(s.Horizontal),
+								s.Align(s.Center),
+								s.Width(s.Fill),
+								s.MinHeight(48),
+								s.Padding(0, 6),
+								s.Gap(10),
+							).Children(func() {
+								kit.Checkbox(chk, "")
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+									kit.MonoLabel(name).Style(s.SingleLine(true))
+									if src != "" {
+										kit.MonoMuted(src).Style(s.SingleLine(true))
+									}
+								})
 							})
-						},
+						}
 					})
-				}).Label(i18n.T("common.skills"))
-			}, func() {
-				kit.EmptyState(ds.IconPackage, i18n.T("presets.skills_empty"), "")
+				})
+			})
+		}, func() {
+			kit.GhostButton(i18n.T("common.cancel"), func() { st.addSkillsOpen.Set(false) })
+			ui.Dynamic(func() {
+				cnt := 0
+				for _, on := range selected.Get() {
+					if on {
+						cnt++
+					}
+				}
+				kit.PrimaryButton(fmt.Sprintf("%s %d", i18n.T("agent_manage.add_button"), cnt), func() {
+					var toAdd []string
+					for sn, on := range selected.Peek() {
+						if on {
+							toAdd = append(toAdd, sn)
+						}
+					}
+					st.addSkillsOpen.Set(false)
+					go func() {
+						for _, sn := range toAdd {
+							_ = <-store.Presets.AddSkill(presetID, sn)
+						}
+					}()
+				}, kit.WithDisabled(cnt == 0))
 			})
 		})
-	}, func() {
-		kit.Button(i18n.T("agent_manage.close"), func() { st.addSkillOpen.Set(false) })
 	})
 }
 
-func (st *presetsState) openCreateDialog() {
-	st.createName.Set("")
-	st.createErr.Set("")
-	st.createOpen.Set(true)
-}
+func renderInstallPresetDialog(store *app.Store, st *presetsState) {
+	targetProj := ui.NewSignal(app.GlobalProjectPath)
+	useUniversal := ui.NewSignal(true)
 
-func (st *presetsState) submitCreate() {
-	name := trimOrEmpty(st.createName.Peek())
-	if name == "" {
-		st.createErr.Set(i18n.T("errors.preset_name_required"))
-		return
-	}
-	ch := st.store.Presets.Create(name)
-	go func() {
-		err := <-ch
-		st.store.Post(func() {
-			if err != nil {
-				st.createErr.Set(err.Error())
-				return
-			}
-			st.createOpen.Set(false)
+	ui.DynamicOn(st.installOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		pr := store.Presets.SelectedPreset.Peek()
+		if pr == nil {
+			return
+		}
+		kit.DialogSized(st.installOpen, 520, fmt.Sprintf("Install %s", pr.Name), func() {
+			kit.Field(i18n.T("install.install_to"), func() {
+				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+					entries := store.Projects.Projects.Peek()
+					opts := []string{app.GlobalProjectPath}
+					names := map[string]string{app.GlobalProjectPath: i18n.T("common.global")}
+					for _, e := range entries {
+						if e.IsGlobal {
+							continue
+						}
+						opts = append(opts, e.Path)
+						names[e.Path] = e.Name
+					}
+					ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						kit.SelectNamed(targetProj, opts, func(v string) string {
+							if n, ok := names[v]; ok {
+								return n
+							}
+							return filepath.Base(v)
+						})
+					})
+					kit.IconButton(ds.IconFolder, i18n.T("common.choose"), func() {
+						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+							Title:     i18n.T("install.install_to"),
+							Directory: true,
+						})
+						if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+							targetProj.Set(paths[0])
+						}
+					}, kit.WithVariant(kit.ButtonSecondary), kit.WithSize(kit.SizeMD))
+				})
+			})
+			kit.Checkbox(useUniversal, i18n.T("install.universal"))
+		}, func() {
+			kit.GhostButton(i18n.T("common.cancel"), func() { st.installOpen.Set(false) })
+			kit.PrimaryButton(i18n.T("common.install"), func() {
+				proj := targetProj.Peek()
+				if proj == app.GlobalProjectPath {
+					proj = ""
+				}
+				st.installOpen.Set(false)
+				go func() {
+					if err := <-store.Presets.Install(pr.ID, proj, []domain.InstallTarget{domain.UniversalTarget}); err != nil {
+						store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+					}
+				}()
+			})
 		})
-	}()
+	})
 }
 
-func (st *presetsState) openRenameDialog(id, currentName string) {
-	st.renameTargetID.Set(id)
-	st.renameName.Set(currentName)
-	st.renameErr.Set("")
-	st.renameOpen.Set(true)
-}
-
-func (st *presetsState) submitRename() {
-	id := st.renameTargetID.Peek()
-	name := trimOrEmpty(st.renameName.Peek())
-	if id == "" {
-		return
-	}
-	if name == "" {
-		st.renameErr.Set(i18n.T("errors.preset_name_required"))
-		return
-	}
-	ch := st.store.Presets.Rename(id, name)
-	go func() {
-		err := <-ch
-		st.store.Post(func() {
-			if err != nil {
-				st.renameErr.Set(err.Error())
-				return
-			}
-			st.renameOpen.Set(false)
+func renderDeleteConfirmDialog(store *app.Store, st *presetsState) {
+	ui.DynamicOn(st.deleteOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		kind := st.deleteKind.Peek()
+		id := st.deleteID.Peek()
+		lbl := st.deleteLabel.Peek()
+		presetID := store.Presets.SelectedID.Peek()
+		kit.ConfirmDialog(st.deleteOpen, kit.ConfirmDialogOptions{
+			Title:        fmt.Sprintf("Delete “%s”?", lbl),
+			ConfirmLabel: i18n.T("common.delete"),
+			CancelLabel:  i18n.T("common.cancel"),
+			Danger:       true,
+			OnConfirm: func() {
+				go func() {
+					var ch <-chan error
+					if kind == "file" {
+						ch = store.Presets.RemoveFile(presetID, id)
+					} else {
+						ch = store.Presets.Delete(id)
+					}
+					if err := <-ch; err != nil {
+						store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+					}
+				}()
+			},
 		})
-	}()
+	})
 }
 
-func (st *presetsState) openDeleteDialog(id, name string) {
-	st.deleteTargetID.Set(id)
-	st.deleteTargetName.Set(name)
-	st.deleteOpen.Set(true)
-}
+func renderConflictsDialog(store *app.Store) {
+	openSig := ui.NewSignal(false)
+	ui.Watch(store.Presets.PendingConflicts.Get, func(pc, _ *app.PendingConflict) {
+		openSig.Set(pc != nil && len(pc.Paths) > 0)
+	})
 
-func (st *presetsState) submitDelete() {
-	id := st.deleteTargetID.Peek()
-	if id == "" {
-		return
-	}
-	st.deleteOpen.Set(false)
-	st.store.Presets.Delete(id)
-}
-
-func (st *presetsState) openAddSkillDialog() {
-	st.addSkillSearch.Set("")
-	st.addSkillOpen.Set(true)
-}
-
-func (st *presetsState) addSkillToPreset(storageName string) {
-	presetID := st.store.Presets.SelectedID.Peek()
-	if presetID == "" || storageName == "" {
-		return
-	}
-	st.store.Presets.AddSkill(presetID, storageName)
-}
-
-func (st *presetsState) openNewFileDialog() {
-	st.newFilePath.Set("")
-	st.newFileErr.Set("")
-	st.newFileOpen.Set(true)
-}
-
-func (st *presetsState) submitNewFile() {
-	presetID := st.store.Presets.SelectedID.Peek()
-	rel := trimOrEmpty(st.newFilePath.Peek())
-	if presetID == "" {
-		return
-	}
-	if rel == "" {
-		st.newFileErr.Set(i18n.T("errors.preset_file_path", "path", ""))
-		return
-	}
-	if slices.Contains(st.store.Presets.Files.Peek(), rel) {
-		st.newFileErr.Set(i18n.T("presets.file_exists"))
-		return
-	}
-	ch := st.store.Presets.SetFile(presetID, rel, "")
-	go func() {
-		err := <-ch
-		st.store.Post(func() {
-			if err != nil {
-				st.newFileErr.Set(err.Error())
-				return
-			}
-			st.newFileOpen.Set(false)
+	ui.DynamicOn(openSig.Get, func(open bool) {
+		if !open {
+			return
+		}
+		pc := store.Presets.PendingConflicts.Peek()
+		if pc == nil {
+			return
+		}
+		kit.DialogSized(openSig, 420, i18n.T("presets.conflicts_title"), func() {
+			kit.InsetBox(func() {
+				for _, rel := range pc.Paths {
+					kit.MonoSecondary(rel)
+				}
+			})
+		}, func() {
+			kit.GhostButton(i18n.T("presets.skip"), func() {
+				openSig.Set(false)
+				go func() { _ = <-store.Presets.ResolvePendingConflicts(false) }()
+			})
+			kit.DangerButton(i18n.T("presets.overwrite"), func() {
+				openSig.Set(false)
+				go func() { _ = <-store.Presets.ResolvePendingConflicts(true) }()
+			})
 		})
-	}()
-}
-
-func (st *presetsState) openMoveFileDialog(fromRel string) {
-	st.moveFileFrom.Set(fromRel)
-	st.moveFileTo.Set(fromRel)
-	st.moveFileErr.Set("")
-	st.moveFileOpen.Set(true)
-}
-
-func (st *presetsState) submitMoveFile() {
-	presetID := st.store.Presets.SelectedID.Peek()
-	fromRel := st.moveFileFrom.Peek()
-	toRel := trimOrEmpty(st.moveFileTo.Peek())
-	if presetID == "" || fromRel == "" {
-		return
-	}
-	if toRel == "" {
-		st.moveFileErr.Set(i18n.T("errors.preset_file_path", "path", ""))
-		return
-	}
-	if toRel == fromRel {
-		st.moveFileOpen.Set(false)
-		return
-	}
-	ch := st.store.Presets.MoveFile(presetID, fromRel, toRel)
-	go func() {
-		err := <-ch
-		st.store.Post(func() {
-			if err != nil {
-				st.moveFileErr.Set(err.Error())
-				return
-			}
-			st.moveFileOpen.Set(false)
-		})
-	}()
-}
-
-func (st *presetsState) openDeleteFileDialog(relPath string) {
-	st.deleteFilePath.Set(relPath)
-	st.deleteFileOpen.Set(true)
-}
-
-func (st *presetsState) submitDeleteFile() {
-	presetID := st.store.Presets.SelectedID.Peek()
-	relPath := st.deleteFilePath.Peek()
-	if presetID == "" || relPath == "" {
-		return
-	}
-	st.deleteFileOpen.Set(false)
-	st.store.Presets.RemoveFile(presetID, relPath)
+	})
 }

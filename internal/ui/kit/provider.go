@@ -259,7 +259,69 @@ func MonoText[V ui.StringValue](v V) ui.Element {
 	).Style(
 		s.Dynamic(func() s.Attr {
 			sk := resolveSkin(skin.Get())
-			return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.SM))
+			return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.Base))
+		}),
+	)
+}
+
+// MonoTitle renders a 20px bold monospace detail header title matching original Kitter.
+func MonoTitle[V ui.StringValue](v V) ui.Element {
+	skin := ActiveSkin()
+	return ui.Text(v).BaseStyle(
+		s.TextColor(s.Palette.Text),
+		s.FontWeight(s.Bold),
+		s.LineHeight(1.2),
+	).Style(
+		s.Dynamic(func() s.Attr {
+			sk := resolveSkin(skin.Get())
+			return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.Title))
+		}),
+	)
+}
+
+// MonoLabel renders a 13px medium monospace identifier (skill/group/project/preset row titles).
+func MonoLabel[V ui.StringValue](v V) ui.Element {
+	skin := ActiveSkin()
+	return ui.Text(v).BaseStyle(
+		s.TextColor(s.Palette.Text),
+		s.FontWeight(s.Medium),
+	).Style(
+		s.Dynamic(func() s.Attr {
+			sk := resolveSkin(skin.Get())
+			return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.Base))
+		}),
+	)
+}
+
+// MonoMuted renders a 12px muted monospace path, version, or source subtitle.
+func MonoMuted[V ui.StringValue](v V) ui.Element {
+	skin := ActiveSkin()
+	return ui.Text(v).Style(
+		s.Dynamic(func() s.Attr {
+			sk := resolveSkin(skin.Get())
+			return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.SM), s.TextColor(sk.Colors.Muted))
+		}),
+	)
+}
+
+// MonoSecondary renders a 12px secondary monospace path (file bars, data location).
+func MonoSecondary[V ui.StringValue](v V) ui.Element {
+	skin := ActiveSkin()
+	return ui.Text(v).Style(
+		s.Dynamic(func() s.Attr {
+			sk := resolveSkin(skin.Get())
+			return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.SM), s.TextColor(sk.Colors.Secondary))
+		}),
+	)
+}
+
+// SkillCount renders a 11px medium UI-font count badge matching original Kitter's skill_count().
+func SkillCount[V ui.StringValue](v V) ui.Element {
+	skin := ActiveSkin()
+	return ui.Text(v).Style(
+		s.Dynamic(func() s.Attr {
+			sk := resolveSkin(skin.Get())
+			return s.Of(s.FontSize(sk.Text.XS), s.FontWeight(s.Medium), s.TextColor(sk.Colors.Muted))
 		}),
 	)
 }

@@ -155,7 +155,7 @@ type FileTreeRowOptions struct {
 // monochrome folder/file icon, selected state, and GroupHover inline actions.
 func FileTreeRow(opts FileTreeRowOptions) ui.Element {
 	skin := ActiveSkin()
-	indent := float32(max(0, opts.Depth)) * 16
+	indent := float32(max(0, opts.Depth)) * 14
 
 	return ListRow(ListRowOptions{
 		Selected: opts.Selected,
@@ -171,7 +171,7 @@ func FileTreeRow(opts FileTreeRowOptions) ui.Element {
 				s.Overflow(s.Clip),
 			).Children(func() {
 				if opts.IsDir {
-					Icon(ds.IconChevronRight, 12).Style(
+					Icon(ds.IconChevronRight, 14).Style(
 						s.TextColor(s.Palette.TextMuted),
 						ds.TransitionSwitch(),
 						s.Dynamic(func() s.Attr {
@@ -186,20 +186,21 @@ func FileTreeRow(opts FileTreeRowOptions) ui.Element {
 						if opts.Expanded != nil && opts.Expanded() {
 							ic = ds.IconFolderOpen
 						}
-						Icon(ic, 14).Style(s.TextColor(s.Palette.TextMuted))
+						Icon(ic, 16).Style(s.TextColor(s.Palette.TextMuted))
 					})
 				} else {
-					ui.Box().BaseStyle(s.Width(12), s.Height(12), s.NoShrink(true))
-					Icon(ds.IconFile, 14).Style(s.TextColor(s.Palette.TextMuted))
+					ui.Box().BaseStyle(s.Width(14), s.Height(14), s.NoShrink(true))
+					Icon(ds.IconFile, 16).Style(s.TextColor(s.Palette.TextMuted))
 				}
 
 				ui.Text(opts.Name).BaseStyle(
 					s.Grow(1),
 					s.SingleLine(true),
 					s.TextColor(s.Palette.Text),
-				).Style(
-					s.FontSize(func() float32 { return resolveSkin(skin.Get()).Text.Base }),
-				)
+				).Style(s.Dynamic(func() s.Attr {
+					sk := resolveSkin(skin.Get())
+					return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.SM))
+				}))
 
 				if opts.Trailing != nil {
 					ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(opts.Trailing)

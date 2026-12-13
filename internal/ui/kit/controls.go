@@ -244,8 +244,8 @@ func Switch(on *ui.Signal[bool], label string) ui.Element {
 			s.FocusVisible(s.BorderWidth(1), s.BorderColor(s.Palette.Focus)),
 			s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),
 		).Style(
-			s.Width(32),
-			s.Height(18),
+			s.Width(30),
+			s.Height(16),
 			s.Padding(2),
 			s.Dynamic(func() s.Attr {
 				sk := resolveSkin(skin.Get())
@@ -264,8 +264,8 @@ func Switch(on *ui.Signal[bool], label string) ui.Element {
 				s.NoShrink(true),
 				ds.TransitionSwitch(),
 			).Style(
-				s.Width(14),
-				s.Height(14),
+				s.Width(12),
+				s.Height(12),
 				s.Dynamic(func() s.Attr {
 					sk := resolveSkin(skin.Get())
 					tx := float32(0)

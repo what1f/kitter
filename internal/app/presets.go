@@ -361,3 +361,23 @@ func (p *PresetsStore) MoveFile(id, fromRel, toRel string) <-chan error {
 		return p.Refresh()
 	})
 }
+
+// InstalledPresetIDs reports which preset IDs are currently installed in projectDir ("" for global).
+func (p *PresetsStore) InstalledPresetIDs(projectDir string) map[string]bool {
+	p.root.mu.RLock()
+	ps := p.root.presets
+	p.root.mu.RUnlock()
+	out := map[string]bool{}
+	if ps == nil {
+		return out
+	}
+	for _, pr := range ps.List() {
+		for _, inst := range ps.Installations(pr.ID) {
+			if inst.Project == projectDir {
+				out[pr.ID] = true
+				break
+			}
+		}
+	}
+	return out
+}

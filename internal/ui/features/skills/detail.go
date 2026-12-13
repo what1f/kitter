@@ -1,9 +1,9 @@
 package skills
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -21,15 +21,12 @@ func skillDetailPane(store *app.Store, state *pageState) {
 	descExpanded := ui.NewSignal(false)
 	editingDesc := ui.NewSignal(false)
 	descDraft := ui.NewSignal("")
-	triggerIdx := ui.NewSignal(0)
-	groupSel := ui.NewSignal("")
 	tagPopoverOpen := ui.NewSignal(false)
 	selectedFile := ui.NewSignal("SKILL.md")
 	fileContentSig := ui.NewSignal("")
+	collapsedDirs := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
 
-	syncing := false
 	lastStorage := ""
-
 	loadSkillFile := func(d *app.SkillDetail, rel string) {
 		if d == nil {
 			fileContentSig.Set("")
@@ -39,30 +36,24 @@ func skillDetailPane(store *app.Store, state *pageState) {
 			fileContentSig.Set(d.Markdown)
 			return
 		}
-		full := filepath.Join(d.Summary.Path, filepath.FromSlash(rel))
-		data, err := os.ReadFile(full)
+		content, err := store.Skills.ReadSkillFile(d.Summary.Record.EffectiveStorageName(), rel)
 		if err != nil {
 			fileContentSig.Set(d.Markdown)
 			return
 		}
-		fileContentSig.Set(string(data))
+		fileContentSig.Set(content)
 	}
 
 	ui.Watch(
 		func() *app.SkillDetail { return store.Skills.SelectedDetail.Get() },
 		func(d, _ *app.SkillDetail) {
-			syncing = true
 			if d == nil {
 				lastStorage = ""
 				descExpanded.Set(false)
 				editingDesc.Set(false)
-				descDraft.Set("")
-				triggerIdx.Set(0)
-				groupSel.Set("")
 				selectedFile.Set("SKILL.md")
 				fileContentSig.Set("")
 				tagPopoverOpen.Set(false)
-				syncing = false
 				return
 			}
 			storage := d.Summary.Record.EffectiveStorageName()
@@ -73,131 +64,45 @@ func skillDetailPane(store *app.Store, state *pageState) {
 				tagPopoverOpen.Set(false)
 				selectedFile.Set("SKILL.md")
 			}
-			if !editingDesc.Peek() {
-				descDraft.Set(d.Summary.DisplayDescription())
+			cur := selectedFile.Peek()
+			if cur == "" || (cur != "SKILL.md" && !slices.Contains(d.Files, cur)) {
+				cur = "SKILL.md"
+				selectedFile.Set(cur)
 			}
-			tIdx := triggerModeToIndex(d.TriggerMode)
-			if triggerIdx.Peek() != tIdx {
-				triggerIdx.Set(tIdx)
-			}
-			gid := ""
-			if d.Summary.Record.GroupID != nil {
-				gid = *d.Summary.Record.GroupID
-			}
-			if groupSel.Peek() != gid {
-				groupSel.Set(gid)
-			}
-			curFile := selectedFile.Peek()
-			if curFile == "" || (curFile != "SKILL.md" && !slices.Contains(d.Files, curFile)) {
-				curFile = "SKILL.md"
-				selectedFile.Set(curFile)
-			}
-			loadSkillFile(d, curFile)
-			syncing = false
+			loadSkillFile(d, cur)
 		},
 	)
 
 	ui.Watch(selectedFile.Get, func(rel, _ string) {
-		if syncing {
-			return
-		}
 		loadSkillFile(store.Skills.SelectedDetail.Peek(), rel)
-	})
-
-	ui.Watch(triggerIdx.Get, func(idx, _ int) {
-		if syncing {
-			return
-		}
-		d := store.Skills.SelectedDetail.Peek()
-		if d == nil {
-			return
-		}
-		next := indexToTriggerMode(idx)
-		if d.TriggerMode == next {
-			return
-		}
-		storage := d.Summary.Record.EffectiveStorageName()
-		ch := store.Skills.SetTriggerMode(storage, next)
-		go func() {
-			if err := <-ch; err == nil {
-				store.Notify(app.ToastSuccess, i18n.T("skills.trigger_timing_updated"), "")
-			}
-		}()
-	})
-
-	ui.Watch(groupSel.Get, func(gid, _ string) {
-		if syncing {
-			return
-		}
-		d := store.Skills.SelectedDetail.Peek()
-		if d == nil {
-			return
-		}
-		cur := ""
-		if d.Summary.Record.GroupID != nil {
-			cur = *d.Summary.Record.GroupID
-		}
-		if cur == gid {
-			return
-		}
-		var ptr *string
-		if gid != "" {
-			v := gid
-			ptr = &v
-		}
-		storage := d.Summary.Record.EffectiveStorageName()
-		ch := store.Skills.MoveToGroup(storage, ptr)
-		go func() {
-			if err := <-ch; err == nil {
-				store.Notify(app.ToastSuccess, i18n.T("skills.group_updated"), "")
-			}
-		}()
 	})
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
 		ui.Show(
 			func() bool { return store.Skills.SelectedDetail.Get() != nil },
 			func() {
-				detailHeader(store, state)
-				detailDescriptionAndTags(store, state, descExpanded, tagPopoverOpen)
-
-				kit.Tabs(
-					activeTab,
-					i18n.T("skills.installs"),
-					i18n.T("skills.content"),
-				).Style(s.Padding(0, 24, 10, 24))
-
+				renderSkillDetailHeader(store, state, descExpanded, editingDesc, descDraft, tagPopoverOpen)
+				kit.Tabs(activeTab, i18n.T("skills.installs"), i18n.T("skills.content"))
 				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
 					kit.TabPanels(
 						activeTab,
-						func() { detailInstallsTab(store, state) },
-						func() {
-							detailContentTab(
-								store,
-								state,
-								selectedFile,
-								fileContentSig,
-								triggerIdx,
-								groupSel,
-								editingDesc,
-								descDraft,
-							)
-						},
+						func() { renderSkillInstallsTab(store, state) },
+						func() { renderSkillContentTab(store, selectedFile, fileContentSig, collapsedDirs) },
 					)
 				})
 			},
+		)
+		ui.Show(
+			func() bool { return store.Skills.SelectedDetail.Get() == nil },
 			func() {
 				kit.EmptyState(
 					ds.IconPackage,
 					i18n.T("common.skills"),
 					i18n.T("skills.empty_hint"),
 					func() {
-						kit.PrimaryButton(
-							i18n.T("common.add_skill"),
-							func() { state.addOpen.Set(true) },
-							kit.WithIcon(ds.IconPlus),
-							kit.WithSize(kit.SizeSM),
-						)
+						kit.PrimaryButton(i18n.T("common.add_skill"), func() {
+							state.addOpen.Set(true)
+						}, kit.WithIcon(ds.IconPlus))
 					},
 				)
 			},
@@ -205,229 +110,380 @@ func skillDetailPane(store *app.Store, state *pageState) {
 	})
 }
 
-func detailHeader(store *app.Store, state *pageState) {
-	toggleManual := func() {
-		d := store.Skills.SelectedDetail.Peek()
+func renderSkillDetailHeader(
+	store *app.Store,
+	state *pageState,
+	descExpanded *ui.Signal[bool],
+	editingDesc *ui.Signal[bool],
+	descDraft *ui.Signal[string],
+	tagPopoverOpen *ui.Signal[bool],
+) {
+	ui.Dynamic(func() {
+		d := store.Skills.SelectedDetail.Get()
 		if d == nil {
 			return
 		}
-		next := domain.TriggerManual
-		if d.Summary.ManualOnly {
-			next = domain.TriggerAutomatic
-		}
-		ch := store.Skills.SetTriggerMode(d.Summary.Record.EffectiveStorageName(), next)
-		go func() {
-			if err := <-ch; err == nil {
-				store.Notify(app.ToastSuccess, i18n.T("skills.trigger_timing_updated"), "")
+		storage := d.Summary.Record.EffectiveStorageName()
+		name := d.Summary.Record.Name
+		builtin := d.Summary.Record.Origin.IsBuiltin()
+		sourceLabel := skillSourceSubtitle(d.Summary.Record)
+		manual := d.Summary.ManualOnly || d.TriggerMode == domain.TriggerManual
+
+		ui.Column().Style(s.Width(s.Fill), s.Padding(24, 24, 16, 24), s.Gap(14), s.NoShrink(true)).Children(func() {
+			var badgeFn func()
+			if manual {
+				badgeFn = func() { kit.ManualBadge(i18n.T("common.manual")) }
 			}
-		}()
-	}
-
-	ui.Row().Style(
-		s.Direction(s.Horizontal),
-		s.Width(s.Fill),
-		s.Padding(20, 24, 14, 24),
-		s.Align(s.Center),
-		s.Gap(12),
-		s.NoShrink(true),
-	).DragWindow().Children(func() {
-		ui.Dynamic(func() {
-			d := store.Skills.SelectedDetail.Get()
-			icon := ds.IconPackage
-			if d != nil && d.Summary.Record.Origin.IsBuiltin() {
-				icon = ds.IconCrown
-			}
-			kit.IconTile(icon, 36)
-		})
-
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-			ui.Row().Style(
-				s.Direction(s.Horizontal),
-				s.Align(s.Center),
-				s.Gap(8),
-				s.Width(s.Fill),
-			).Children(func() {
-				kit.Title(func() string {
-					d := store.Skills.SelectedDetail.Get()
-					if d == nil {
-						return ""
+			kit.DetailHeader(kit.DetailHeaderOptions{
+				Icon:     ds.IconPackage,
+				Title:    name,
+				Badge:    badgeFn,
+				Subtitle: sourceLabel,
+				OnSubtitleClick: func() {
+					if url := originURL(d.Summary.Record.Origin); url != "" {
+						_ = store.OpenPath(url)
+					} else if dir := store.Skills.SkillDir(storage); dir != "" {
+						_ = store.OpenPath(dir)
 					}
-					return d.Summary.Record.Name
-				}).Style(s.FontWeight(s.Bold), s.SingleLine(true))
-
-				ui.Dynamic(func() {
-					d := store.Skills.SelectedDetail.Get()
-					if d == nil || !d.Summary.ManualOnly {
-						return
-					}
-					kit.Pill(
-						i18n.T("common.manual"),
-						kit.WithPillIcon(ds.IconHand),
-						kit.WithPillTooltip(i18n.T("skills.trigger_timing")),
-						kit.WithPillOnClick(toggleManual),
-					)
-				})
-			})
-
-			ui.Row().Style(
-				s.Direction(s.Horizontal),
-				s.Align(s.Center),
-				s.Gap(6),
-				s.Width(s.Fill),
-			).Children(func() {
-				kit.MutedText(func() string {
-					d := store.Skills.SelectedDetail.Get()
-					if d == nil {
-						return ""
-					}
-					label := strings.TrimSpace(d.Summary.Record.Origin.Source().DefaultLabel())
-					if label == "" {
-						return i18n.T("sources.local_skill")
-					}
-					return label
-				}).Style(s.SingleLine(true))
-
-				ui.Dynamic(func() {
-					d := store.Skills.SelectedDetail.Get()
-					if d == nil || !d.IsLinked {
-						return
-					}
-					kit.Pill(i18n.T("add.local_mode_link"))
-				})
-			})
-		})
-
-		ui.Row().Style(
-			s.Direction(s.Horizontal),
-			s.Align(s.Center),
-			s.Gap(4),
-			s.NoShrink(true),
-		).Children(func() {
-			ui.Show(func() bool {
-				d := store.Skills.SelectedDetail.Get()
-				return d != nil && d.CanUpdate
-			}, func() {
-				kit.IconButton(
-					ds.IconRotateCW,
-					i18n.T("skills.update"),
-					func() {
-						if d := store.Skills.SelectedDetail.Peek(); d != nil {
-							ch := store.Skills.UpdateSkill(d.Summary.Record.EffectiveStorageName())
+				},
+				Actions: func() {
+					if d.CanUpdate && d.Summary.Record.UpdateAvailable {
+						kit.GhostButton(i18n.T("skills.update"), func() {
 							go func() {
-								if err := <-ch; err == nil {
-									store.Notify(app.ToastSuccess, i18n.T("updates.skill_updated"), "")
+								if err := <-store.Skills.UpdateSkill(storage); err != nil {
+									store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
 								}
 							}()
-						}
-					},
-					kit.WithDisabledFunc(store.Skills.Updating.Get),
-				)
+						}, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM))
+					}
+					if !builtin {
+						kit.DangerIconButton(ds.IconTrash, i18n.T("skills.delete_skill"), func() {
+							state.openDeleteSkill(storage, name)
+						})
+					}
+					kit.IconButton(ds.IconDownload, i18n.T("skills.install_skill"), func() {
+						state.openInstall(storage, name)
+					}, kit.WithSize(kit.SizeSM))
+				},
 			})
 
-			kit.DangerIconButton(
-				ds.IconTrash,
-				i18n.T("skills.delete_skill"),
-				func() {
-					if d := store.Skills.SelectedDetail.Peek(); d != nil && !d.Summary.Record.Origin.IsBuiltin() {
-						state.openDeleteSkill(d.Summary.Record.EffectiveStorageName(), d.Summary.Record.Name)
-					}
+			kit.DescriptionClampBlock(kit.DescriptionBlockOptions{
+				Text:        d.Summary.DisplayDescription(),
+				Placeholder: i18n.T("skills.description_empty"),
+				MoreLabel:   i18n.T("skills.more"),
+				LessLabel:   i18n.T("skills.less"),
+				Expanded:    descExpanded,
+				Editing:     editingDesc,
+				EditDraft:   descDraft,
+				OnSave: func(next string) {
+					go func() {
+						if err := <-store.Skills.SetCustomDescription(storage, next); err != nil {
+							store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+						}
+					}()
 				},
-				kit.WithDisabledFunc(func() bool {
-					d := store.Skills.SelectedDetail.Get()
-					return d == nil || d.Summary.Record.Origin.IsBuiltin()
-				}),
-			)
+			})
 
-			kit.IconButton(
-				ds.IconDownload,
-				i18n.T("skills.install_skill"),
-				func() {
-					if d := store.Skills.SelectedDetail.Peek(); d != nil {
-						state.openInstall(d.Summary.Record.EffectiveStorageName(), d.Summary.Record.Name)
-					}
-				},
-			)
+			renderSkillTagRow(store, state, d, tagPopoverOpen)
 		})
 	})
 }
 
-func detailDescriptionAndTags(
-	store *app.Store,
-	state *pageState,
-	descExpanded *ui.Signal[bool],
-	tagPopoverOpen *ui.Signal[bool],
-) {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Padding(0, 24, 16, 24),
-		s.Gap(10),
-		s.NoShrink(true),
-	).Children(func() {
+func renderSkillTagRow(store *app.Store, state *pageState, d *app.SkillDetail, tagPopoverOpen *ui.Signal[bool]) {
+	storage := d.Summary.Record.EffectiveStorageName()
+	allTags := store.Skills.Tags.Peek()
+	assigned := map[domain.TagID]bool{}
+	for _, t := range d.Tags {
+		assigned[t.ID] = true
+	}
+
+	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Wrap(true), s.Gap(6), s.Width(s.Fill)).Children(func() {
+		for _, t := range d.Tags {
+			tid := t.ID
+			label := "#" + formatTagPath(t, allTags)
+			chip := kit.TagChip(label)
+			chip.OnClick(func() { store.Skills.ToggleFilterTag(tid) })
+		}
+
+		triggerLabel := i18n.T("skills.add_tag")
+		if len(d.Tags) > 0 {
+			triggerLabel = i18n.T("skills.edit")
+		}
+		trigger := kit.GhostButton(triggerLabel, func() {
+			tagPopoverOpen.Set(!tagPopoverOpen.Peek())
+		}, kit.WithIcon(ds.IconPlus), kit.WithSize(kit.SizeSM))
+
+		kit.Popover(trigger, tagPopoverOpen, func() {
+			ui.Column().Style(s.Width(232), s.Gap(2)).Children(func() {
+				for _, t := range allTags {
+					tid := t.ID
+					ic := ds.IconName("")
+					if assigned[tid] {
+						ic = ds.IconCheck
+					}
+					kit.MenuAction("#"+formatTagPath(t, allTags), ic, false, func() {
+						go func() {
+							if err := <-store.Skills.ToggleTag(storage, tid); err != nil {
+								store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+							}
+						}()
+					})
+				}
+				if len(allTags) > 0 {
+					kit.Divider()
+				}
+				kit.MenuAction(i18n.T("organize.new_tag"), ds.IconPlus, false, func() {
+					tagPopoverOpen.Set(false)
+					state.tagsOpen.Set(true)
+				})
+			})
+		}, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 4})
+	})
+}
+
+func renderSkillInstallsTab(store *app.Store, state *pageState) {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
 			d := store.Skills.SelectedDetail.Get()
 			if d == nil {
 				return
 			}
-			desc := strings.TrimSpace(d.Summary.DisplayDescription())
-			if desc == "" {
-				kit.MutedText(i18n.T("skills.description_empty"))
+			storage := d.Summary.Record.EffectiveStorageName()
+			if len(d.Installations) == 0 {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(32, 24)).Children(func() {
+					kit.EmptyState(ds.IconPackage, "", i18n.T("skills.installation_empty"))
+				})
 				return
 			}
-			longDesc := isLongDescription(desc)
-			expanded := descExpanded.Get()
-			shown := desc
-			if longDesc && !expanded {
-				shown = truncateDescription(desc, 180)
-			}
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				kit.SecondaryText(shown)
-				if longDesc {
-					label := i18n.T("skills.more")
-					icon := ds.IconChevronDown
-					if expanded {
-						label = i18n.T("skills.less")
-						icon = ds.IconChevronUp
+
+			ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+				kit.FlushCard(func() {
+					for i, inst := range d.Installations {
+						captured := inst
+						title := filepath.Base(captured.Project)
+						sub := abbreviateHome(captured.Project, store.HomeDir())
+						icon := ds.IconFolder
+						if captured.IsGlobal {
+							title = i18n.T("common.global")
+							sub = "~"
+							icon = ds.IconHouse
+						}
+						cluster := make([]kit.AgentClusterItem, 0, len(captured.AgentNames))
+						for idx, an := range captured.AgentNames {
+							var aic domain.AgentIcon
+							if idx < len(captured.AgentIcons) {
+								aic = captured.AgentIcons[idx]
+							}
+							cluster = append(cluster, kit.AgentClusterItem{Name: an, Icon: aic})
+						}
+						ui.Row().Style(
+							s.Direction(s.Horizontal),
+							s.Align(s.Center),
+							s.Width(s.Fill),
+							s.MinHeight(56),
+							s.Padding(0, 16),
+							s.Gap(12),
+						).Children(func() {
+							kit.IconToned(icon, kit.ToneNeutral, 16)
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+								kit.MonoLabel(title).Style(s.SingleLine(true))
+								kit.MonoMuted(sub).Style(s.SingleLine(true))
+							})
+							kit.AgentIconCluster(cluster, 5)
+							kit.DangerIconButton(ds.IconTrash, i18n.T("common.remove"), func() {
+								go func() {
+									if err := <-store.Skills.UninstallFromProject(storage, captured.Project, captured.IsGlobal, captured.Targets); err != nil {
+										store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+									}
+								}()
+							})
+						})
+						if i < len(d.Installations)-1 {
+							kit.Divider()
+						}
 					}
-					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center)).Children(func() {
-						kit.GhostButton(
-							label,
-							func() { descExpanded.Set(!descExpanded.Peek()) },
-							kit.WithIcon(icon),
-							kit.WithSize(kit.SizeSM),
-						)
-					})
-				}
+				})
 			})
-		})
-
-		ui.Row().Style(
-			s.Direction(s.Horizontal),
-			s.Width(s.Fill),
-			s.Wrap(true),
-			s.Align(s.Center),
-			s.Gap(6),
-		).Children(func() {
-			ui.Dynamic(func() {
-				d := store.Skills.SelectedDetail.Get()
-				if d == nil || len(d.Tags) == 0 {
-					return
-				}
-				storage := d.Summary.Record.EffectiveStorageName()
-				for _, t := range d.Tags {
-					tag := t
-					kit.TagChip(tag.Name, func() {
-						store.Skills.ToggleTag(storage, tag.ID)
-					})
-				}
-			})
-
-			addTrigger := kit.GhostButton(
-				i18n.T("skills.add_tag"),
-				func() { tagPopoverOpen.Set(!tagPopoverOpen.Peek()) },
-				kit.WithIcon(ds.IconPlus),
-				kit.WithSize(kit.SizeSM),
-			)
-			detailTagPopover(store, state, addTrigger, tagPopoverOpen)
 		})
 	})
+}
+
+func renderSkillContentTab(
+	store *app.Store,
+	selectedFile *ui.Signal[string],
+	fileContentSig *ui.Signal[string],
+	collapsedDirs *ui.Signal[map[string]bool],
+) {
+	ui.Row().Style(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
+		// Left 220px file tree pane matching skills_page.rs.
+		ui.Column().Style(s.Width(220), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+			kit.ColumnPane(func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Dynamic(func() {
+						d := store.Skills.SelectedDetail.Get()
+						if d == nil {
+							return
+						}
+						files := append([]string(nil), d.Files...)
+						if len(files) == 0 {
+							files = []string{"SKILL.md"}
+						}
+						nodes := buildContentTreeNodes(files, collapsedDirs.Get())
+						ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+							for _, n := range nodes {
+								node := n
+								if node.isDir {
+									kit.FileTreeRow(kit.FileTreeRowOptions{
+										Name:     node.name,
+										Depth:    node.depth,
+										IsDir:    true,
+										Expanded: func() bool { return !collapsedDirs.Get()[node.path] },
+										OnClick: func() {
+											cur := make(map[string]bool, len(collapsedDirs.Peek())+1)
+											for k, v := range collapsedDirs.Peek() {
+												cur[k] = v
+											}
+											cur[node.path] = !cur[node.path]
+											collapsedDirs.Set(cur)
+										},
+									})
+								} else {
+									kit.FileTreeRow(kit.FileTreeRowOptions{
+										Name:     node.name,
+										Depth:    node.depth,
+										Selected: func() bool { return selectedFile.Get() == node.path },
+										OnClick:  func() { selectedFile.Set(node.path) },
+									})
+								}
+							}
+						})
+					})
+				})
+			})
+		})
+		kit.VerticalDivider()
+		// Right file_bar (40px) + mono 13px code preview.
+		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+			kit.FileBar(selectedFile)
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+					kit.MonoText(fileContentSig).Style(s.LineHeight(1.6))
+				})
+			})
+		})
+	})
+}
+
+type contentTreeNode struct {
+	name  string
+	path  string
+	depth int
+	isDir bool
+}
+
+func buildContentTreeNodes(files []string, collapsed map[string]bool) []contentTreeNode {
+	type dirBucket struct {
+		dirs  map[string]*dirBucket
+		files []string
+	}
+	root := &dirBucket{dirs: map[string]*dirBucket{}}
+	for _, f := range files {
+		parts := strings.Split(filepath.ToSlash(f), "/")
+		cur := root
+		for i := 0; i < len(parts)-1; i++ {
+			if cur.dirs[parts[i]] == nil {
+				cur.dirs[parts[i]] = &dirBucket{dirs: map[string]*dirBucket{}}
+			}
+			cur = cur.dirs[parts[i]]
+		}
+		cur.files = append(cur.files, parts[len(parts)-1])
+	}
+	var out []contentTreeNode
+	var walk func(b *dirBucket, prefix string, depth int)
+	walk = func(b *dirBucket, prefix string, depth int) {
+		dirNames := make([]string, 0, len(b.dirs))
+		for k := range b.dirs {
+			dirNames = append(dirNames, k)
+		}
+		sort.Strings(dirNames)
+		for _, dn := range dirNames {
+			p := dn
+			if prefix != "" {
+				p = prefix + "/" + dn
+			}
+			out = append(out, contentTreeNode{name: dn, path: p, depth: depth, isDir: true})
+			if !collapsed[p] {
+				walk(b.dirs[dn], p, depth+1)
+			}
+		}
+		sort.Strings(b.files)
+		for _, fn := range b.files {
+			p := fn
+			if prefix != "" {
+				p = prefix + "/" + fn
+			}
+			out = append(out, contentTreeNode{name: fn, path: p, depth: depth})
+		}
+	}
+	walk(root, "", 0)
+	return out
+}
+
+func skillSourceSubtitle(rec domain.SkillRecord) string {
+	switch rec.Origin.Type {
+	case domain.OriginBuiltin:
+		return "Kitter"
+	case domain.OriginNpx, domain.OriginGit:
+		if rec.Origin.Repository != "" {
+			return rec.Origin.Repository
+		}
+	case domain.OriginClaudeMarketplace:
+		if rec.Origin.Plugin != "" {
+			return rec.Origin.Plugin
+		}
+	case domain.OriginLocal:
+		if rec.Origin.SourceRoot != "" {
+			return filepath.Base(rec.Origin.SourceRoot)
+		}
+		if rec.Origin.Path != "" {
+			return filepath.Base(rec.Origin.Path)
+		}
+	}
+	return rec.EffectiveStorageName()
+}
+
+func originURL(o domain.SkillOrigin) string {
+	if (o.Type == domain.OriginNpx || o.Type == domain.OriginGit) && o.Repository != "" {
+		if strings.HasPrefix(o.Repository, "http://") || strings.HasPrefix(o.Repository, "https://") {
+			return o.Repository
+		}
+		return "https://github.com/" + o.Repository
+	}
+	return ""
+}
+
+func formatTagPath(t domain.Tag, all []domain.Tag) string {
+	if t.Parent == nil {
+		return t.Name
+	}
+	for _, p := range all {
+		if p.ID == *t.Parent {
+			return p.Name + "/" + t.Name
+		}
+	}
+	return t.Name
+}
+
+func abbreviateHome(p, home string) string {
+	p = filepath.Clean(p)
+	if home != "" && strings.HasPrefix(p, home) {
+		rest := strings.TrimPrefix(p, home)
+		if rest == "" {
+			return "~"
+		}
+		if strings.HasPrefix(rest, string(filepath.Separator)) {
+			return "~" + rest
+		}
+	}
+	return p
 }

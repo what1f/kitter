@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"runtime"
 
 	"github.com/what1f/kitter/internal/core/config"
@@ -234,6 +235,28 @@ func (s *Store) PresetStore() *preset.Store {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.presets
+}
+
+// OpenPath opens a local directory, file, or URL with the host OS handler.
+func (s *Store) OpenPath(target string) error {
+	s.mu.RLock()
+	opener := s.dirOpener
+	s.mu.RUnlock()
+	if opener != nil {
+		return opener(target)
+	}
+	return openDirOS(target)
+}
+
+// OpenAgentsDir ensures <dataDir>/agents exists and opens it with the host file manager.
+func (s *SettingsStore) OpenAgentsDir() (string, error) {
+	s.root.mu.RLock()
+	dir := filepath.Join(s.root.dataDir, "agents")
+	s.root.mu.RUnlock()
+	if err := platform.EnsureDir(dir); err != nil {
+		return "", err
+	}
+	return dir, s.root.OpenPath(dir)
 }
 
 // runAsync runs fn in a tracked background goroutine, toggling Busy and delivering the

@@ -1,10 +1,9 @@
 package skills
 
 import (
-	"context"
-	"slices"
+	"fmt"
+	"path/filepath"
 	"strings"
-	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -17,343 +16,282 @@ import (
 	"github.com/what1f/kitter/internal/ui/kit"
 )
 
+// installSkillDialog renders the 600px Install modal matching 10_dialog_install_skill.png:
+// Install to dropdown + folder picker, Universal card with 3-col agent grid, Agent-specific card.
 func installSkillDialog(store *app.Store, state *pageState) {
-	selectedProject := ui.NewSignal("") // project path or app.GlobalProjectPath
-	snapshot := ui.NewSignalFunc(installLocationSnapshot{UniversalPath: ".agents/skills"}, nil)
-	selectedTargets := ui.NewSignalFunc[[]domain.InstallTarget](nil, slices.Equal)
-	universalChecked := ui.NewSignal(true)
+	selectedProject := ui.NewSignal(app.GlobalProjectPath)
+	useUniversal := ui.NewSignal(true)
+	selectedAgents := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
 	installing := ui.NewSignal(false)
-	errMsg := ui.NewSignal("")
-
-	var loadGen atomic.Uint64
-	syncingUniversal := false
-
-	setTargetSelected := func(t domain.InstallTarget, on bool) {
-		cur := selectedTargets.Peek()
-		has := slices.Contains(cur, t)
-		if has == on {
-			return
-		}
-		if on {
-			next := append(append([]domain.InstallTarget(nil), cur...), t)
-			selectedTargets.Set(next)
-			return
-		}
-		next := make([]domain.InstallTarget, 0, len(cur))
-		for _, existing := range cur {
-			if existing != t {
-				next = append(next, existing)
-			}
-		}
-		selectedTargets.Set(next)
-	}
-
-	ui.Watch(
-		func() bool { return slices.Contains(selectedTargets.Get(), domain.UniversalTarget) },
-		func(has, _ bool) {
-			syncingUniversal = true
-			if universalChecked.Peek() != has {
-				universalChecked.Set(has)
-			}
-			syncingUniversal = false
-		},
-	)
-
-	ui.Watch(universalChecked.Get, func(on, _ bool) {
-		if syncingUniversal {
-			return
-		}
-		setTargetSelected(domain.UniversalTarget, on)
-	})
-
-	refreshLocations := func(proj string) {
-		isGlobal := proj == app.GlobalProjectPath
-		gen := loadGen.Add(1)
-		reg := store.AgentRegistry()
-		homeDir := store.HomeDir()
-		go func() {
-			snap := computeInstallLocations(context.Background(), reg, homeDir, proj, isGlobal)
-			store.Post(func() {
-				if loadGen.Load() != gen {
-					return
-				}
-				snapshot.Set(snap)
-				allowed := map[domain.InstallTarget]bool{domain.UniversalTarget: true}
-				for _, sp := range snap.SpecificTargets {
-					allowed[sp.Target] = true
-				}
-				cur := selectedTargets.Peek()
-				kept := make([]domain.InstallTarget, 0, len(cur))
-				for _, t := range cur {
-					if allowed[t] {
-						kept = append(kept, t)
-					}
-				}
-				if len(kept) == 0 {
-					kept = []domain.InstallTarget{domain.UniversalTarget}
-				}
-				selectedTargets.Set(kept)
-			})
-		}()
-	}
 
 	ui.Watch(state.installOpen.Get, func(open, _ bool) {
-		if !open {
+		if open {
+			selectedProject.Set(app.GlobalProjectPath)
+			useUniversal.Set(true)
+			selectedAgents.Set(map[string]bool{})
 			installing.Set(false)
-			errMsg.Set("")
+		}
+	})
+
+	ui.DynamicOn(state.installOpen.Get, func(open bool) {
+		if !open {
 			return
 		}
-		errMsg.Set("")
-		installing.Set(false)
-		if strings.TrimSpace(selectedProject.Peek()) == "" {
-			chosen := app.GlobalProjectPath
-			for _, p := range store.Projects.Projects.Peek() {
-				if !p.IsGlobal && strings.TrimSpace(p.Path) != "" {
-					chosen = p.Path
-					break
-				}
-			}
-			selectedProject.Set(chosen)
-		}
-		selectedTargets.Set([]domain.InstallTarget{domain.UniversalTarget})
-		refreshLocations(selectedProject.Peek())
-	})
-
-	ui.Watch(selectedProject.Get, func(proj, _ string) {
-		if state.installOpen.Peek() && proj != "" {
-			refreshLocations(proj)
-		}
-	})
-
-	chooseProjectFolder := func() {
-		title := i18n.T("projects.folder_picker")
-		go func() {
-			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-				Title:     title,
-				Directory: true,
-			})
-			if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
-				return
-			}
-			chosen := paths[0]
-			store.Post(func() {
-				selectedProject.Set(chosen)
-			})
-		}()
-	}
-
-	doInstall := func() {
 		storage := state.installStorage.Peek()
-		if storage == "" {
-			return
-		}
-		proj := strings.TrimSpace(selectedProject.Peek())
-		isGlobal := proj == app.GlobalProjectPath
-		if !isGlobal && proj == "" {
-			errMsg.Set(i18n.T("add.project_required"))
-			return
-		}
-		targets := append([]domain.InstallTarget(nil), selectedTargets.Peek()...)
-		if len(targets) == 0 {
-			errMsg.Set(i18n.T("errors.install_location_required"))
-			return
-		}
+		name := state.installSkillName.Peek()
+		title := fmt.Sprintf("Install %s", name)
 
-		installing.Set(true)
-		errMsg.Set("")
-		targetDir := proj
-		if isGlobal {
-			targetDir = ""
-		}
-		ch := store.Skills.InstallToTargets(storage, targetDir, isGlobal, targets)
-		go func() {
-			err := <-ch
-			store.Post(func() {
-				installing.Set(false)
-				if err != nil {
-					errMsg.Set(err.Error())
-					return
-				}
-				state.installOpen.Set(false)
-				store.Notify(app.ToastSuccess, i18n.T("install.installed_single", "count", 1), "")
-			})
-		}()
-	}
-
-	ui.DynamicOn(state.installSkillName.Get, func(skillName string) {
-		title := i18n.T("skills.install_skill")
-		if strings.TrimSpace(skillName) != "" {
-			title = i18n.T("install.title", "name", skillName)
-		}
-
-		kit.Dialog(state.installOpen, title, func() {
+		kit.DialogSized(state.installOpen, 600, title, func() {
+			// Install to: Global / recent projects + browse folder button
 			kit.Field(i18n.T("install.install_to"), func() {
-				ui.Row().Style(
-					s.Direction(s.Horizontal),
-					s.Width(s.Fill),
-					s.Align(s.Center),
-					s.Gap(8),
-				).Children(func() {
-					kit.SelectNamed(
-						selectedProject,
-						func() []string { return installProjectOptions(store.Projects.Projects.Peek(), selectedProject.Peek()) },
-						func(p string) string { return installProjectLabel(store.Projects.Projects.Get(), p) },
-						kit.WithSelectPlaceholder(i18n.T("install.project_placeholder")),
-						kit.WithSelectLabel(i18n.T("install.install_to")),
-					).Style(s.Grow(1))
-					kit.IconButton(
-						ds.IconFolder,
-						i18n.T("common.choose"),
-						chooseProjectFolder,
-					)
+				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+					projEntries := store.Projects.Projects.Peek()
+					opts := make([]string, 0, len(projEntries)+1)
+					names := map[string]string{app.GlobalProjectPath: i18n.T("common.global")}
+					opts = append(opts, app.GlobalProjectPath)
+					for _, pe := range projEntries {
+						if pe.IsGlobal {
+							continue
+						}
+						opts = append(opts, pe.Path)
+						names[pe.Path] = pe.Name
+					}
+					if cur := selectedProject.Peek(); cur != "" && names[cur] == "" {
+						opts = append(opts, cur)
+						names[cur] = filepath.Base(cur)
+					}
+					ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						kit.SelectNamed(selectedProject, opts, func(v string) string {
+							if lbl, ok := names[v]; ok {
+								return lbl
+							}
+							return filepath.Base(v)
+						})
+					})
+					kit.IconButton(ds.IconFolder, i18n.T("common.choose"), func() {
+						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+							Title:     i18n.T("install.install_to"),
+							Directory: true,
+						})
+						if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+							selectedProject.Set(paths[0])
+						}
+					}, kit.WithVariant(kit.ButtonSecondary), kit.WithSize(kit.SizeMD))
 				})
 			})
 
+			// Install location: Universal card (3-col agent grid) + Agent-specific card
 			kit.Field(i18n.T("install.install_location"), func() {
 				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(340)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-						ui.Dynamic(func() {
-							snap := snapshot.Get()
-
-							// Universal FlushCard + 3-column agent grid.
-							kit.FlushCard(func() {
-								kit.FlushCardRow(
-									func() {
-										kit.Checkbox(universalChecked, i18n.T("install.universal"))
-									},
-									func() {
-										kit.MonoText(snap.UniversalPath).Style(s.SingleLine(true), s.Opacity(0.55))
-									},
-								)
-								if len(snap.UniversalAgents) > 0 {
-									kit.Divider()
-									renderUniversalAgentGrid(snap.UniversalAgents)
+					ui.DynamicOn(selectedProject.Get, func(proj string) {
+						isGlobal := proj == app.GlobalProjectPath
+						targetOpts := store.InstallTargetOptions(isGlobal)
+						var universalOpt *app.InstallTargetOption
+						var universalAgents []app.InstallTargetOption
+						var specificOpts []app.InstallTargetOption
+						for i := range targetOpts {
+							cp := targetOpts[i]
+							if cp.Target.IsUniversal() {
+								universalOpt = &cp
+							} else {
+								if cp.SupportsUniversal {
+									universalAgents = append(universalAgents, cp)
 								}
-							})
+								specificOpts = append(specificOpts, cp)
+							}
+						}
 
-							// Agent-specific FlushCard.
-							if len(snap.SpecificTargets) > 0 {
-								kit.FlushCard(func() {
-									ui.Row().Style(
-										s.Direction(s.Horizontal),
-										s.Width(s.Fill),
-										s.Align(s.Center),
-										s.Padding(8, 14),
-									).Children(func() {
-										kit.MutedText(i18n.T("install.agent_specific"))
-									})
-
-									for _, sp := range snap.SpecificTargets {
-										item := sp
-										kit.Divider()
-										renderSpecificTargetRow(item, selectedTargets, setTargetSelected)
-									}
-								})
+						ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+							if universalOpt != nil {
+								renderUniversalLocationCard(store, universalOpt, universalAgents, useUniversal)
+							}
+							if len(specificOpts) > 0 {
+								renderAgentSpecificCard(specificOpts, selectedAgents)
 							}
 						})
 					})
 				})
 			})
-
-			kit.FieldError(errMsg)
 		}, func() {
-			kit.Button(i18n.T("common.cancel"), func() { state.installOpen.Set(false) })
-			kit.PrimaryButton(
-				i18n.T("common.install"),
-				doInstall,
-				kit.WithDisabledFunc(func() bool {
-					if installing.Get() || len(selectedTargets.Get()) == 0 {
-						return true
+			kit.GhostButton(i18n.T("common.cancel"), func() { state.installOpen.Set(false) })
+			kit.PrimaryButton(i18n.T("common.install"), func() {
+				var targets []domain.InstallTarget
+				if useUniversal.Peek() {
+					targets = append(targets, domain.UniversalTarget)
+				}
+				for aid, on := range selectedAgents.Peek() {
+					if on {
+						targets = append(targets, domain.InstallTarget(aid))
 					}
-					return strings.TrimSpace(selectedProject.Get()) == ""
-				}),
-			)
+				}
+				if len(targets) == 0 {
+					return
+				}
+				proj := selectedProject.Peek()
+				isGlobal := proj == app.GlobalProjectPath
+				if isGlobal {
+					proj = ""
+				}
+				installing.Set(true)
+				go func() {
+					err := <-store.Skills.InstallToTargets(storage, proj, isGlobal, targets)
+					store.Post(func() {
+						installing.Set(false)
+						if err != nil {
+							kit.NotifyError(i18n.T("errors.generic"), err.Error())
+							return
+						}
+						state.installOpen.Set(false)
+					})
+				}()
+			}, kit.WithDisabledFunc(func() bool {
+				if installing.Get() {
+					return true
+				}
+				if useUniversal.Get() {
+					return false
+				}
+				for _, on := range selectedAgents.Get() {
+					if on {
+						return false
+					}
+				}
+				return true
+			}))
 		})
 	})
 }
 
-func renderUniversalAgentGrid(agents []universalAgentItem) {
-	const cols = 3
-	for start := 0; start < len(agents); start += cols {
-		if start > 0 {
-			kit.Divider()
-		}
+func renderUniversalLocationCard(store *app.Store, opt *app.InstallTargetOption, agents []app.InstallTargetOption, checked *ui.Signal[bool]) {
+	kit.FlushCard(func() {
 		ui.Row().Style(
 			s.Direction(s.Horizontal),
-			s.Width(s.Fill),
-			s.Height(36),
 			s.Align(s.Center),
+			s.Width(s.Fill),
+			s.MinHeight(48),
+			s.Padding(0, 16),
+			s.Gap(10),
 		).Children(func() {
-			for col := 0; col < cols; col++ {
-				if col > 0 {
-					kit.VerticalDivider()
-				}
-				idx := start + col
-				ui.Row().Style(
-					s.Direction(s.Horizontal),
-					s.Grow(1),
-					s.MinWidth(0),
-					s.Height(s.Fill),
-					s.Align(s.Center),
-					s.Gap(6),
-					s.Padding(0, 10),
-					s.Overflow(s.Clip),
-				).Children(func() {
-					if idx < len(agents) {
-						ag := agents[idx]
-						kit.AgentMark(ag.Icon, ag.Name, 16)
-						kit.SecondaryText(ag.Name).Style(s.SingleLine(true), s.Grow(1))
+			kit.Checkbox(checked, "")
+			kit.Text(i18n.T("install.universal")).Style(s.FontWeight(s.Medium), s.Grow(1))
+			kit.MonoMuted(abbreviateHome(opt.RelativePath, store.HomeDir()))
+		})
+
+		// 3-column grid of Universal-compatible agents matching 10_dialog_install_skill.png.
+		if len(agents) > 0 {
+			kit.Divider()
+			for i := 0; i < len(agents); i += 3 {
+				ui.Row().Style(s.Direction(s.Horizontal), s.Width(s.Fill)).Children(func() {
+					for col := 0; col < 3; col++ {
+						idx := i + col
+						if col > 0 {
+							kit.VerticalDivider()
+						}
+						cell := ui.Row().Style(
+							s.Direction(s.Horizontal),
+							s.Align(s.Center),
+							s.Grow(1),
+							s.Basis(0),
+							s.MinHeight(44),
+							s.Padding(0, 12),
+							s.Gap(8),
+						)
+						if idx < len(agents) {
+							a := agents[idx]
+							cell.Children(func() {
+								kit.AgentAvatar(a.Icon, a.Name, 22)
+								kit.Text(a.Name).Style(s.SingleLine(true), s.Grow(1))
+							})
+						}
 					}
 				})
+				if i+3 < len(agents) {
+					kit.Divider()
+				}
 			}
-		})
-	}
+		}
+	})
 }
 
-func renderSpecificTargetRow(
-	item specificTargetItem,
-	selectedTargets *ui.Signal[[]domain.InstallTarget],
-	setTargetSelected func(domain.InstallTarget, bool),
-) {
-	checked := ui.NewSignal(slices.Contains(selectedTargets.Peek(), item.Target))
-	syncing := false
-
-	ui.Watch(
-		func() bool { return slices.Contains(selectedTargets.Get(), item.Target) },
-		func(v, _ bool) {
-			syncing = true
-			if checked.Peek() != v {
-				checked.Set(v)
-			}
-			syncing = false
-		},
-	)
-	ui.Watch(checked.Get, func(v, _ bool) {
-		if syncing {
-			return
-		}
-		setTargetSelected(item.Target, v)
-	})
-
-	kit.FlushCardRow(
-		func() {
-			kit.Checkbox(checked, "")
+func renderAgentSpecificCard(opts []app.InstallTargetOption, selectedAgents *ui.Signal[map[string]bool]) {
+	kit.FlushCard(func() {
+		ui.Row().Style(
+			s.Direction(s.Horizontal),
+			s.Align(s.Center),
+			s.Width(s.Fill),
+			s.Height(36),
+			s.Padding(0, 16),
+		).Children(func() {
+			kit.MutedText(i18n.T("install.agent_specific")).Style(s.FontWeight(s.Medium))
+		})
+		kit.Divider()
+		for i, opt := range opts {
+			captured := opt
+			aid := string(captured.Target)
+			chk := ui.NewSignal(selectedAgents.Peek()[aid])
+			ui.Watch(chk.Get, func(on, _ bool) {
+				m := make(map[string]bool, len(selectedAgents.Peek())+1)
+				for k, v := range selectedAgents.Peek() {
+					m[k] = v
+				}
+				if on {
+					m[aid] = true
+				} else {
+					delete(m, aid)
+				}
+				selectedAgents.Set(m)
+			})
 			ui.Row().Style(
 				s.Direction(s.Horizontal),
 				s.Align(s.Center),
-				s.Gap(8),
-				s.Grow(1),
-				s.MinWidth(0),
-				s.Cursor(s.CursorPointer),
-			).OnClick(func() {
-				checked.Set(!checked.Peek())
-			}).Children(func() {
-				kit.AgentMark(item.Icon, item.Name, 18)
-				kit.Text(item.Name).Style(s.SingleLine(true), s.Grow(1))
+				s.Width(s.Fill),
+				s.MinHeight(48),
+				s.Padding(0, 16),
+				s.Gap(10),
+			).Children(func() {
+				kit.Checkbox(chk, "")
+				kit.AgentAvatar(captured.Icon, captured.Name, 24)
+				kit.Text(captured.Name).Style(s.FontWeight(s.Medium), s.Grow(1), s.SingleLine(true))
+				kit.MonoMuted(captured.RelativePath).Style(s.SingleLine(true))
 			})
-		},
-		func() {
-			kit.MonoText(item.DisplayPath).Style(s.SingleLine(true), s.Opacity(0.55))
-		},
-	)
+			if i < len(opts)-1 {
+				kit.Divider()
+			}
+		}
+	})
+}
+
+// deleteSkillDialog renders the 420px Delete modal with InsetBox path matching 11_dialog_delete_skill.png.
+func deleteSkillDialog(store *app.Store, state *pageState) {
+	ui.DynamicOn(state.deleteSkillOpen.Get, func(open bool) {
+		if !open {
+			return
+		}
+		storage := state.deleteSkillStorage.Peek()
+		name := state.deleteSkillName.Peek()
+		dir := abbreviateHome(store.Skills.SkillDir(storage), store.HomeDir())
+
+		kit.DialogSized(state.deleteSkillOpen, 420, fmt.Sprintf("Delete “%s”?", name), func() {
+			kit.SecondaryText(i18n.T("skills.delete_warning"))
+			if dir != "" {
+				kit.InsetBox(func() {
+					kit.MonoSecondary(dir)
+				})
+			}
+		}, func() {
+			kit.GhostButton(i18n.T("common.cancel"), func() { state.deleteSkillOpen.Set(false) })
+			kit.DangerButton(i18n.T("common.delete"), func() {
+				go func() {
+					err := <-store.Skills.Remove(storage)
+					store.Post(func() {
+						if err != nil {
+							kit.NotifyError(i18n.T("errors.generic"), err.Error())
+							return
+						}
+						state.deleteSkillOpen.Set(false)
+					})
+				}()
+			})
+		})
+	})
 }

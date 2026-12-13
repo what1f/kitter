@@ -18,6 +18,27 @@ func (p *PresetsStore) ClearPendingConflicts() {
 	p.root.Post(func() { p.PendingConflicts.Set(nil) })
 }
 
+// ResolvePendingConflicts applies overwrite or skip to every pending conflicted file path.
+func (p *PresetsStore) ResolvePendingConflicts(overwrite bool) <-chan error {
+	p.mu.Lock()
+	pc := p.pendingConflict
+	p.mu.Unlock()
+	if pc == nil || len(pc.Paths) == 0 {
+		ch := make(chan error, 1)
+		close(ch)
+		return ch
+	}
+	decision := domain.FileDecisionSkip
+	if overwrite {
+		decision = domain.FileDecisionOverwrite
+	}
+	dec := make(preset.FileDecisions, len(pc.Paths))
+	for _, rel := range pc.Paths {
+		dec[rel] = decision
+	}
+	return p.SyncWithDecisions(pc.PresetID, pc.Project, dec)
+}
+
 // Install installs preset id into projectDir for targets.
 // If unresolved file conflicts are detected, PendingConflicts is populated with the paths.
 func (p *PresetsStore) Install(id, projectDir string, targets []domain.InstallTarget) <-chan error {

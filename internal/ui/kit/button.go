@@ -344,7 +344,8 @@ func Tabs(selected *ui.Signal[int], labels ...string) ui.Element {
 		s.Align(s.Center),
 		s.Gap(4),
 		s.Width(s.Fill),
-		s.Padding(0, 2, 6, 2),
+		s.Height(44),
+		s.Padding(0, 24),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(s.Palette.Border),
 	)
@@ -366,13 +367,13 @@ func Tabs(selected *ui.Signal[int], labels ...string) ui.Element {
 				sk := resolveSkin(skin.Get())
 				return s.Of(
 					s.Height(sk.Size.ControlSM),
-					s.Radius(sk.Shape.RadiusSM),
+					s.Radius(sk.Shape.RadiusMD),
 					s.FontSize(sk.Text.Base),
-					s.FontWeight(s.Medium),
-					s.TextColor(sk.Colors.Muted),
+					s.FontWeight(s.Regular),
+					s.TextColor(sk.Colors.Secondary),
 					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(sk.Colors.Text)),
 					s.Pressed(s.Background(s.Palette.SurfacePressed)),
-					s.Checked(s.Background(sk.Colors.Selected), s.TextColor(sk.Colors.Text)),
+					s.Checked(s.Background(sk.Colors.Selected), s.FontWeight(s.Medium), s.TextColor(sk.Colors.Text)),
 				)
 			}))
 			tab.Children(func() {

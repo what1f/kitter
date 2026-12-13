@@ -23,6 +23,8 @@ type SkillInstallFilter string
 const (
 	InstallFilterAll          SkillInstallFilter = "all"
 	InstallFilterInstalled    SkillInstallFilter = "installed"
+	InstallFilterGlobal       SkillInstallFilter = "global"
+	InstallFilterProjects     SkillInstallFilter = "projects"
 	InstallFilterNotInstalled SkillInstallFilter = "not_installed"
 )
 
@@ -128,19 +130,33 @@ func (s *SkillsStore) computeFiltered() []domain.SkillSummary {
 	sortMode := s.SortMode.Get()
 	assignments := s.TagAssignments.Get()
 	allTags := s.Tags.Get()
+	globalMap := s.GlobalInstalled.Get()
 
 	out := make([]domain.SkillSummary, 0, len(items))
 	for _, it := range items {
 		if updateOnly && !it.Record.UpdateAvailable {
 			continue
 		}
+		isGlobal := globalMap[it.Record.EffectiveStorageName()]
 		switch installFilter {
 		case InstallFilterInstalled:
-			if it.InstalledProjects == 0 {
+			if it.InstalledProjects == 0 && !isGlobal {
+				continue
+			}
+		case InstallFilterGlobal:
+			if !isGlobal {
+				continue
+			}
+		case InstallFilterProjects:
+			projCount := it.InstalledProjects
+			if isGlobal && projCount > 0 {
+				projCount--
+			}
+			if projCount == 0 {
 				continue
 			}
 		case InstallFilterNotInstalled:
-			if it.InstalledProjects > 0 {
+			if it.InstalledProjects > 0 || isGlobal {
 				continue
 			}
 		}
