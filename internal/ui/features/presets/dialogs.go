@@ -136,16 +136,20 @@ func renderAddSkillDialog(st *presetsState) {
 					if title == "" {
 						title = storage
 					}
-					desc := skill.DisplayDescription()
+					source := skillSourceLabel(skill)
 					kit.ListRow(kit.ListRowOptions{
-						Height:  42,
+						Height:  46,
 						OnClick: func() { st.addSkillToPreset(storage) },
 						Content: func() {
-							kit.Icon(ds.IconSparkle, 14)
-							ui.Column().Style(s.Grow(1), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-								kit.Text(title).Style(s.SingleLine(true))
-								if desc != "" {
-									kit.Caption(desc).Style(s.SingleLine(true))
+							if skill.Record.Origin.IsBuiltin() {
+								kit.IconToned(ds.IconCrown, kit.ToneNeutral, 15)
+							} else {
+								kit.IconToned(ds.IconPackage, kit.ToneNeutral, 15)
+							}
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
+								kit.MonoText(title).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+								if source != "" {
+									kit.MonoText(source).Style(s.SingleLine(true), s.Opacity(0.55))
 								}
 							})
 							kit.IconButton(ds.IconPlus, i18n.T("agent_manage.add_button"), func() {
@@ -155,7 +159,7 @@ func renderAddSkillDialog(st *presetsState) {
 					})
 				}).Label(i18n.T("common.skills"))
 			}, func() {
-				kit.EmptyState(ds.IconSparkle, i18n.T("presets.skills_empty"), "")
+				kit.EmptyState(ds.IconPackage, i18n.T("presets.skills_empty"), "")
 			})
 		})
 	}, func() {

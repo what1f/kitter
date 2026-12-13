@@ -114,13 +114,13 @@ func renderAgentsMDTab(st *presetsState) {
 		ui.Row().Style(
 			s.Direction(s.Horizontal),
 			s.Width(s.Fill),
-			s.Padding(10, 16),
+			s.Padding(12, 24),
 			s.Align(s.Center),
 			s.Gap(8),
 			s.NoShrink(true),
 		).Children(func() {
-			kit.Icon(ds.IconFile, 15)
-			kit.Subheading("AGENTS.md").Style(s.SingleLine(true))
+			kit.IconToned(ds.IconFile, kit.ToneNeutral, 14)
+			kit.MonoText("AGENTS.md").Style(s.SingleLine(true), s.FontWeight(s.Semibold))
 			ui.Show(st.agentsDirty, func() {
 				kit.StatusDot(kit.ToneAccent, 6)
 			})
@@ -138,7 +138,7 @@ func renderAgentsMDTab(st *presetsState) {
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Padding(16),
+			s.Padding(16, 24, 24, 24),
 			s.Overflow(s.Clip),
 		).Children(func() {
 			kit.TextArea(
@@ -176,7 +176,7 @@ func renderFileTreePane(st *presetsState) {
 		kit.Divider()
 
 		ui.Show(func() bool { return len(st.store.Presets.Files.Get()) > 0 }, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(6), s.Overflow(s.Clip)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(8), s.Overflow(s.Clip)).Children(func() {
 				kit.VirtualList(st.fileTreeNodes, func(n fileTreeNode) string {
 					return n.key()
 				}, func(n fileTreeNode, _ ui.ListRow) {
@@ -201,7 +201,7 @@ func renderFileTreePane(st *presetsState) {
 							kit.IconButton(ds.IconPencil, i18n.T("common.rename"), func() {
 								st.openMoveFileDialog(node.Path)
 							})
-							kit.IconButton(ds.IconTrash, i18n.T("common.delete"), func() {
+							kit.DangerIconButton(ds.IconTrash, i18n.T("common.delete"), func() {
 								st.openDeleteFileDialog(node.Path)
 							})
 						},
@@ -242,13 +242,13 @@ func renderFileEditorPane(st *presetsState) {
 			ui.Row().Style(
 				s.Direction(s.Horizontal),
 				s.Width(s.Fill),
-				s.Padding(10, 16),
+				s.Padding(10, 20),
 				s.Align(s.Center),
 				s.Gap(8),
 				s.NoShrink(true),
 			).Children(func() {
-				kit.Icon(ds.IconFile, 14)
-				kit.MonoText(st.store.Presets.SelectedFile).Style(s.Grow(1), s.SingleLine(true))
+				kit.IconToned(ds.IconFile, kit.ToneNeutral, 14)
+				kit.MonoText(st.store.Presets.SelectedFile).Style(s.Grow(1), s.SingleLine(true), s.FontWeight(s.Medium))
 				ui.Show(st.fileDirty, func() {
 					kit.StatusDot(kit.ToneAccent, 6)
 				})
@@ -257,7 +257,7 @@ func renderFileEditorPane(st *presetsState) {
 						st.openMoveFileDialog(rel)
 					}
 				})
-				kit.IconButton(ds.IconTrash, i18n.T("common.delete"), func() {
+				kit.DangerIconButton(ds.IconTrash, i18n.T("common.delete"), func() {
 					if rel := st.store.Presets.SelectedFile.Peek(); rel != "" {
 						st.openDeleteFileDialog(rel)
 					}
@@ -275,7 +275,7 @@ func renderFileEditorPane(st *presetsState) {
 			ui.Box().Style(
 				s.Width(s.Fill),
 				s.Grow(1),
-				s.Padding(16),
+				s.Padding(16, 20, 20, 20),
 				s.Overflow(s.Clip),
 			).Children(func() {
 				kit.TextArea(

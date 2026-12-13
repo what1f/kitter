@@ -50,25 +50,18 @@ func renderPresetListPane(st *presetsState) {
 		})
 
 		ui.Show(func() bool { return len(st.store.Presets.Presets.Get()) > 0 }, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(6)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(8)).Children(func() {
 				kit.VirtualList(st.store.Presets.Presets, func(p domain.Preset) string {
 					return p.ID
 				}, func(p domain.Preset, _ ui.ListRow) {
 					preset := p
 					row := kit.ListRow(kit.ListRowOptions{
+						Height:   36,
 						Selected: func() bool { return st.store.Presets.SelectedID.Get() == preset.ID },
 						OnClick:  func() { st.selectPreset(preset.ID) },
 						Content: func() {
-							kit.Icon(ds.IconLayers, 14)
-							kit.Text(preset.Name).Style(s.Grow(1), s.SingleLine(true))
-						},
-						Actions: func() {
-							kit.IconButton(ds.IconPencil, i18n.T("common.rename"), func() {
-								st.openRenameDialog(preset.ID, preset.Name)
-							})
-							kit.IconButton(ds.IconTrash, i18n.T("common.delete"), func() {
-								st.openDeleteDialog(preset.ID, preset.Name)
-							})
+							kit.IconToned(ds.IconLayers, kit.ToneNeutral, 15)
+							kit.MonoText(preset.Name).Style(s.Grow(1), s.SingleLine(true), s.FontWeight(s.Semibold))
 						},
 					})
 					kit.ContextMenu(row, func() []kit.ContextMenuItem {
@@ -99,7 +92,7 @@ func renderPresetListPane(st *presetsState) {
 			})
 		}, func() {
 			kit.EmptyState(ds.IconLayers, i18n.T("presets.empty"), "", func() {
-				kit.PrimaryButton(i18n.T("presets.new"), st.openCreateDialog, kit.WithIcon(ds.IconPlus))
+				kit.Button(i18n.T("presets.new"), st.openCreateDialog, kit.WithIcon(ds.IconPlus))
 			})
 		})
 	}).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -109,15 +102,13 @@ func renderDetailPane(st *presetsState) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
 		ui.Show(func() bool { return st.store.Presets.SelectedPreset.Get() != nil }, func() {
 			renderDetailHeader(st)
-			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 16, 0, 16), s.NoShrink(true)).Children(func() {
-				kit.Tabs(
-					st.activeTab,
-					i18n.T("common.skills"),
-					"AGENTS.md",
-					i18n.T("presets.instructions"),
-					i18n.T("common.projects"),
-				)
-			})
+			kit.Tabs(
+				st.activeTab,
+				i18n.T("common.skills"),
+				"AGENTS.md",
+				i18n.T("presets.instructions"),
+				i18n.T("common.projects"),
+			).Style(s.Padding(0, 24, 10, 24), s.NoShrink(true))
 			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
 				kit.TabPanels(
 					st.activeTab,
@@ -129,48 +120,49 @@ func renderDetailPane(st *presetsState) {
 			})
 		}, func() {
 			kit.EmptyState(ds.IconLayers, i18n.T("presets.empty"), "", func() {
-				kit.PrimaryButton(i18n.T("presets.new"), st.openCreateDialog, kit.WithIcon(ds.IconPlus))
+				kit.Button(i18n.T("presets.new"), st.openCreateDialog, kit.WithIcon(ds.IconPlus))
 			})
 		})
 	})
 }
 
 func renderDetailHeader(st *presetsState) {
-	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+	ui.Row().Style(
+		s.Direction(s.Horizontal),
+		s.Width(s.Fill),
+		s.Padding(20, 24, 14, 24),
+		s.Align(s.Center),
+		s.Gap(12),
+		s.NoShrink(true),
+	).DragWindow().Children(func() {
 		ui.Row().Style(
 			s.Direction(s.Horizontal),
-			s.Width(s.Fill),
-			s.Height(52),
-			s.Padding(0, 16),
 			s.Align(s.Center),
-			s.Gap(10),
+			s.Gap(12),
+			s.Grow(1),
+			s.MinWidth(0),
 		).Children(func() {
-			kit.Heading(func() string {
+			kit.IconTile(ds.IconLayers, 36)
+			kit.Title(func() string {
 				if p := st.store.Presets.SelectedPreset.Get(); p != nil {
 					return p.Name
 				}
 				return ""
 			}).Style(s.Grow(1), s.SingleLine(true))
-
-			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-				kit.IconButton(ds.IconPencil, i18n.T("common.rename"), func() {
-					if p := st.store.Presets.SelectedPreset.Peek(); p != nil {
-						st.openRenameDialog(p.ID, p.Name)
-					}
-				})
-				kit.PrimaryButton(
-					i18n.T("presets.install"),
-					st.openInstallDialog,
-					kit.WithIcon(ds.IconDownload),
-					kit.WithSize(kit.SizeSM),
-				)
-				kit.IconButton(ds.IconTrash, i18n.T("common.delete"), func() {
-					if p := st.store.Presets.SelectedPreset.Peek(); p != nil {
-						st.openDeleteDialog(p.ID, p.Name)
-					}
-				})
-			})
 		})
-		kit.Divider()
+
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+			kit.IconButton(ds.IconPencil, i18n.T("common.rename"), func() {
+				if p := st.store.Presets.SelectedPreset.Peek(); p != nil {
+					st.openRenameDialog(p.ID, p.Name)
+				}
+			})
+			kit.DangerIconButton(ds.IconTrash, i18n.T("common.delete"), func() {
+				if p := st.store.Presets.SelectedPreset.Peek(); p != nil {
+					st.openDeleteDialog(p.ID, p.Name)
+				}
+			})
+			kit.IconButton(ds.IconDownload, i18n.T("presets.install"), st.openInstallDialog)
+		})
 	})
 }
