@@ -214,9 +214,13 @@ func renderAddAgentDialog(ctx context.Context, store *app.Store, st *settingsSta
 					kit.WithInputDisabled(isBusy),
 				).Style(s.Grow(1))
 				kit.IconButton(ds.IconFile, i18n.T("agent_manage.choose_file"), func() { pickLocal(false) },
+					kit.WithVariant(kit.ButtonSecondary),
+					kit.WithSize(kit.SizeSM),
 					kit.WithDisabledFunc(isBusy),
 				)
 				kit.IconButton(ds.IconFolderOpen, i18n.T("common.local_folder"), func() { pickLocal(true) },
+					kit.WithVariant(kit.ButtonSecondary),
+					kit.WithSize(kit.SizeSM),
 					kit.WithDisabledFunc(isBusy),
 				)
 			})
@@ -308,7 +312,7 @@ func renderCandidateRow(
 		).Children(func() {
 			kit.AgentMark(cand.Icon, name, 18)
 			kit.SecondaryText(name).Style(s.Grow(1), s.SingleLine(true))
-			kit.Caption(i18n.T("agent_manage.already_added"))
+			kit.Pill(i18n.T("agent_manage.already_added"))
 		})
 
 	default:
