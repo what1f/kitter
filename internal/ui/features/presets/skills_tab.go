@@ -1,6 +1,7 @@
 package presets
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -17,8 +18,19 @@ import (
 type presetSkillItem struct {
 	StorageName string
 	DisplayName string
-	Description string
+	SourcePath  string
+	Builtin     bool
 	Missing     bool
+}
+
+func skillSourceLabel(summary domain.SkillSummary) string {
+	if label := strings.TrimSpace(summary.Record.Origin.Source().DefaultLabel()); label != "" {
+		return label
+	}
+	if p := strings.TrimSpace(summary.Record.Origin.Path); p != "" {
+		return p
+	}
+	return summary.Record.EffectiveStorageName()
 }
 
 func computePresetSkills(skillIDs []string, library []domain.SkillSummary) []presetSkillItem {
@@ -31,12 +43,14 @@ func computePresetSkills(skillIDs []string, library []domain.SkillSummary) []pre
 		item := presetSkillItem{
 			StorageName: id,
 			DisplayName: id,
+			SourcePath:  id,
 		}
 		if summary, ok := byStorage[id]; ok {
 			if summary.Record.Name != "" {
 				item.DisplayName = summary.Record.Name
 			}
-			item.Description = summary.DisplayDescription()
+			item.SourcePath = skillSourceLabel(summary)
+			item.Builtin = summary.Record.Origin.IsBuiltin()
 		} else {
 			item.Missing = true
 		}
@@ -71,120 +85,133 @@ func computeAvailableSkills(library []domain.SkillSummary, included []string, qu
 }
 
 func renderSkillsTab(st *presetsState) {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Padding(12, 16),
-		s.Gap(10),
-		s.Overflow(s.Clip),
-	).Children(func() {
-		kit.SectionHeader(i18n.T("common.skills"), func() {
-			kit.PrimaryButton(
-				i18n.T("common.add_skill"),
-				st.openAddSkillDialog,
-				kit.WithIcon(ds.IconPlus),
-				kit.WithSize(kit.SizeSM),
-			)
-		})
-
-		ui.Show(func() bool { return len(st.presetSkills.Get()) > 0 }, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
-				kit.VirtualList(st.presetSkills, func(it presetSkillItem) string {
-					return it.StorageName
-				}, func(it presetSkillItem, _ ui.ListRow) {
-					item := it
-					kit.ListRow(kit.ListRowOptions{
-						Height: 44,
-						Content: func() {
-							if item.Missing {
-								kit.StatusDot(kit.ToneWarning, 7)
-							} else {
-								kit.Icon(ds.IconSparkle, 15)
+	ui.Show(func() bool { return len(st.presetSkills.Get()) > 0 }, func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(16, 24, 24, 24),
+			).Children(func() {
+				kit.FlushCard(func() {
+					ui.Dynamic(func() {
+						items := st.presetSkills.Get()
+						total := len(items)
+						for i, it := range items {
+							if i > 0 {
+								kit.Divider()
 							}
-							ui.Column().Style(s.Grow(1), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-								kit.Text(item.DisplayName).Style(s.SingleLine(true))
-								if item.Description != "" {
-									kit.Caption(item.Description).Style(s.SingleLine(true))
-								} else if item.DisplayName != item.StorageName {
-									kit.Caption(item.StorageName).Style(s.SingleLine(true))
-								}
-							})
-						},
-						Actions: func() {
-							kit.IconButton(
-								ds.IconChevronUp,
-								i18n.T("settings.data_move"),
-								func() { st.moveSkillByID(item.StorageName, -1) },
-								kit.WithDisabledFunc(func() bool {
-									idx, _ := st.skillPosition(item.StorageName)
-									return idx <= 0
-								}),
-							)
-							kit.IconButton(
-								ds.IconChevronDown,
-								i18n.T("settings.data_move"),
-								func() { st.moveSkillByID(item.StorageName, 1) },
-								kit.WithDisabledFunc(func() bool {
-									idx, n := st.skillPosition(item.StorageName)
-									return idx < 0 || idx >= n-1
-								}),
-							)
-							kit.IconButton(
-								ds.IconTrash,
-								i18n.T("common.remove"),
-								func() { st.removeSkill(item.StorageName) },
-							)
-						},
+							renderPresetSkillRow(st, it, i, total)
+						}
 					})
-				}).Label(i18n.T("common.skills"))
+					kit.Divider()
+					kit.CardAddRow(i18n.T("common.add_skill"), st.openAddSkillDialog)
+				})
 			})
-		}, func() {
-			kit.EmptyState(ds.IconSparkle, i18n.T("presets.skills_empty"), "", func() {
-				kit.Button(i18n.T("common.add_skill"), st.openAddSkillDialog, kit.WithIcon(ds.IconPlus))
-			})
+		})
+	}, func() {
+		kit.EmptyState(ds.IconPackage, i18n.T("presets.skills_empty"), "", func() {
+			kit.Button(i18n.T("common.add_skill"), st.openAddSkillDialog, kit.WithIcon(ds.IconPlus))
 		})
 	})
 }
 
-func renderProjectsTab(st *presetsState) {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Padding(12, 16),
-		s.Gap(10),
-		s.Overflow(s.Clip),
-	).Children(func() {
-		kit.SectionHeader(i18n.T("common.projects"), func() {
-			kit.Button(
-				i18n.T("presets.sync_all"),
-				st.syncAllProjects,
-				kit.WithIcon(ds.IconRotateCW),
-				kit.WithSize(kit.SizeSM),
-				kit.WithDisabledFunc(func() bool {
-					return st.store.Presets.Syncing.Get() || !hasPendingInstallations(st.store.Presets.Installations.Get())
-				}),
-			)
-			kit.PrimaryButton(
-				i18n.T("presets.install"),
-				st.openInstallDialog,
-				kit.WithIcon(ds.IconDownload),
-				kit.WithSize(kit.SizeSM),
-			)
-		})
+func renderPresetSkillRow(st *presetsState, item presetSkillItem, index int, total int) {
+	ui.Box().Group().Style(s.Width(s.Fill)).Children(func() {
+		kit.FlushCardRow(func() {
+			switch {
+			case item.Missing:
+				kit.StatusDot(kit.ToneWarning, 8)
+			case item.Builtin:
+				kit.IconToned(ds.IconCrown, kit.ToneNeutral, 15)
+			default:
+				kit.IconToned(ds.IconPackage, kit.ToneNeutral, 15)
+			}
 
-		ui.Show(func() bool { return len(st.store.Presets.Installations.Get()) > 0 }, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
-				kit.VirtualList(st.store.Presets.Installations, func(row app.PresetProjectSync) string {
-					return row.Installation.Project
-				}, func(row app.PresetProjectSync, _ ui.ListRow) {
-					syncRow := row
-					renderInstallationRow(st, syncRow)
-				}).Label(i18n.T("common.projects"))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
+				kit.MonoText(item.DisplayName).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+				if item.SourcePath != "" {
+					kit.MonoText(item.SourcePath).Style(s.SingleLine(true), s.Opacity(0.55))
+				}
 			})
 		}, func() {
-			kit.EmptyState(ds.IconFolder, i18n.T("skills.installation_empty"), "", func() {
-				kit.PrimaryButton(i18n.T("presets.install"), st.openInstallDialog, kit.WithIcon(ds.IconDownload))
+			if total > 1 {
+				ui.Row().Style(
+					s.Direction(s.Horizontal),
+					s.Align(s.Center),
+					s.Gap(2),
+					s.NoShrink(true),
+					s.Opacity(0),
+					s.GroupHover(s.Opacity(1)),
+					s.GroupFocusWithin(s.Opacity(1)),
+					ds.TransitionHover(),
+				).Children(func() {
+					kit.IconButton(
+						ds.IconChevronUp,
+						i18n.T("settings.data_move"),
+						func() { st.moveSkillByID(item.StorageName, -1) },
+						kit.WithDisabled(index == 0),
+					)
+					kit.IconButton(
+						ds.IconChevronDown,
+						i18n.T("settings.data_move"),
+						func() { st.moveSkillByID(item.StorageName, 1) },
+						kit.WithDisabled(index >= total-1),
+					)
+				})
+			}
+			kit.IconButton(
+				ds.IconX,
+				i18n.T("common.remove"),
+				func() { st.removeSkill(item.StorageName) },
+			)
+		}).Style(s.MinHeight(56))
+	})
+}
+
+func renderProjectsTab(st *presetsState) {
+	ui.Show(func() bool { return len(st.store.Presets.Installations.Get()) > 0 }, func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(16, 24, 24, 24),
+				s.Gap(10),
+			).Children(func() {
+				ui.Show(func() bool {
+					return hasPendingInstallations(st.store.Presets.Installations.Get())
+				}, func() {
+					ui.Row().Style(
+						s.Direction(s.Horizontal),
+						s.Width(s.Fill),
+						s.Justify(s.End),
+						s.Align(s.Center),
+					).Children(func() {
+						kit.Button(
+							i18n.T("presets.sync_all"),
+							st.syncAllProjects,
+							kit.WithIcon(ds.IconRotateCW),
+							kit.WithSize(kit.SizeSM),
+							kit.WithDisabledFunc(st.store.Presets.Syncing.Get),
+						)
+					})
+				})
+
+				kit.FlushCard(func() {
+					ui.Dynamic(func() {
+						rows := st.store.Presets.Installations.Get()
+						for i, row := range rows {
+							if i > 0 {
+								kit.Divider()
+							}
+							renderInstallationRow(st, row)
+						}
+					})
+					kit.Divider()
+					kit.CardAddRow(i18n.T("presets.install"), st.openInstallDialog)
+				})
 			})
+		})
+	}, func() {
+		kit.EmptyState(ds.IconFolder, i18n.T("skills.installation_empty"), "", func() {
+			kit.Button(i18n.T("presets.install"), st.openInstallDialog, kit.WithIcon(ds.IconDownload))
 		})
 	})
 }
@@ -195,43 +222,58 @@ func renderInstallationRow(st *presetsState, row app.PresetProjectSync) {
 	tip := syncStatusTooltip(row)
 	isGlobal := st.isGlobalProjectPath(proj)
 
-	kit.ListRow(kit.ListRowOptions{
-		Height: 52,
-		Content: func() {
-			dot := kit.StatusDot(tone, 8)
-			if tip != "" {
-				kit.Tooltip(dot, tip)
-			}
+	kit.FlushCardRow(func() {
+		if isGlobal {
+			kit.IconToned(ds.IconHouse, kit.ToneNeutral, 15)
+		} else {
+			kit.IconToned(ds.IconFolder, kit.ToneNeutral, 15)
+		}
 
-			ui.Column().Style(s.Grow(1), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8)).Children(func() {
-					kit.Text(st.projectDisplayName(proj)).Style(s.SingleLine(true))
-					renderTargetMarks(st, row.Installation.Targets)
-				})
-				if row.Err != "" {
-					kit.FieldError(row.Err)
-				} else if !isGlobal {
-					kit.Caption(proj).Style(s.SingleLine(true))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8)).Children(func() {
+				kit.MonoText(st.projectDisplayName(proj)).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+				dot := kit.StatusDot(tone, 7)
+				if tip != "" {
+					kit.Tooltip(dot, tip)
 				}
+				renderTargetMarks(st, row.Installation.Targets)
 			})
+			if row.Err != "" {
+				kit.FieldError(row.Err)
+			} else {
+				kit.MonoText(displayProjectPath(st, proj)).Style(s.SingleLine(true), s.Opacity(0.55))
+			}
+		})
+	}, func() {
+		kit.IconButton(
+			ds.IconRotateCW,
+			i18n.T("presets.sync"),
+			func() { st.syncProject(proj) },
+			kit.WithDisabledFunc(st.store.Presets.Syncing.Get),
+		)
+		kit.DangerIconButton(
+			ds.IconTrash,
+			i18n.T("common.remove"),
+			func() { st.openUninstallDialog(row.Installation.Preset, proj) },
+			kit.WithDisabledFunc(st.store.Presets.Syncing.Get),
+		)
+	}).Style(s.MinHeight(56))
+}
 
-			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-				kit.Button(
-					i18n.T("presets.sync"),
-					func() { st.syncProject(proj) },
-					kit.WithIcon(ds.IconRotateCW),
-					kit.WithSize(kit.SizeSM),
-					kit.WithDisabledFunc(st.store.Presets.Syncing.Get),
-				)
-				kit.IconButton(
-					ds.IconTrash,
-					i18n.T("common.remove"),
-					func() { st.openUninstallDialog(row.Installation.Preset, proj) },
-					kit.WithDisabledFunc(st.store.Presets.Syncing.Get),
-				)
-			})
-		},
-	})
+func displayProjectPath(st *presetsState, proj string) string {
+	if st.isGlobalProjectPath(proj) {
+		return "~"
+	}
+	home := st.store.HomeDir()
+	if home != "" {
+		cleanHome := filepath.Clean(home)
+		cleanProj := filepath.Clean(proj)
+		prefix := cleanHome + string(filepath.Separator)
+		if strings.HasPrefix(cleanProj, prefix) {
+			return "~" + string(filepath.Separator) + strings.TrimPrefix(cleanProj, prefix)
+		}
+	}
+	return proj
 }
 
 func renderTargetMarks(st *presetsState, targets []domain.InstallTarget) {
@@ -241,17 +283,25 @@ func renderTargetMarks(st *presetsState, targets []domain.InstallTarget) {
 	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
 		ui.Dynamic(func() {
 			agents := agentItemMap(st.store.Settings.Agents.Get())
+			var cluster []kit.AgentClusterItem
+			hasUniversal := false
 			for _, target := range targets {
 				if target.IsUniversal() {
-					kit.Tooltip(kit.Icon(ds.IconLayers, 14), i18n.T("install.universal"))
+					hasUniversal = true
 					continue
 				}
 				agID := domain.AgentID(target)
 				if ag, ok := agents[agID]; ok {
-					kit.Tooltip(kit.AgentMark(ag.Icon, ag.Name, 16), ag.Name)
+					cluster = append(cluster, kit.AgentClusterItem{Name: ag.Name, Icon: ag.Icon})
 				} else {
-					kit.Tooltip(kit.AgentMark(domain.AgentIcon{}, string(target), 16), string(target))
+					cluster = append(cluster, kit.AgentClusterItem{Name: string(target)})
 				}
+			}
+			if hasUniversal {
+				kit.Tooltip(kit.IconToned(ds.IconLayers, kit.ToneNeutral, 13), i18n.T("install.universal"))
+			}
+			if len(cluster) > 0 {
+				kit.AgentIconCluster(cluster, 5)
 			}
 		})
 	})
@@ -300,11 +350,6 @@ func hasPendingInstallations(rows []app.PresetProjectSync) bool {
 		}
 	}
 	return false
-}
-
-func (st *presetsState) skillPosition(storageName string) (int, int) {
-	skills := st.store.Presets.Skills.Get()
-	return slices.Index(skills, storageName), len(skills)
 }
 
 func (st *presetsState) moveSkillByID(storageName string, delta int) {
