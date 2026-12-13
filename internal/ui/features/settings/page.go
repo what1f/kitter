@@ -8,11 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/what1f/kitter/internal/app"
-	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/ui/kit"
 )
 
-// Page builds the Settings feature view (Appearance & Language, Agents, Data & Updates).
+// Page builds the Settings feature view (Agents, Appearance, Data, and Updates).
 func Page(store *app.Store) ui.Element {
 	store.BindCurrentUI()
 
@@ -29,7 +28,12 @@ func Page(store *app.Store) ui.Element {
 		s.Overflow(s.Clip),
 	).Children(func() {
 		ui.DynamicOn(store.LocaleVersion.Get, func(_ int) {
-			kit.PaneHeader(i18n.T("common.settings"))
+			// Subtle top drag strip aligned with hiddenInset window chrome.
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Height(24),
+				s.NoShrink(true),
+			).DragWindow()
 
 			ui.ScrollView().Style(
 				s.Width(s.Fill),
@@ -38,15 +42,15 @@ func Page(store *app.Store) ui.Element {
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.Align(s.Center),
-					s.Padding(20, 24, 32, 24),
+					s.Padding(12, 32, 48, 32),
 				).Children(func() {
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.MaxWidth(760),
-						s.Gap(24),
+						s.Gap(28),
 					).Children(func() {
-						renderAppearanceSection(ctx, store)
 						renderAgentsSection(ctx, store, st)
+						renderAppearanceSection(ctx, store)
 						renderSystemSection(ctx, store, st)
 					})
 				})
@@ -56,6 +60,37 @@ func Page(store *app.Store) ui.Element {
 			renderRemoveAgentDialog(store, st)
 			renderMoveDataDirDialog(store, st)
 		})
+	})
+}
+
+func settingsSectionHeader(title string, trailing ...func()) {
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Gap(8),
+		s.Padding(0, 2),
+	).Children(func() {
+		kit.Subheading(title).Style(
+			s.FontWeight(s.Semibold),
+			s.Grow(1),
+			s.SingleLine(true),
+		)
+		if len(trailing) > 0 && trailing[0] != nil {
+			ui.Row().Style(
+				s.Align(s.Center),
+				s.Gap(6),
+				s.NoShrink(true),
+			).Children(trailing[0])
+		}
+	})
+}
+
+func settingsRowLabel(title string, description string) {
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+		kit.Text(title).Style(s.FontWeight(s.Medium))
+		if description != "" {
+			kit.MutedText(description)
+		}
 	})
 }
 

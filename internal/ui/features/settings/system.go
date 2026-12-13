@@ -50,28 +50,30 @@ func renderDataSection(ctx context.Context, store *app.Store, st *settingsState)
 		}()
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		kit.SectionHeader(i18n.T("settings.data"))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		settingsSectionHeader(i18n.T("settings.data"))
 
-		kit.Card(func() {
-			kit.CardRow(func() {
-				kit.Text(i18n.T("settings.data_location"))
-				kit.MutedText(i18n.T("settings.data_location_hint"))
-				kit.MonoText(store.Settings.DataDir.Get).Style(s.MarginTop(4))
+		kit.FlushCard(func() {
+			kit.FlushCardRow(func() {
+				settingsRowLabel(i18n.T("settings.data_location"), i18n.T("settings.data_location_hint"))
 			}, func() {
+				kit.Tooltip(
+					kit.MonoText(store.Settings.DataDir.Get).Style(s.MaxWidth(260), s.SingleLine(true)),
+					store.Settings.DataDir.Get,
+				)
 				kit.Button(i18n.T("common.choose"), chooseDataDir,
 					kit.WithSize(kit.SizeSM),
 					kit.WithIcon(ds.IconFolder),
 					kit.WithDisabledFunc(store.Settings.MovingDataDir.Get),
 				)
-			})
+			}).Style(s.Padding(12, 16), s.MinHeight(52))
 
 			ui.Show(store.Settings.MovingDataDir, func() {
 				kit.Divider()
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(4, 4)).Children(func() {
+				kit.FlushCardRow(func() {
 					kit.StatusDot(kit.ToneWarning, 7)
 					kit.MutedText(i18n.T("settings.data_moving"))
-				})
+				}).Style(s.Padding(10, 16))
 			})
 		})
 	})
@@ -143,17 +145,19 @@ func renderAboutSection(ctx context.Context, store *app.Store) {
 		return strings.TrimSpace(store.Settings.ReleaseNotes.Get()) != ""
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		kit.SectionHeader(i18n.T("settings.about"))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		settingsSectionHeader(i18n.T("settings.about"))
 
-		kit.Card(func() {
-			kit.CardRow(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					kit.StatusDotFunc(updateTone, 8)
-					kit.Text(versionLabel)
-				})
-				ui.Show(func() bool { return statusDetail() != "" }, func() {
-					kit.MutedText(statusDetail)
+		kit.FlushCard(func() {
+			kit.FlushCardRow(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						kit.StatusDotFunc(updateTone, 7)
+						kit.Text(versionLabel).Style(s.FontWeight(s.Medium))
+					})
+					ui.Show(func() bool { return statusDetail() != "" }, func() {
+						kit.MutedText(statusDetail)
+					})
 				})
 			}, func() {
 				ui.Show(hasReleaseURL, func() {
@@ -175,19 +179,21 @@ func renderAboutSection(ctx context.Context, store *app.Store) {
 					kit.WithIcon(ds.IconRotateCW),
 					kit.WithDisabledFunc(isChecking),
 				)
-			})
+			}).Style(s.Padding(12, 16), s.MinHeight(52))
 
 			ui.DynamicOn(store.Settings.UpdateError.Get, func(errMsg string) {
 				if strings.TrimSpace(errMsg) == "" {
 					return
 				}
 				kit.Divider()
-				kit.DangerNote(i18n.T("errors.app_update_check_failed"), errMsg)
+				ui.Box().Style(s.Width(s.Fill), s.Padding(10, 16)).Children(func() {
+					kit.DangerNote(i18n.T("errors.app_update_check_failed"), errMsg)
+				})
 			})
 
 			ui.Show(hasNotes, func() {
 				kit.Divider()
-				ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(4, 4)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(12, 16)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 						kit.Subheading(i18n.T("settings.changelog")).Style(s.Grow(1))
 						kit.Caption(func() string {

@@ -118,46 +118,34 @@ func renderAppearanceSection(ctx context.Context, store *app.Store) {
 		}()
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		kit.SectionHeader(i18n.T("settings.appearance"), func() {
-			kit.Button(i18n.T("agent_manage.reload"), reloadThemes,
-				kit.WithSize(kit.SizeSM),
-				kit.WithIcon(ds.IconRotateCW),
-			)
-			kit.Button(i18n.T("settings.style_open_folder"), openThemesDir,
-				kit.WithSize(kit.SizeSM),
-				kit.WithIcon(ds.IconFolderOpen),
-			)
-		})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		settingsSectionHeader(i18n.T("settings.appearance"))
 
-		kit.Card(func() {
-			kit.CardRow(func() {
-				kit.Text(i18n.T("settings.language"))
-				kit.MutedText(i18n.T("settings.language_hint"))
+		kit.FlushCard(func() {
+			kit.FlushCardRow(func() {
+				settingsRowLabel(i18n.T("settings.language"), i18n.T("settings.language_hint"))
 			}, func() {
 				kit.SelectNamed(langSel, langOptions, languageLabel,
 					kit.WithSelectLabel(i18n.T("settings.language")),
-				)
-			})
+				).Style(s.MinWidth(160))
+			}).Style(s.Padding(12, 16), s.MinHeight(52))
 
 			kit.Divider()
 
-			kit.CardRow(func() {
-				kit.Text(i18n.T("settings.theme"))
-				kit.MutedText(i18n.T("settings.appearance_hint"))
+			kit.FlushCardRow(func() {
+				settingsRowLabel(i18n.T("settings.theme"), i18n.T("settings.appearance_hint"))
 			}, func() {
 				kit.Segmented(modeIdx,
 					i18n.T("settings.system"),
 					i18n.T("settings.light"),
 					i18n.T("settings.dark"),
 				)
-			})
+			}).Style(s.Padding(12, 16), s.MinHeight(52))
 
 			kit.Divider()
 
-			kit.CardRow(func() {
-				kit.Text(i18n.T("settings.style"))
-				kit.MutedText(i18n.T("settings.style_hint"))
+			kit.FlushCardRow(func() {
+				settingsRowLabel(i18n.T("settings.style"), i18n.T("settings.style_hint"))
 			}, func() {
 				ui.Dynamic(func() {
 					entries := store.Themes.Get()
@@ -182,9 +170,17 @@ func renderAppearanceSection(ctx context.Context, store *app.Store) {
 					}
 					kit.SelectNamed(styleSel, ids, themeName,
 						kit.WithSelectLabel(i18n.T("settings.style")),
-					)
+					).Style(s.MinWidth(160))
 				})
-			})
+				kit.IconButton(ds.IconRotateCW, i18n.T("agent_manage.reload"), reloadThemes,
+					kit.WithVariant(kit.ButtonSecondary),
+					kit.WithSize(kit.SizeSM),
+				)
+				kit.IconButton(ds.IconFolder, i18n.T("settings.style_open_folder"), openThemesDir,
+					kit.WithVariant(kit.ButtonSecondary),
+					kit.WithSize(kit.SizeSM),
+				)
+			}).Style(s.Padding(12, 16), s.MinHeight(52))
 
 			kit.Divider()
 
@@ -219,7 +215,7 @@ func renderThemePreview(store *app.Store) {
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Gap(12),
-			s.Padding(4, 2),
+			s.Padding(12, 16),
 		).Children(func() {
 			renderSingleThemePreview(resolved, themeTitle, false, !activeDark)
 			renderSingleThemePreview(resolved, themeTitle, true, activeDark)
@@ -242,8 +238,8 @@ func renderSingleThemePreview(resolved *domain.ResolvedTheme, themeTitle string,
 		kit.Pane(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
-				s.Padding(12),
-				s.Gap(10),
+				s.Padding(10, 12),
+				s.Gap(8),
 			).Children(func() {
 				ui.Row().Style(
 					s.Width(s.Fill),
@@ -251,21 +247,23 @@ func renderSingleThemePreview(resolved *domain.ResolvedTheme, themeTitle string,
 					s.Gap(6),
 				).Children(func() {
 					kit.StatusDot(dotTone, 7)
-					kit.Subheading(modeLabel).Style(s.Grow(1), s.SingleLine(true))
+					kit.Text(modeLabel).Style(
+						s.FontWeight(s.Medium),
+						s.Grow(1),
+						s.SingleLine(true),
+					)
 					kit.Caption(themeTitle).Style(s.SingleLine(true))
 				})
-
-				kit.MutedText(i18n.T("settings.style_hint"))
 
 				ui.Row().Style(
 					s.Width(s.Fill),
 					s.Align(s.Center),
-					s.Gap(8),
+					s.Gap(6),
 					s.Wrap(true),
 				).Children(func() {
 					kit.PrimaryButton(i18n.T("common.install"), nil, kit.WithSize(kit.SizeSM))
 					kit.Button(i18n.T("common.cancel"), nil, kit.WithSize(kit.SizeSM))
-					kit.Chip(i18n.T("common.installed"), kit.WithChipDot(kit.ToneSuccess))
+					kit.Pill(i18n.T("common.installed"))
 				})
 			})
 		}).Style(s.Width(s.Fill))
