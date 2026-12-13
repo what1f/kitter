@@ -71,10 +71,11 @@ func renderSidebar(store *app.Store, navSel *ui.Signal[string]) {
 		s.Height(s.Fill),
 	).Children(func() {
 		ui.DynamicOn(store.LocaleVersion.Get, func(_ int) {
-			kit.Sidebar(navSel, func() {
-				kit.SidebarItem(string(app.PageSkills), ds.IconSparkle, i18n.T("common.skills"))
+			kit.SidebarLayout(navSel, func() {
+				kit.SidebarItem(string(app.PageSkills), ds.IconPackage, i18n.T("common.skills"))
 				kit.SidebarItem(string(app.PageProjects), ds.IconFolder, i18n.T("common.projects"))
 				kit.SidebarItem(string(app.PagePresets), ds.IconLayers, i18n.T("presets.title"))
+			}, func() {
 				kit.SidebarItem(string(app.PageSettings), ds.IconSettings, i18n.T("common.settings"))
 			})
 		})

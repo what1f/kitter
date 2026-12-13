@@ -252,7 +252,7 @@ func Switch(on *ui.Signal[bool], label string) ui.Element {
 				return s.Of(
 					s.Radius(sk.Shape.RadiusPill),
 					s.Background(sk.Colors.SwitchTrack),
-					s.Checked(s.Background(sk.Colors.Accent)),
+					s.Checked(s.Background(sk.Colors.Primary)),
 				)
 			}),
 		)

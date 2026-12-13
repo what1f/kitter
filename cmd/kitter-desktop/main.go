@@ -32,13 +32,15 @@ func main() {
 	var mainWin *mygo.Window
 	openMainWindow := func() {
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "Kitter",
-			Width:     1120,
-			Height:    740,
-			MinWidth:  860,
-			MinHeight: 560,
-			StateKey:  "main",
-			Content:   ui.View(shell.Root(store)),
+			Title:                "Kitter",
+			Width:                1120,
+			Height:               720,
+			MinWidth:             860,
+			MinHeight:            560,
+			TitleBarStyle:        mygo.TitleBarHiddenInset,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
+			StateKey:             "main",
+			Content:              ui.View(shell.Root(store)),
 		})
 	}
 

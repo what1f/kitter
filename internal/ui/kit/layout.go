@@ -68,44 +68,131 @@ func WindowShellResizable(sidebarWidth *ui.Signal[float32], sidebar func(), cont
 	})
 }
 
-// Sidebar wraps MyGO's keyboard-navigable source list styled with MaterialSidebar.
+// SidebarLayout renders the application sidebar with a 44px top drag clearance for
+// macOS traffic lights, a primary navigation group at the top, and an optional bottom group (Settings).
+func SidebarLayout(selected *ui.Signal[string], topItems func(), bottomItems ...func()) ui.Element {
+	skin := ActiveSkin()
+	return ui.Column().BaseStyle(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Padding(0, 8, 10, 8),
+	).Style(
+		s.TextColor(func() s.Color { return resolveSkin(skin.Get()).Colors.SidebarText }),
+	).Children(func() {
+		// Top drag clearance aligned with hiddenInset traffic lights.
+		ui.Box().BaseStyle(
+			s.Width(s.Fill),
+			s.Height(46),
+			s.NoShrink(true),
+		).DragWindow()
+
+		prev := activeSidebarSelection
+		activeSidebarSelection = selected
+		defer func() { activeSidebarSelection = prev }()
+
+		ui.Column().BaseStyle(
+			s.Width(s.Fill),
+			s.Gap(2),
+		).Children(topItems)
+
+		ui.Box().BaseStyle(s.Grow(1), s.Width(s.Fill)).DragWindow()
+
+		if len(bottomItems) > 0 && bottomItems[0] != nil {
+			ui.Column().BaseStyle(
+				s.Width(s.Fill),
+				s.Gap(2),
+				s.NoShrink(true),
+			).Children(bottomItems[0])
+		}
+	})
+}
+
+var activeSidebarSelection *ui.Signal[string]
+
+// Sidebar wraps primary navigation rows inside a vertical list (compatible with gallery and callers).
 func Sidebar(selected *ui.Signal[string], fn func()) ui.Element {
 	skin := ActiveSkin()
-	el := ui.Sidebar(selected, fn).Style(
+	prev := activeSidebarSelection
+	activeSidebarSelection = selected
+	defer func() { activeSidebarSelection = prev }()
+
+	return ui.Column().BaseStyle(
 		s.Width(s.Fill),
 		s.Grow(1),
 		s.Padding(8),
 		s.Gap(2),
+	).Style(
 		s.TextColor(func() s.Color { return resolveSkin(skin.Get()).Colors.SidebarText }),
-	)
-	return el
+	).Children(fn)
 }
 
 // SidebarSection groups related SidebarItem entries under a compact section title.
 func SidebarSection(title string, open *ui.Signal[bool], fn func()) ui.Element {
-	return ui.SidebarSection(title, open, fn)
+	return ui.Column().BaseStyle(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		CollapsibleGroupHeader(title, 0, func() bool {
+			if open == nil {
+				return true
+			}
+			return open.Get()
+		}, func() {
+			if open != nil {
+				open.Set(!open.Peek())
+			}
+		})
+		ui.Show(func() bool { return open == nil || open.Get() }, fn)
+	})
 }
 
-// SidebarItem renders a navigation row inside Sidebar with an optional icon and trailing slot.
+// SidebarItem renders a restrained monochrome navigation row matching original Kitter aesthetics.
 func SidebarItem(id string, icon ds.IconName, label string, trailing ...func()) ui.Element {
 	skin := ActiveSkin()
-	var svg *ui.SVG
-	if icon != "" {
-		svg, _ = ds.ResolveIcon(resolveSkin(skin.Peek()), icon)
+	sel := activeSidebarSelection
+	isSelected := func() bool {
+		return sel != nil && sel.Get() == id
 	}
-	item := ui.SidebarItem(id, svg, label).Style(
+
+	item := ui.ButtonBase().Label(label).OnClick(func() {
+		if sel != nil {
+			sel.Set(id)
+		}
+	}).BaseStyle(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(8),
+		s.Width(s.Fill),
+		s.Padding(0, 10),
+		s.Cursor(s.CursorPointer),
+		ds.TransitionHover(),
+		s.FocusVisible(s.BorderWidth(1), s.BorderColor(s.Palette.Focus)),
+	).Style(
 		s.Dynamic(func() s.Attr {
 			sk := resolveSkin(skin.Get())
+			bg := s.Transparent
+			fw := s.Regular
+			if isSelected() {
+				bg = sk.Colors.Selected
+				fw = s.Medium
+			}
 			return s.Of(
-				s.MinHeight(sk.Size.ControlMD),
+				s.Height(sk.Size.ControlMD),
 				s.Radius(sk.Shape.RadiusMD),
 				s.FontSize(sk.Text.Base),
+				s.FontWeight(fw),
+				s.Background(bg),
+				s.TextColor(sk.Colors.SidebarText),
+				s.Hover(s.Background(sk.Colors.Hover)),
 			)
 		}),
 	)
-	if len(trailing) > 0 && trailing[0] != nil {
-		item.Children(trailing[0])
-	}
+	item.Children(func() {
+		if icon != "" {
+			Icon(icon, 15)
+		}
+		ui.Text(label).BaseStyle(s.Grow(1), s.SingleLine(true))
+		if len(trailing) > 0 && trailing[0] != nil {
+			trailing[0]()
+		}
+	})
 	return item
 }
 
@@ -152,32 +239,75 @@ func ColumnPane(fn func()) ui.Element {
 	return el
 }
 
-// PaneHeader renders a compact top bar for a pane with a title, optional trailing actions,
-// and a crisp 1px bottom hairline divider.
+// PaneHeader renders a compact 48px draggable top bar for a pane with a title,
+// optional trailing actions, and a crisp 1px bottom hairline divider.
 func PaneHeader(title string, trailing ...func()) ui.Element {
+	return PaneHeaderWithCount(title, "", trailing...)
+}
+
+// PaneHeaderWithCount renders a 48px draggable pane header with title, optional muted count, and trailing actions.
+func PaneHeaderWithCount[V ui.StringValue](title string, count V, trailing ...func()) ui.Element {
 	skin := ActiveSkin()
 	return ui.Column().BaseStyle(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 		ui.Row().BaseStyle(
 			s.Direction(s.Horizontal),
 			s.Width(s.Fill),
 			s.Height(48),
-			s.Padding(0, 16),
+			s.Padding(0, 14),
 			s.Align(s.Center),
-			s.Gap(10),
-		).Children(func() {
-			ui.Text(title).BaseStyle(
-				s.Grow(1),
-				s.SingleLine(true),
-				s.FontWeight(s.Semibold),
-				s.TextColor(s.Palette.Text),
-			).Style(
-				s.FontSize(func() float32 { return resolveSkin(skin.Get()).Text.MD }),
-			)
+			s.Gap(8),
+		).DragWindow().Children(func() {
+			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text(title).BaseStyle(
+					s.SingleLine(true),
+					s.FontWeight(s.Semibold),
+					s.TextColor(s.Palette.Text),
+				).Style(
+					s.FontSize(func() float32 { return resolveSkin(skin.Get()).Text.MD }),
+				)
+				ui.Text(count).Style(s.Dynamic(func() s.Attr {
+					sk := resolveSkin(skin.Get())
+					return s.Of(s.FontSize(sk.Text.SM), s.TextColor(sk.Colors.Muted))
+				}))
+			})
 			if len(trailing) > 0 && trailing[0] != nil {
-				ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(trailing[0])
+				ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(trailing[0])
 			}
 		})
 		Divider()
+	})
+}
+
+// FlushCard renders a crisp 1px-bordered rounded card with zero outer padding so rows and
+// edge-to-edge hairlines match the original Kitter Installs / Presets / Agents cards.
+func FlushCard(fn func()) ui.Element {
+	skin := ActiveSkin()
+	el := ui.Column().BaseStyle(
+		s.Width(s.Fill),
+		s.Overflow(s.Clip),
+	).Style(
+		s.Radius(func() float32 { return resolveSkin(skin.Get()).Shape.RadiusXL }),
+	)
+	ds.ApplySurface(el, skin, ds.MaterialPane)
+	if fn != nil {
+		el.Children(fn)
+	}
+	return el
+}
+
+// FlushCardRow renders one padded row inside a FlushCard.
+func FlushCardRow(leading func(), trailing ...func()) ui.Element {
+	return ui.Row().BaseStyle(
+		s.Direction(s.Horizontal),
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Gap(12),
+		s.Padding(10, 14),
+	).Children(func() {
+		ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Grow(1), s.MinWidth(0)).Children(leading)
+		if len(trailing) > 0 && trailing[0] != nil {
+			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(trailing[0])
+		}
 	})
 }
 

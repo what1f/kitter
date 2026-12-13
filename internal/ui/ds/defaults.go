@@ -146,7 +146,7 @@ func DefaultTheme() *domain.ResolvedTheme {
 		Font:    domain.ThemeFontTokens{UI: "", Mono: "JetBrains Mono"},
 		Text:    domain.ThemeTextTokens{XS: 11, SM: 12, Base: 13, MD: 14, LG: 16, XL: 18, Title: 20},
 		Shape:   domain.ThemeShapeTokens{RadiusXS: 4, RadiusSM: 6, RadiusMD: 8, RadiusLG: 10, RadiusXL: 12, Border: 1},
-		Size:    domain.ThemeSizeTokens{ControlSM: 28, ControlMD: 32, ControlLG: 38, RowHeight: 32, SidebarW: 220, Spacing: 4},
+		Size:    domain.ThemeSizeTokens{ControlSM: 28, ControlMD: 32, ControlLG: 36, RowHeight: 32, SidebarW: 168, Spacing: 4},
 		Light: domain.ThemeModePalette{
 			Colors: defaultLightHex(),
 			Materials: map[domain.ThemeMaterialKind]domain.MaterialSpec{

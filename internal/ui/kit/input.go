@@ -136,8 +136,8 @@ func TextInput(value *ui.Signal[string], opts ...InputOption) *ui.TextInputEleme
 	return el
 }
 
-// SearchField renders a themed single-line search box with leading icon and clear control.
-func SearchField(query *ui.Signal[string], opts ...InputOption) *ui.TextInputElement {
+// SearchField renders a compact 28px single-line search box with a subtle 13px icon and clear control.
+func SearchField(query *ui.Signal[string], opts ...InputOption) ui.Element {
 	var cfg inputConfig
 	for _, opt := range opts {
 		if opt != nil {
@@ -145,43 +145,79 @@ func SearchField(query *ui.Signal[string], opts ...InputOption) *ui.TextInputEle
 		}
 	}
 	skin := ActiveSkin()
-	el := ui.SearchField(query)
-	if cfg.placeholder != "" {
-		el.Placeholder(cfg.placeholder)
-	}
-	if cfg.label != "" {
-		el.Label(cfg.label)
-	}
-	if cfg.onSubmit != nil {
-		el.OnSubmit(cfg.onSubmit)
-	}
-	if cfg.onChange != nil {
-		el.OnChange(cfg.onChange)
-	}
-	if cfg.disabled != nil {
-		el.Disabled(cfg.disabled)
-	}
-
-	ds.ApplySurfaceWith(el.Element, skin, ds.MaterialField, ds.SurfaceOptions{
+	box := ui.Row().BaseStyle(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(6),
+		s.Width(s.Fill),
+		s.Padding(0, 8),
+		ds.TransitionHover(),
+		s.FocusWithin(s.BorderColor(s.Palette.Focus)),
+	).Style(s.Dynamic(func() s.Attr {
+		sk := resolveSkin(skin.Get())
+		return s.Of(
+			s.Height(sk.Size.ControlSM),
+			s.Radius(sk.Shape.RadiusMD),
+		)
+	}))
+	ds.ApplySurfaceWith(box, skin, ds.MaterialField, ds.SurfaceOptions{
 		SkipTexture: true,
 		SkipFrame:   true,
 	})
-	el.Style(
-		s.TextColor(s.Palette.Text),
-		s.PlaceholderColor(s.Palette.TextMuted),
-		ds.TransitionHover(),
-		s.Focused(s.BorderColor(s.Palette.Focus)),
-		s.FocusWithin(s.BorderColor(s.Palette.Focus)),
-		s.Dynamic(func() s.Attr {
-			sk := resolveSkin(skin.Get())
-			return s.Of(
-				s.MinHeight(sk.Size.ControlSM),
-				s.Radius(sk.Shape.RadiusMD),
-				s.FontSize(sk.Text.Base),
+
+	box.Children(func() {
+		IconToned(ds.IconSearch, ToneNeutral, 13).Style(s.TextColor(s.Palette.TextMuted))
+		el := ui.TextInput(query)
+		if cfg.placeholder != "" {
+			el.Placeholder(cfg.placeholder)
+		}
+		if cfg.label != "" {
+			el.Label(cfg.label)
+		}
+		if cfg.onSubmit != nil {
+			el.OnSubmit(cfg.onSubmit)
+		}
+		if cfg.onChange != nil {
+			el.OnChange(cfg.onChange)
+		}
+		if cfg.disabled != nil {
+			el.Disabled(cfg.disabled)
+		}
+		el.Style(
+			s.Grow(1),
+			s.MinWidth(0),
+			s.Height(s.Fill),
+			s.Padding(0),
+			s.Background(s.Transparent),
+			s.BorderWidth(0),
+			s.TextColor(s.Palette.Text),
+			s.PlaceholderColor(s.Palette.TextMuted),
+			s.FontSize(func() float32 { return resolveSkin(skin.Get()).Text.Base }),
+		)
+		ui.Show(func() bool { return query != nil && query.Get() != "" }, func() {
+			clearBtn := ui.ButtonBase().Label("Clear").OnClick(func() {
+				if query != nil {
+					query.Set("")
+				}
+				if cfg.onChange != nil {
+					cfg.onChange()
+				}
+			}).BaseStyle(
+				s.Direction(s.Horizontal),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Width(18),
+				s.Height(18),
+				s.Radius(999),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(s.Palette.SurfaceHover)),
 			)
-		}),
-	)
-	return el
+			clearBtn.Children(func() {
+				Icon(ds.IconX, 11).Style(s.TextColor(s.Palette.TextMuted))
+			})
+		})
+	})
+	return box
 }
 
 // TextArea renders a multi-line text input backed by MaterialField.

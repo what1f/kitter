@@ -91,7 +91,12 @@ func (p *PresetsStore) Refresh() error {
 			break
 		}
 	}
-	if selPreset == nil {
+	if selPreset == nil && len(all) > 0 {
+		cp := all[0]
+		selPreset = &cp
+		selID = cp.ID
+		selFile = ""
+	} else if selPreset == nil {
 		selID = ""
 		selFile = ""
 	}

@@ -35,11 +35,22 @@ const (
 	SkillSortInstalled SkillSortMode = "installed"
 )
 
+// SkillProjectInstall summarizes where one skill is installed inside a project (or global scope)
+// along with the resolved enabled agents that can read those installations.
+type SkillProjectInstall struct {
+	Project    string
+	IsGlobal   bool
+	Targets    []domain.InstallTarget
+	AgentNames []string
+	AgentIcons []domain.AgentIcon
+}
+
 // SkillDetail holds hydrated detail metadata for the currently selected skill.
 type SkillDetail struct {
 	Summary           domain.SkillSummary
 	TriggerMode       domain.TriggerMode
 	InstalledProjects []string
+	Installations     []SkillProjectInstall
 	Files             []string
 	Markdown          string
 	Tags              []domain.Tag
@@ -54,6 +65,7 @@ type SkillsStore struct {
 
 	Items               *ui.Signal[[]domain.SkillSummary]
 	FilteredItems       *ui.Memo[[]domain.SkillSummary]
+	GlobalInstalled     *ui.Signal[map[string]bool]
 	Groups              *ui.Signal[[]domain.SkillGroup]
 	CollapsedGroups     *ui.Signal[map[string]bool]
 	Tags                *ui.Signal[[]domain.Tag]
@@ -83,6 +95,7 @@ func newSkillsStore(root *Store) *SkillsStore {
 	st := &SkillsStore{
 		root:                root,
 		Items:               ui.NewSignalFunc[[]domain.SkillSummary](nil, nil),
+		GlobalInstalled:     ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil),
 		Groups:              ui.NewSignalFunc[[]domain.SkillGroup](nil, nil),
 		CollapsedGroups:     ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil),
 		Tags:                ui.NewSignalFunc[[]domain.Tag](nil, nil),
@@ -246,10 +259,23 @@ func (s *SkillsStore) Refresh() error {
 	selStorage := s.selectedStorage
 	s.mu.Unlock()
 
+	if selStorage == "" && len(summaries) > 0 {
+		selStorage = defaultSelectedSkillStorage(summaries)
+		s.mu.Lock()
+		s.selectedStorage = selStorage
+		s.mu.Unlock()
+	}
+
 	var detail *SkillDetail
 	if selStorage != "" {
 		if d := s.buildDetail(ctx, summaries, selStorage); d != nil {
 			detail = d
+		} else if len(summaries) > 0 {
+			selStorage = defaultSelectedSkillStorage(summaries)
+			detail = s.buildDetail(ctx, summaries, selStorage)
+			s.mu.Lock()
+			s.selectedStorage = selStorage
+			s.mu.Unlock()
 		} else {
 			selStorage = ""
 			s.mu.Lock()
@@ -258,8 +284,11 @@ func (s *SkillsStore) Refresh() error {
 		}
 	}
 
+	globalMap := s.computeGlobalInstalled(ctx, summaries)
+
 	s.root.Post(func() {
 		s.Items.Set(summaries)
+		s.GlobalInstalled.Set(globalMap)
 		s.Groups.Set(groups)
 		s.CollapsedGroups.Set(collapsed)
 		s.Tags.Set(skillTags)
@@ -268,6 +297,47 @@ func (s *SkillsStore) Refresh() error {
 		s.SelectedDetail.Set(detail)
 	})
 	return nil
+}
+
+func defaultSelectedSkillStorage(summaries []domain.SkillSummary) string {
+	for _, it := range summaries {
+		if it.Record.Origin.IsBuiltin() {
+			return it.Record.EffectiveStorageName()
+		}
+	}
+	if len(summaries) > 0 {
+		return summaries[0].Record.EffectiveStorageName()
+	}
+	return ""
+}
+
+func (s *SkillsStore) computeGlobalInstalled(ctx context.Context, summaries []domain.SkillSummary) map[string]bool {
+	s.root.mu.RLock()
+	reg := s.root.agents
+	lib := s.root.lib
+	homeDir := s.root.homeDir
+	s.root.mu.RUnlock()
+
+	out := make(map[string]bool, len(summaries))
+	if reg == nil || lib == nil || homeDir == "" {
+		return out
+	}
+	installed, err := project.List(ctx, reg, homeDir, lib.LibraryDir())
+	if err != nil {
+		return out
+	}
+	byName := make(map[string]bool, len(installed))
+	for _, ps := range installed {
+		if len(ps.Installations) > 0 {
+			byName[ps.Name] = true
+		}
+	}
+	for _, sm := range summaries {
+		if byName[sm.Record.Name] {
+			out[sm.Record.EffectiveStorageName()] = true
+		}
+	}
+	return out
 }
 
 func (s *SkillsStore) buildDetail(ctx context.Context, summaries []domain.SkillSummary, storage string) *SkillDetail {
@@ -293,6 +363,7 @@ func (s *SkillsStore) buildDetail(ctx context.Context, summaries []domain.SkillS
 
 	candidates := append([]string{homeDir}, config.ProjectPaths(cfg)...)
 	installed := project.ProjectsWithSkill(ctx, reg, candidates, found.Path, found.Record.Name)
+	installations := buildSkillProjectInstalls(ctx, reg, lib.LibraryDir(), homeDir, installed, found.Record.Name)
 	files, _ := lib.FilesByStorage(storage)
 	md, _ := lib.ReadFileByStorage(storage, "SKILL.md")
 
@@ -300,6 +371,7 @@ func (s *SkillsStore) buildDetail(ctx context.Context, summaries []domain.SkillS
 		Summary:           *found,
 		TriggerMode:       lib.TriggerMode(storage),
 		InstalledProjects: installed,
+		Installations:     installations,
 		Files:             files,
 		Markdown:          md,
 		Tags:              tagStore.Skills.AssignedTags(storage),
