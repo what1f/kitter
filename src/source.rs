@@ -15,7 +15,7 @@ use crate::{SkillLibrary, SkillOrigin, SkillRecord};
 
 mod git_source;
 pub(crate) mod local;
-pub(crate) mod proxy;
+use crate::proxy;
 pub(crate) mod remote;
 mod updates;
 pub use updates::{
@@ -385,7 +385,7 @@ fn scan_with_npx(repository: String) -> Result<SkillScan> {
 
 pub fn scan_claude(input: &str) -> Result<SkillScan> {
     let plugin = normalize_claude_plugin(input)?;
-    run(tool_command("claude").args(["plugin", "install", &plugin]))?;
+    run(proxy::command("claude").args(["plugin", "install", &plugin]))?;
     let mut skills = Vec::new();
     for path in find_claude_skills(&plugin)? {
         let (front_name, description) = crate::library::read_frontmatter(&path.join("SKILL.md"))?;
@@ -510,7 +510,7 @@ fn update_record(library: &mut SkillLibrary, mut record: SkillRecord) -> Result<
             npx_skill_path(&workspace, &skill)
         }
         SkillOrigin::ClaudeMarketplace { plugin, skill } => {
-            run(tool_command("claude").args(["plugin", "update", &plugin]))?;
+            run(proxy::command("claude").args(["plugin", "update", &plugin]))?;
             find_claude_skill(&plugin, &skill)?
         }
         SkillOrigin::Git { repository, subdir } => {

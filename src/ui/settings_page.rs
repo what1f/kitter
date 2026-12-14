@@ -48,6 +48,47 @@ impl KitterApp {
                 }
                 menu
             });
+        let selected = self.proxy_mode;
+        let options = [
+            (ProxyMode::System, t!("settings.system").to_string()),
+            (ProxyMode::Manual, t!("settings.proxy_manual").to_string()),
+            (ProxyMode::Off, t!("settings.proxy_off").to_string()),
+        ];
+        let label = options
+            .iter()
+            .find(|(mode, _)| *mode == selected)
+            .unwrap()
+            .1
+            .clone();
+        let app = cx.entity().downgrade();
+        let proxy_control = Popover::new("proxy-menu")
+            .appearance(false)
+            .anchor(Anchor::TopRight)
+            .trigger(kit::select_trigger(p, "proxy-select", label).w(px(180.)))
+            .content(move |_, _, popover_cx| {
+                let mut menu = kit::menu(p).w(px(180.));
+                for (index, (mode, label)) in options.iter().cloned().enumerate() {
+                    let app = app.clone();
+                    menu = menu.child(
+                        kit::menu_item(
+                            p,
+                            ElementId::Name(format!("proxy-option-{index}").into()),
+                            label,
+                            mode == selected,
+                        )
+                        .on_click(popover_cx.listener(
+                            move |_, _, _, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    this.proxy_mode = mode;
+                                    cx.notify();
+                                });
+                                cx.emit(DismissEvent);
+                            },
+                        )),
+                    );
+                }
+                menu
+            });
         let preferences_group = kit::card(p)
             .child(
                 kit::setting_row(
@@ -62,28 +103,45 @@ impl KitterApp {
                 kit::setting_row(
                     p,
                     false,
-                    t!("settings.skill_proxy").to_string(),
+                    t!("settings.network_proxy").to_string(),
                     t!("settings.proxy_hint").to_string(),
                 )
-                .child(div().w(px(200.)).child(kit::input(p, &self.proxy_input)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .w(px(180.))
+                        .child(proxy_control)
+                        .when(selected == ProxyMode::Manual, |col| {
+                            col.child(kit::input(p, &self.proxy_input))
+                        }),
+                )
                 .child(
                     kit::button(
                         p,
-                        "save-skill-proxy",
+                        "save-network-proxy",
                         kit::ButtonKind::Secondary,
                         kit::Size::Md,
                         true,
                     )
                     .child(t!("presets.save").to_string())
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let value = this.proxy_input.read(cx).value().trim().to_string();
-                        if !value.is_empty() && !crate::source::proxy::valid(&value) {
-                            this.show_notice(t!("settings.proxy_invalid").to_string(), cx);
-                            return;
-                        }
+                        let setting = match this.proxy_mode {
+                            ProxyMode::System => None,
+                            ProxyMode::Off => Some("off".to_string()),
+                            ProxyMode::Manual => {
+                                let value = this.proxy_input.read(cx).value().trim().to_string();
+                                if !crate::proxy::valid(&value) {
+                                    this.show_notice(t!("settings.proxy_invalid").to_string(), cx);
+                                    return;
+                                }
+                                Some(value)
+                            }
+                        };
                         let library = &mut this.model.library;
                         let mut config = library.config.clone();
-                        config.skill_proxy = (!value.is_empty()).then_some(value);
+                        config.network_proxy = setting;
                         match config.save_to(library.data_dir()) {
                             Ok(()) => {
                                 library.config = config;

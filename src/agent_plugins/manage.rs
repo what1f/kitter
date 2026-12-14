@@ -21,7 +21,7 @@ use super::{
     AgentDef, AgentIcon, AgentRegistry, BUILTIN_PLUGINS, PluginOrigin, PluginSource,
     host::SpecLoader, plugin_dir,
 };
-use crate::source::{run, run_output, tool_command};
+use crate::source::{run, run_output};
 
 /// Contents of `<data>/agents.json`. Missing file = default.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -161,7 +161,7 @@ fn github_url(repo: &str) -> String {
 }
 
 fn git_text(root: Option<&Path>, args: &[&str]) -> Result<String> {
-    let mut command = tool_command("git");
+    let mut command = crate::proxy::command("git");
     if let Some(root) = root {
         command.current_dir(root);
     }
@@ -171,7 +171,7 @@ fn git_text(root: Option<&Path>, args: &[&str]) -> Result<String> {
 
 fn checkout(url: &str, branch: Option<&str>) -> Result<tempfile::TempDir> {
     let temp = tempfile::tempdir()?;
-    let mut command = tool_command("git");
+    let mut command = crate::proxy::command("git");
     command.args(["clone", "--depth", "1"]);
     if let Some(branch) = branch {
         command.args(["--branch", branch]);

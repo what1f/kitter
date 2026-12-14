@@ -387,6 +387,7 @@ fn run(command: &mut Command) -> Result<()> {
 
 fn curl() -> Command {
     let mut command = quiet(Command::new(system_tool("curl")));
+    crate::proxy::configure(&mut command);
     command
         .args(["-fsSL", "-A"])
         .arg(format!("Kitter/{CURRENT_VERSION}"));

@@ -67,7 +67,7 @@ pub struct AppConfig {
     #[serde(default = "default_theme_style")]
     pub theme_style: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skill_proxy: Option<String>,
+    pub network_proxy: Option<String>,
     pub library_dir: PathBuf,
     #[serde(default)]
     // Persist every known project; activity determines display order, not retention.
@@ -91,7 +91,7 @@ impl Default for AppConfig {
             language: Language::System,
             theme: Theme::System,
             theme_style: default_theme_style(),
-            skill_proxy: None,
+            network_proxy: None,
             library_dir: app_data_dir().join("skills"),
             recent_projects: vec![],
             project_activity: BTreeMap::new(),

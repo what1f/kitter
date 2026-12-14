@@ -14,6 +14,7 @@ pub mod library;
 pub mod model;
 pub mod preset;
 pub mod project;
+mod proxy;
 pub mod source;
 pub mod tags;
 pub mod themes;

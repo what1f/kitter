@@ -1,31 +1,46 @@
 use std::process::Command;
 
 pub(super) fn command(name: &str) -> Command {
-    let mut child = super::tool_command(name);
-    let setting = crate::AppConfig::load().ok().and_then(|c| c.skill_proxy);
-    apply(&mut child, setting.as_deref());
+    let mut child = crate::source::tool_command(name);
+    configure(&mut child);
     child
 }
 
+pub(crate) fn configure(child: &mut Command) {
+    let setting = crate::AppConfig::load().ok().and_then(|c| c.network_proxy);
+    apply(child, setting.as_deref());
+}
+
 pub(crate) fn valid(value: &str) -> bool {
-    matches!(value, "system" | "off")
-        || url::Url::parse(value).is_ok_and(|u| {
-            matches!(u.scheme(), "http" | "https")
-                && u.has_host()
-                && u.username().is_empty()
-                && u.password().is_none()
-                && u.path() == "/"
-                && u.query().is_none()
-                && u.fragment().is_none()
-                && !value.contains(['@', '\\'])
-                && value.contains("://")
-                && !value.chars().any(char::is_whitespace)
-        })
+    url::Url::parse(value).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.has_host()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.path() == "/"
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && !value.contains(['@', '\\'])
+            && value.contains("://")
+            && !value.chars().any(char::is_whitespace)
+    })
 }
 
 fn apply(child: &mut Command, setting: Option<&str>) {
     match setting {
-        Some("off") => (),
+        Some("off") => {
+            for key in [
+                "http_proxy",
+                "https_proxy",
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "all_proxy",
+            ] {
+                child.env_remove(key);
+            }
+            child.env("NO_PROXY", "*").env("no_proxy", "*");
+        }
         None | Some("system") => {
             #[cfg(target_os = "macos")]
             if let Ok(output) = Command::new("/usr/sbin/scutil").arg("--proxy").output()
@@ -102,10 +117,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manual_proxy_reaches_skill_tools() {
+    fn manual_proxy_reaches_network_tools() {
         let url = "http://127.0.0.1:7890";
-        for name in ["git", "npx"] {
-            let mut child = super::super::tool_command(name);
+        for name in ["git", "npx", "curl", "claude"] {
+            let mut child = crate::source::tool_command(name);
             apply(&mut child, Some(url));
             for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
                 assert!(
@@ -147,8 +162,23 @@ ExceptionsList : <array> {
     }
 
     #[test]
-    fn off_and_invalid_settings_leave_environment_unchanged() {
-        for value in ["off", "http://user:pass@host", "http://host/path", "bad"] {
+    fn off_bypasses_inherited_proxy() {
+        let mut child = Command::new("curl");
+        apply(&mut child, Some("off"));
+        assert!(
+            child
+                .get_envs()
+                .any(|(k, v)| k == "https_proxy" && v.is_none())
+        );
+        assert!(
+            child
+                .get_envs()
+                .any(|(k, v)| k == "NO_PROXY" && v == Some("*".as_ref()))
+        );
+    }
+    #[test]
+    fn invalid_settings_leave_environment_unchanged() {
+        for value in ["http://user:pass@host", "http://host/path", "bad"] {
             let mut child = Command::new("git");
             apply(&mut child, Some(value));
             assert_eq!(child.get_envs().count(), 0);
