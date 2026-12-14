@@ -179,7 +179,7 @@ fn github(owner: &str, repo: &str, skill_path: Option<String>) -> RemoteSkill {
 /// Shallow checkout of the source's ref (default branch when unset).
 pub(super) fn checkout(source: &RemoteSkill, destination: &Path) -> Result<()> {
     let git = || {
-        let mut command = super::tool_command("git");
+        let mut command = super::proxy::command("git");
         command.args([
             "-c",
             "core.longpaths=true",

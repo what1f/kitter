@@ -488,6 +488,7 @@ impl Render for SpinnerView {
 }
 
 pub struct KitterApp {
+    proxy_input: Entity<InputState>,
     model: AppModel,
     agents_settings: agents_settings::AgentsSettings,
     shell: ShellState,
@@ -829,10 +830,16 @@ impl KitterApp {
         } else {
             known_groups.clone()
         };
+        let proxy_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:7890"));
+        if let Some(value) = library.config.skill_proxy.clone() {
+            proxy_input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
         let agents_settings = agents_settings::AgentsSettings::new(window, cx);
         Self {
             app_update: Default::default(),
             agents_settings,
+            proxy_input,
             model: AppModel {
                 library,
                 skills,

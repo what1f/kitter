@@ -372,7 +372,7 @@ fn resolve_revision(key: &RemoteKey) -> Result<String> {
     if is_oid(&key.reference) {
         return Ok(key.reference.clone());
     }
-    let mut refs = super::tool_command("git");
+    let mut refs = super::proxy::command("git");
     refs.args(["ls-remote", "--exit-code", "--", &key.repository]);
     if key.reference == "HEAD" {
         refs.arg("HEAD");
@@ -437,7 +437,7 @@ fn snapshot(data_dir: &Path, key: &RemoteKey) -> Result<Snapshot> {
         .arg(temp.path())
         .args(["remote", "add", "origin", &key.repository]);
     git_output(&mut origin, REF_TIMEOUT)?;
-    let mut fetch = super::tool_command("git");
+    let mut fetch = super::proxy::command("git");
     fetch.arg("-C").arg(temp.path()).args([
         "-c",
         "fetch.recurseSubmodules=false",

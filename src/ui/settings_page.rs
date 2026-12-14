@@ -48,15 +48,52 @@ impl KitterApp {
                 }
                 menu
             });
-        let preferences_group = kit::card(p).child(
-            kit::setting_row(
-                p,
-                true,
-                t!("settings.language").to_string(),
-                t!("settings.language_hint").to_string(),
+        let preferences_group = kit::card(p)
+            .child(
+                kit::setting_row(
+                    p,
+                    true,
+                    t!("settings.language").to_string(),
+                    t!("settings.language_hint").to_string(),
+                )
+                .child(language_control),
             )
-            .child(language_control),
-        );
+            .child(
+                kit::setting_row(
+                    p,
+                    false,
+                    t!("settings.skill_proxy").to_string(),
+                    t!("settings.proxy_hint").to_string(),
+                )
+                .child(div().w(px(200.)).child(kit::input(p, &self.proxy_input)))
+                .child(
+                    kit::button(
+                        p,
+                        "save-skill-proxy",
+                        kit::ButtonKind::Secondary,
+                        kit::Size::Md,
+                        true,
+                    )
+                    .child(t!("presets.save").to_string())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let value = this.proxy_input.read(cx).value().trim().to_string();
+                        if !value.is_empty() && !crate::source::proxy::valid(&value) {
+                            this.show_notice(t!("settings.proxy_invalid").to_string(), cx);
+                            return;
+                        }
+                        let library = &mut this.model.library;
+                        let mut config = library.config.clone();
+                        config.skill_proxy = (!value.is_empty()).then_some(value);
+                        match config.save_to(library.data_dir()) {
+                            Ok(()) => {
+                                library.config = config;
+                                this.show_notice(t!("settings.proxy_saved").to_string(), cx);
+                            }
+                            Err(error) => this.show_notice(this.error_message(error), cx),
+                        }
+                    })),
+                ),
+            );
         let style = self.model.library.config.theme_style.clone();
         let style_options = theme_file::list_themes();
         let style_label = style_options

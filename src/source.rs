@@ -15,6 +15,7 @@ use crate::{SkillLibrary, SkillOrigin, SkillRecord};
 
 mod git_source;
 pub(crate) mod local;
+pub(crate) mod proxy;
 pub(crate) mod remote;
 mod updates;
 pub use updates::{
@@ -513,7 +514,7 @@ fn update_record(library: &mut SkillLibrary, mut record: SkillRecord) -> Result<
             find_claude_skill(&plugin, &skill)?
         }
         SkillOrigin::Git { repository, subdir } => {
-            run(tool_command("git")
+            run(proxy::command("git")
                 .args(["clone", "--depth", "1", &repository])
                 .arg(temp.path().join("repo")))?;
             find_skill_dir(
@@ -862,7 +863,7 @@ fn npx_skill_path(workspace: &Path, skill: &str) -> PathBuf {
 
 fn npx_add(workspace: &Path, repository: &str, skill: &str) -> Result<()> {
     fs::create_dir_all(workspace)?;
-    run(tool_command("npx").current_dir(workspace).args([
+    run(proxy::command("npx").current_dir(workspace).args([
         "-y",
         "skills",
         "add",
