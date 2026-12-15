@@ -11,12 +11,12 @@ import (
 	"github.com/what1f/kitter/internal/ui/ds"
 )
 
-// UpdateDot renders the 8px accent blue update indicator dot.
+// UpdateDot renders the compact 5px accent blue update indicator dot matching original Kitter's 8px "●" glyph.
 func UpdateDot() ui.Element {
 	skin := ActiveSkin()
 	return ui.Box().BaseStyle(s.NoShrink(true)).Style(
-		s.Width(8),
-		s.Height(8),
+		s.Width(5),
+		s.Height(5),
 		s.Dynamic(func() s.Attr {
 			sk := resolveSkin(skin.Get())
 			return s.Of(s.Radius(sk.Shape.RadiusPill), s.Background(sk.Colors.Accent))
@@ -85,35 +85,37 @@ func FileBar[V ui.StringValue](path V) ui.Element {
 	})
 }
 
-// SelectTriggerButton renders a 32px dropdown trigger matching Select (text left + 14px chevron-down right).
+// SelectTriggerButton renders a dropdown trigger matching Select (MaterialField, text left + 14px chevron-down right).
 func SelectTriggerButton(label string, onClick func()) ui.Element {
 	skin := ActiveSkin()
-	btn := ui.ButtonBase().Label(label).OnClick(onClick).BaseStyle(
+	btn := ui.ButtonBase().Label(label).OnClick(onClick)
+	ds.ApplySurfaceWith(btn, skin, ds.MaterialField, ds.SurfaceOptions{
+		Interactive: true,
+		SkipTexture: true,
+		SkipFrame:   true,
+	})
+	btn.BaseStyle(
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Gap(8),
+		s.Padding(0, 8, 0, 10),
 		s.Cursor(s.CursorPointer),
 		ds.TransitionHover(),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
-	).Style(
-		s.Height(32),
-		s.Padding(0, 8, 0, 10),
-		s.Dynamic(func() s.Attr {
-			sk := resolveSkin(skin.Get())
-			return s.Of(
-				s.Radius(sk.Shape.RadiusMD),
-				s.Background(sk.Colors.Surface),
-				s.BorderWidth(sk.Shape.Border),
-				s.BorderColor(sk.Colors.BorderStrong),
-				s.FontSize(sk.Text.Base),
-				s.TextColor(sk.Colors.Text),
-			)
-		}),
-	)
+		s.FocusVisible(s.BorderColor(s.Palette.Focus)),
+	).Style(s.Dynamic(func() s.Attr {
+		sk := resolveSkin(skin.Get())
+		return s.Of(
+			s.Height(sk.Size.ControlMD),
+			s.Radius(sk.Shape.RadiusMD),
+			s.FontSize(sk.Text.Base),
+			s.TextColor(sk.Colors.Text),
+		)
+	}))
 	btn.Children(func() {
-		ui.Text(label).BaseStyle(s.SingleLine(true))
-		Icon(ds.IconChevronDown, 14).Style(s.TextColor(s.Palette.TextMuted))
+		ui.Text(label).BaseStyle(s.Grow(1), s.SingleLine(true))
+		Icon(ds.IconChevronDown, 14).Style(s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 	})
 	return btn
 }

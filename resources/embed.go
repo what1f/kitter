@@ -2,7 +2,7 @@ package resources
 
 import "embed"
 
-// FS embeds built-in agent plugins, themes, and the bundled $kitter skill.
+// FS embeds built-in agent plugins, source plugins, sync plugins, themes, and the bundled $kitter skill.
 //
-//go:embed agents/*.js themes/*.json skills/kitter
+//go:embed agents/*.js sources/*.js sync/*.js themes/*.json skills/kitter
 var FS embed.FS

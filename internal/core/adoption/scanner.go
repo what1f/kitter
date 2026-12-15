@@ -31,11 +31,68 @@ type CandidateDetail struct {
 	Issue           string
 }
 
+// EvaluatedCandidate pairs a discovered candidate with its canonical conflict,
+// managed, and selectability status computed by the single core adoption rule.
+type EvaluatedCandidate struct {
+	Candidate       domain.AdoptionCandidate
+	Origin          domain.SkillOrigin
+	ExistingStorage string
+	Issue           string
+	Conflict        bool
+	AlreadyManaged  bool
+	Selectable      bool
+}
+
 // ScanResult holds discovered unmanaged skill candidates and scan diagnostics.
 type ScanResult struct {
 	Candidates []domain.AdoptionCandidate
 	Details    map[string]CandidateDetail
 	Skipped    []string
+}
+
+// EvaluateCandidates computes conflict, already-managed, and selectability state
+// for every candidate in scan order.
+func (r *ScanResult) EvaluateCandidates() []EvaluatedCandidate {
+	if r == nil || len(r.Candidates) == 0 {
+		return []EvaluatedCandidate{}
+	}
+	identityCounts := make(map[string]int, len(r.Candidates))
+	identities := make([]string, len(r.Candidates))
+	for i, c := range r.Candidates {
+		detail := r.Details[c.ID]
+		idKey := detail.Origin.IdentityKey(c.Name)
+		identities[i] = idKey
+		identityCounts[idKey]++
+	}
+	out := make([]EvaluatedCandidate, 0, len(r.Candidates))
+	for i, c := range r.Candidates {
+		detail := r.Details[c.ID]
+		conflict := identityCounts[identities[i]] > 1
+		alreadyManaged := c.InLibrary || detail.ExistingStorage != ""
+		selectable := detail.Issue == "" && !conflict
+		out = append(out, EvaluatedCandidate{
+			Candidate:       c,
+			Origin:          detail.Origin,
+			ExistingStorage: detail.ExistingStorage,
+			Issue:           detail.Issue,
+			Conflict:        conflict,
+			AlreadyManaged:  alreadyManaged,
+			Selectable:      selectable,
+		})
+	}
+	return out
+}
+
+// DefaultSelectedIDs returns the set of candidate IDs that are unambiguously selectable.
+func (r *ScanResult) DefaultSelectedIDs() map[string]bool {
+	evaluated := r.EvaluateCandidates()
+	sel := make(map[string]bool, len(evaluated))
+	for _, item := range evaluated {
+		if item.Selectable {
+			sel[item.Candidate.ID] = true
+		}
+	}
+	return sel
 }
 
 // VerifyCandidate verifies that a candidate's SKILL.md has not changed since scan time.

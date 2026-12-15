@@ -2,9 +2,10 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"slices"
-	"strings"
 
+	"github.com/what1f/kitter/internal/core"
 	"github.com/what1f/kitter/internal/core/config"
 	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/core/source"
@@ -30,12 +31,16 @@ func (s *SkillsStore) ToggleGroupCollapsed(groupID string) <-chan error {
 	})
 }
 
-// AddFromLocal imports skills from a local folder (selected empty = import all).
+// AddFromLocal imports skills from a local folder (selected empty = import all) via core.Service.
 func (s *SkillsStore) AddFromLocal(root string, selected []string, groupName string, mode domain.LocalInstallMode) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		_, err := source.ImportLocal(s.root.lib, root, selected, groupName, mode)
-		s.root.mu.Unlock()
+		_, err := s.root.svc.ImportSource(context.Background(), core.ImportSourceRequest{
+			Kind:           "local",
+			Target:         root,
+			SelectedSkills: selected,
+			GroupName:      groupName,
+			CopyMode:       mode == domain.LocalInstallCopy,
+		})
 		if err != nil {
 			return err
 		}
@@ -43,36 +48,16 @@ func (s *SkillsStore) AddFromLocal(root string, selected []string, groupName str
 	})
 }
 
-// AddFromRemote scans and imports skills from a Git/GitHub/npx/Claude source.
+// AddFromRemote scans and imports skills from a Git/GitHub/npx/Claude source via core.Service.
 func (s *SkillsStore) AddFromRemote(input string, selected []string, groupName string) <-chan error {
 	return s.runMutation(func() error {
-		ctx := context.Background()
-		s.root.mu.RLock()
-		reg := s.root.agents
-		s.root.mu.RUnlock()
-
-		trimmed := strings.TrimSpace(input)
-		var (
-			scan *source.SkillScan
-			err  error
-		)
-		lower := strings.ToLower(trimmed)
-		switch {
-		case strings.HasPrefix(lower, "claude "):
-			scan, err = source.ScanClaude(ctx, trimmed)
-		case strings.HasPrefix(lower, "npx "):
-			scan, err = source.ScanNpx(ctx, trimmed, reg)
-		default:
-			scan, err = source.ScanGit(ctx, trimmed, reg)
-		}
-		if err != nil {
-			return err
-		}
-		defer scan.Close()
-
-		s.root.mu.Lock()
-		_, err = scan.ImportSelected(s.root.lib, selected, groupName, domain.LocalInstallCopy)
-		s.root.mu.Unlock()
+		_, err := s.root.svc.ImportSource(context.Background(), core.ImportSourceRequest{
+			Kind:           "auto",
+			Target:         input,
+			SelectedSkills: selected,
+			GroupName:      groupName,
+			CopyMode:       true,
+		})
 		if err != nil {
 			return err
 		}
@@ -80,20 +65,12 @@ func (s *SkillsStore) AddFromRemote(input string, selected []string, groupName s
 	})
 }
 
-// Remove deletes a skill from the library, removes its managed links, and cleans tags/presets.
+// Remove deletes a skill from the library, removes its managed links, and cleans tags/presets via core.Service.
 func (s *SkillsStore) Remove(storageName string) <-chan error {
 	return s.runMutation(func() error {
-		ctx := context.Background()
-		s.root.mu.Lock()
-		err := s.root.lib.RemoveByStorage(ctx, storageName)
-		if err == nil {
-			s.root.tags.Skills.RemoveItem(storageName)
-			_ = s.root.tags.Save()
-			_ = s.root.presets.ForgetSkill(storageName)
-		}
-		s.root.mu.Unlock()
-		if err != nil {
-			return err
+		res := s.root.svc.RemoveSkillsByStorage(context.Background(), []string{storageName})
+		if len(res.Failures) > 0 {
+			return fmt.Errorf("%s", res.Failures[0])
 		}
 		if err := s.Refresh(); err != nil {
 			return err
@@ -182,21 +159,10 @@ func (s *SkillsStore) RenameGroup(id, name string) <-chan error {
 	})
 }
 
-// DeleteGroup removes a skill group, optionally deleting member skills.
+// DeleteGroup removes a skill group, optionally deleting member skills via core.Service.
 func (s *SkillsStore) DeleteGroup(id string, deleteSkills bool) <-chan error {
 	return s.runMutation(func() error {
-		ctx := context.Background()
-		s.root.mu.Lock()
-		affected, err := s.root.lib.DeleteGroup(ctx, id, deleteSkills)
-		if err == nil && deleteSkills {
-			for _, st := range affected {
-				s.root.tags.Skills.RemoveItem(st)
-				_ = s.root.presets.ForgetSkill(st)
-			}
-			_ = s.root.tags.Save()
-		}
-		s.root.mu.Unlock()
-		if err != nil {
+		if _, err := s.root.svc.DeleteGroup(context.Background(), id, deleteSkills); err != nil {
 			return err
 		}
 		s.mu.Lock()
@@ -208,7 +174,14 @@ func (s *SkillsStore) DeleteGroup(id string, deleteSkills bool) <-chan error {
 		if clearFilter {
 			s.root.Post(func() { s.GroupID.Set("") })
 		}
-		return s.Refresh()
+		if err := s.Refresh(); err != nil {
+			return err
+		}
+		if deleteSkills {
+			_ = s.root.Projects.Refresh()
+			_ = s.root.Presets.Refresh()
+		}
+		return nil
 	})
 }
 
@@ -356,7 +329,7 @@ func (s *SkillsStore) UninstallFromProject(storageName, projectDir string, globa
 	})
 }
 
-// CheckUpdates checks all updatable skills for remote/local updates in the background.
+// CheckUpdates checks all updatable skills (legacy and Source-plugin) for updates in the background.
 func (s *SkillsStore) CheckUpdates() <-chan error {
 	return s.root.runAsync(func() error {
 		s.root.Post(func() {
@@ -365,11 +338,7 @@ func (s *SkillsStore) CheckUpdates() <-chan error {
 		})
 		defer s.root.Post(func() { s.CheckingUpdates.Set(false) })
 
-		s.root.mu.RLock()
-		lib := s.root.lib
-		s.root.mu.RUnlock()
-
-		_, err := source.CheckUpdates(context.Background(), lib, func(p source.UpdateCheckProgress) {
+		_, err := s.root.svc.CheckSkillUpdates(context.Background(), func(p source.UpdateCheckProgress) {
 			s.root.Post(func() { s.UpdateCheckProgress.Set(p) })
 		})
 		if err != nil {
@@ -380,8 +349,15 @@ func (s *SkillsStore) CheckUpdates() <-chan error {
 	})
 }
 
-// UpdateSkill updates a single skill by storage name in the background.
+// UpdateSkill updates a single skill by storage name in the background, preserving locally modified copies.
 func (s *SkillsStore) UpdateSkill(storageName string) <-chan error {
+	return s.UpdateSkillWithForce(storageName, false)
+}
+
+// UpdateSkillWithForce updates a single skill by storage name and refreshes its copy-mode deployments.
+// When force is false and a deployed copy has local edits, *domain.LocalModConflictError is returned
+// transparently without emitting an error toast so the UI can present a confirmation dialog.
+func (s *SkillsStore) UpdateSkillWithForce(storageName string, force bool) <-chan error {
 	return s.root.runAsync(func() error {
 		s.root.Post(func() {
 			s.Updating.Set(true)
@@ -389,19 +365,26 @@ func (s *SkillsStore) UpdateSkill(storageName string) <-chan error {
 		})
 		defer s.root.Post(func() { s.Updating.Set(false) })
 
-		s.root.mu.Lock()
-		err := source.UpdateSkillByStorage(context.Background(), s.root.lib, storageName)
-		s.root.mu.Unlock()
+		err := s.root.svc.UpdateSkill(context.Background(), "id:"+storageName, force)
 		if err != nil {
+			if isLocalModConflict(err) {
+				_ = s.Refresh()
+				return err
+			}
 			s.reportError(err)
 			return err
 		}
-		return s.Refresh()
+		if err := s.Refresh(); err != nil {
+			return err
+		}
+		_ = s.root.Projects.Refresh()
+		return nil
 	})
 }
 
 // UpdateAll updates the given storageNames (or all skills with UpdateAvailable when empty).
 func (s *SkillsStore) UpdateAll(storageNames ...string) <-chan error {
+	names := append([]string(nil), storageNames...)
 	return s.root.runAsync(func() error {
 		s.root.Post(func() {
 			s.Updating.Set(true)
@@ -409,16 +392,25 @@ func (s *SkillsStore) UpdateAll(storageNames ...string) <-chan error {
 		})
 		defer s.root.Post(func() { s.Updating.Set(false) })
 
-		s.root.mu.Lock()
-		_, err := source.UpdateAll(context.Background(), s.root.lib, storageNames, func(p source.UpdateProgress) {
-			s.root.Post(func() { s.UpdateProgress.Set(p) })
-		})
-		s.root.mu.Unlock()
+		var selectors []string
+		for _, n := range names {
+			selectors = append(selectors, "id:"+n)
+		}
+		res, err := s.root.svc.UpdateSkills(context.Background(), selectors, len(selectors) == 0)
 		if err != nil {
 			s.reportError(err)
 			return err
 		}
-		return s.Refresh()
+		if len(res.Failures) > 0 && res.Updated == 0 {
+			fErr := fmt.Errorf("%s", res.Failures[0])
+			s.reportError(fErr)
+			return fErr
+		}
+		if err := s.Refresh(); err != nil {
+			return err
+		}
+		_ = s.root.Projects.Refresh()
+		return nil
 	})
 }
 

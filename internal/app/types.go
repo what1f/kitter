@@ -260,7 +260,10 @@ func (af *AgentFetchSession) Install(ids []string) <-chan error {
 		if err := agent.Add(dataDir, af.fetched, ids); err != nil {
 			return err
 		}
-		return af.store.reloadAgentsLocked(context.Background())
+		if err := af.store.root.svc.ReloadAgents(context.Background()); err != nil {
+			return err
+		}
+		return af.store.refreshAfterAgentReload()
 	})
 }
 

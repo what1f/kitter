@@ -40,26 +40,21 @@ type settingsState struct {
 
 	mu           sync.Mutex
 	fetchSession *app.AgentFetchSession
+
+	sources *sourceUIState
+	sync    *syncUIState
 }
 
-func newSettingsState() *settingsState {
+func newSettingsState(store *app.Store) *settingsState {
 	return &settingsState{
-		addOpen:         ui.NewSignal(false),
-		addSourceTab:    ui.NewSignal(0),
-		addInput:        ui.NewSignal(""),
-		addFetching:     ui.NewSignal(false),
-		addInstalling:   ui.NewSignal(false),
-		addError:        ui.NewSignal(""),
+		addOpen: ui.NewSignal(false), addSourceTab: ui.NewSignal(0), addInput: ui.NewSignal(""),
+		addFetching: ui.NewSignal(false), addInstalling: ui.NewSignal(false), addError: ui.NewSignal(""),
 		addCandidates:   ui.NewSignalFunc[[]app.AgentCandidate](nil, nil),
 		addSelectedIDs:  ui.NewSignalFunc[map[string]bool](nil, nil),
-		sourceModalOpen: ui.NewSignal(false),
-		sourceAgent:     ui.NewSignal[*app.AgentListItem](nil),
-		removeOpen:      ui.NewSignal(false),
-		removeAgentID:   ui.NewSignal(""),
-		removeName:      ui.NewSignal(""),
-		moveOpen:        ui.NewSignal(false),
-		moveTarget:      ui.NewSignal(""),
-		moveHasData:     ui.NewSignal(false),
+		sourceModalOpen: ui.NewSignal(false), sourceAgent: ui.NewSignal[*app.AgentListItem](nil),
+		removeOpen: ui.NewSignal(false), removeAgentID: ui.NewSignal(""), removeName: ui.NewSignal(""),
+		moveOpen: ui.NewSignal(false), moveTarget: ui.NewSignal(""), moveHasData: ui.NewSignal(false),
+		sources: newSourceUIState(), sync: newSyncUIState(store),
 	}
 }
 
@@ -79,14 +74,19 @@ func (st *settingsState) getFetchSession() *app.AgentFetchSession {
 	return st.fetchSession
 }
 
-func (st *settingsState) close() { st.setFetchSession(nil) }
+func (st *settingsState) close() {
+	st.setFetchSession(nil)
+	if st.sync != nil {
+		st.sync.stopPoll()
+	}
+}
 
-// Page renders Settings matching original Kitter order:
-// Preferences -> Appearance -> Data -> Agents -> About.
+// Page renders Settings in order:
+// Preferences -> Appearance -> Data -> Sync -> Sources -> Agents -> About.
 func Page(store *app.Store) ui.Element {
 	store.BindCurrentUI()
 	ctx, cancel := context.WithCancel(context.Background())
-	st := newSettingsState()
+	st := newSettingsState(store)
 	ui.OnCleanup(func() {
 		cancel()
 		st.close()
@@ -107,6 +107,8 @@ func Page(store *app.Store) ui.Element {
 						renderPreferencesSection(store)
 						renderAppearanceSection(store)
 						renderDataSection(store, st)
+						renderSyncSection(store, st)
+						renderSourcesSection(store, st)
 						renderAgentsSection(store, st)
 						renderAboutSection(store)
 					})
@@ -117,6 +119,12 @@ func Page(store *app.Store) ui.Element {
 			renderAgentSourceDialog(store, st)
 			renderRemoveAgentDialog(store, st)
 			renderMoveDataDialog(store, st)
+			renderAddSourceDialog(store, st)
+			renderRemoveSourceDialog(store, st)
+			renderSyncConnectDialog(ctx, store, st)
+			renderSyncConflictDialog(store, st)
+			renderAddSyncPluginDialog(store, st)
+			renderRemoveSyncPluginDialog(store, st)
 		})
 	})
 }
@@ -156,6 +164,26 @@ func renderPreferencesSection(store *app.Store) {
 			kit.NotifyError(i18n.T("errors.generic"), err.Error())
 		}
 	})
+	installModeSig := ui.NewSignal(installModeToIndex(store.Settings.DefaultInstallMode.Peek()))
+	ui.Watch(func() int { return installModeToIndex(store.Settings.DefaultInstallMode.Get()) }, func(idx, _ int) {
+		if installModeSig.Peek() != idx {
+			installModeSig.Set(idx)
+		}
+	})
+	ui.Watch(installModeSig.Get, func(idx, _ int) {
+		want := domain.InstallModeSymlink
+		if idx == 1 {
+			want = domain.InstallModeCopy
+		}
+		if store.Settings.DefaultInstallMode.Peek() == want {
+			return
+		}
+		if err := store.Settings.SetDefaultInstallMode(want); err != nil {
+			installModeSig.Set(installModeToIndex(store.Settings.DefaultInstallMode.Peek()))
+			kit.NotifyError(i18n.T("errors.generic"), err.Error())
+		}
+	})
+
 	kit.FlushCard(func() {
 		kit.SettingRow(i18n.T("settings.language"), i18n.T("settings.language_hint"), func() {
 			ui.Box().Style(s.Width(180)).Children(func() {
@@ -171,7 +199,22 @@ func renderPreferencesSection(store *app.Store) {
 				}, kit.WithSelectLabel(i18n.T("settings.language")))
 			})
 		})
+
+		kit.Divider()
+
+		kit.SettingRow(i18n.T("settings.default_install_mode"), i18n.T("settings.default_install_mode_hint"), func() {
+			ui.Box().Style(s.Width(180)).Children(func() {
+				kit.SegmentedFill(installModeSig, i18n.T("install.mode_symlink"), i18n.T("install.mode_copy"))
+			})
+		})
 	})
+}
+
+func installModeToIndex(m domain.InstallMode) int {
+	if domain.NormalizeInstallMode(m) == domain.InstallModeCopy {
+		return 1
+	}
+	return 0
 }
 
 func renderAppearanceSection(store *app.Store) {
@@ -202,24 +245,20 @@ func renderAppearanceSection(store *app.Store) {
 				trigger := kit.SelectTriggerButton(label, func() {
 					styleOpen.Set(!styleOpen.Peek())
 				}).Style(s.Width(180))
-				kit.Popover(trigger, styleOpen, func() {
+				kit.MenuPopover(trigger, styleOpen, func() {
 					themes := store.Themes.Get()
-					ui.Column().Style(s.Width(196), s.Gap(2)).Children(func() {
+					ui.Column().Style(s.Width(192), s.Gap(2)).Children(func() {
 						for _, th := range themes {
 							id := th.ID
 							name := themeDisplayName(store, id)
-							ic := ds.IconName("")
-							if id == activeID {
-								ic = ds.IconCheck
-							}
-							kit.MenuAction(name, ic, false, func() {
+							kit.MenuItem(name, id == activeID, func() {
 								styleOpen.Set(false)
 								if err := store.Settings.SelectThemeStyle(id); err != nil {
 									kit.NotifyError(i18n.T("errors.generic"), err.Error())
 								}
 							})
 						}
-						kit.Divider()
+						kit.MenuSeparator()
 						kit.MenuAction(i18n.T("settings.style_open_folder"), ds.IconFolder, false, func() {
 							styleOpen.Set(false)
 							if _, err := store.Settings.OpenThemesDir(); err != nil {

@@ -2,11 +2,9 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/what1f/kitter/internal/core/config"
@@ -69,26 +67,15 @@ func UnregisterProject(dataDir, projectDir string) (domain.AppConfig, error) {
 }
 
 // Install links <libraryDir>/<name> into each target inside projectDir (or user home for global).
-func Install(
-	ctx context.Context,
-	reg *agent.Registry,
-	projectDir, libraryDir, name string,
-	targets []domain.InstallTarget,
-) error {
+func Install(ctx context.Context, reg *agent.Registry, projectDir, libraryDir, name string, targets []domain.InstallTarget) error {
 	if err := library.ValidateName(name); err != nil {
 		return err
 	}
-	sourceDir := filepath.Join(libraryDir, name)
-	return InstallFromPath(ctx, reg, projectDir, sourceDir, name, targets)
+	return InstallFromPath(ctx, reg, projectDir, filepath.Join(libraryDir, name), name, targets)
 }
 
 // InstallGlobal links <libraryDir>/<name> into each target in user global scope.
-func InstallGlobal(
-	ctx context.Context,
-	reg *agent.Registry,
-	libraryDir, name string,
-	targets []domain.InstallTarget,
-) error {
+func InstallGlobal(ctx context.Context, reg *agent.Registry, libraryDir, name string, targets []domain.InstallTarget) error {
 	home, err := platform.UserHome()
 	if err != nil {
 		return err
@@ -97,12 +84,7 @@ func InstallGlobal(
 }
 
 // InstallFromPath links sourceDir into each target inside projectDir as name.
-func InstallFromPath(
-	ctx context.Context,
-	reg *agent.Registry,
-	projectDir, sourceDir, name string,
-	targets []domain.InstallTarget,
-) error {
+func InstallFromPath(ctx context.Context, reg *agent.Registry, projectDir, sourceDir, name string, targets []domain.InstallTarget) error {
 	var plan InstallPlan
 	if err := plan.Add(ctx, reg, projectDir, sourceDir, name, targets); err != nil {
 		return err
@@ -113,26 +95,20 @@ func InstallFromPath(
 	return plan.Execute()
 }
 
-// Uninstall removes managed links for <libraryDir>/<name> from the selected targets in projectDir.
-func Uninstall(
-	ctx context.Context,
-	reg *agent.Registry,
-	projectDir, libraryDir, name string,
-	targets []domain.InstallTarget,
-) error {
+// Uninstall removes managed installations for <libraryDir>/<name> from the selected targets in projectDir.
+func Uninstall(ctx context.Context, reg *agent.Registry, projectDir, libraryDir, name string, targets []domain.InstallTarget) error {
 	if err := library.ValidateName(name); err != nil {
 		return err
 	}
-	return UninstallFromPath(ctx, reg, projectDir, filepath.Join(libraryDir, name), name, targets)
+	_, err := UninstallSkill(ctx, reg, projectDir, filepath.Join(libraryDir, name), name, targets, InstallOptions{
+		ManifestPath: inferManifestPath(libraryDir, ""),
+		SkillStorage: name,
+	})
+	return err
 }
 
-// UninstallGlobal removes managed links for <libraryDir>/<name> from the selected targets in user global scope.
-func UninstallGlobal(
-	ctx context.Context,
-	reg *agent.Registry,
-	libraryDir, name string,
-	targets []domain.InstallTarget,
-) error {
+// UninstallGlobal removes managed installations for <libraryDir>/<name> from user global scope.
+func UninstallGlobal(ctx context.Context, reg *agent.Registry, libraryDir, name string, targets []domain.InstallTarget) error {
 	home, err := platform.UserHome()
 	if err != nil {
 		return err
@@ -140,64 +116,16 @@ func UninstallGlobal(
 	return Uninstall(ctx, reg, home, libraryDir, name, targets)
 }
 
-// UninstallFromPath removes managed links pointing to sourceDir from targets in projectDir.
-func UninstallFromPath(
-	ctx context.Context,
-	reg *agent.Registry,
-	projectDir, sourceDir, name string,
-	targets []domain.InstallTarget,
-) error {
-	if err := library.ValidateName(name); err != nil {
-		return err
-	}
-	resolvedSrc, _ := filepath.EvalSymlinks(sourceDir)
-	homeDir, _ := platform.UserHome()
-
-	var removable []string
-	seenKeys := make(map[string]bool)
-
-	for _, target := range targets {
-		root, ok, err := ResolveTargetRoot(ctx, reg, projectDir, homeDir, target)
-		if err != nil || !ok || root == "" {
-			continue
-		}
-		link := filepath.Join(root, name)
-		if _, err := os.Lstat(link); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return fmt.Errorf("%s: %w", i18n.T("errors.location_check_failed", "path", link), err)
-		}
-		isLink, err := platform.IsDirLink(link)
-		if err != nil {
-			return err
-		}
-		if !isLink {
-			return fmt.Errorf("%s: %w", i18n.T("errors.unmanaged_delete_protected", "path", link), domain.ErrInvalidArgument)
-		}
-		if resolvedSrc == "" {
-			return fmt.Errorf("%s: %w", i18n.T("errors.link_skill_missing", "path", link), domain.ErrNotFound)
-		}
-		resolvedLink, err := filepath.EvalSymlinks(link)
-		if err != nil || !platform.SamePath(resolvedLink, resolvedSrc) {
-			return fmt.Errorf("%s: %w", i18n.T("errors.link_target_mismatch", "path", link), domain.ErrInvalidArgument)
-		}
-		key := InstallationKey(link)
-		if !seenKeys[key] {
-			seenKeys[key] = true
-			removable = append(removable, link)
-		}
-	}
-
-	for _, link := range removable {
-		if err := platform.RemoveDirLink(link); err != nil {
-			return err
-		}
-	}
-	return nil
+// UninstallFromPath removes managed links or manifest-tracked copies for sourceDir from targets in projectDir.
+func UninstallFromPath(ctx context.Context, reg *agent.Registry, projectDir, sourceDir, name string, targets []domain.InstallTarget) error {
+	_, err := UninstallSkill(ctx, reg, projectDir, sourceDir, name, targets, InstallOptions{
+		ManifestPath: inferManifestPath(filepath.Dir(sourceDir), ""),
+		SkillStorage: filepath.Base(sourceDir),
+	})
+	return err
 }
 
-// UninstallAll removes managed links for <libraryDir>/<name> across all known targets in projectDir.
+// UninstallAll removes managed installations for <libraryDir>/<name> across all known targets in projectDir.
 func UninstallAll(ctx context.Context, reg *agent.Registry, projectDir, libraryDir, name string) error {
 	if err := library.ValidateName(name); err != nil {
 		return err
@@ -210,103 +138,69 @@ func UninstallAllFromPath(ctx context.Context, reg *agent.Registry, projectDir, 
 	if err := library.ValidateName(name); err != nil {
 		return err
 	}
-	resolvedSrc, err := filepath.EvalSymlinks(sourceDir)
-	if err != nil {
-		return nil
-	}
+	resolvedSrc, _ := filepath.EvalSymlinks(sourceDir)
+	manifestPath := inferManifestPath(filepath.Dir(sourceDir), "")
+	manifest, _ := LoadManifest(manifestPath)
+	storage := filepath.Base(sourceDir)
 	homeDir, _ := platform.UserHome()
+	dirty := false
+
 	for _, target := range allInstallTargets(reg) {
 		root, ok, err := ResolveTargetRoot(ctx, reg, projectDir, homeDir, target)
 		if err != nil || !ok || root == "" {
 			continue
 		}
-		link := filepath.Join(root, name)
-		isLink, err := platform.IsDirLink(link)
-		if err != nil || !isLink {
-			continue
-		}
-		if resolvedLink, err := filepath.EvalSymlinks(link); err == nil && platform.SamePath(resolvedLink, resolvedSrc) {
-			if err := platform.RemoveDirLink(link); err != nil {
+		dest := filepath.Join(root, name)
+		isLink, _ := platform.IsDirLink(dest)
+		if isLink && linkPointsTo(dest, resolvedSrc) {
+			if err := platform.RemoveDirLink(dest); err != nil {
 				return err
 			}
+			dirty = RemoveDeployment(&manifest, dest) || dirty
+			continue
 		}
+		if !isLink {
+			if rec, ok := LookupDeployment(manifest, dest); ok && rec.Mode == domain.InstallModeCopy && sameSkillRecord(rec, storage, name) {
+				if err := removeInstalledEntry(dest); err != nil {
+					return err
+				}
+				dirty = RemoveDeployment(&manifest, dest) || dirty
+			}
+		}
+	}
+	if dirty && manifestPath != "" {
+		return SaveManifest(manifestPath, manifest)
 	}
 	return nil
 }
 
-// List inspects every target root in projectDir (or user home for global) and
-// returns installed skills grouped by skill name, classifying each as managed vs unmanaged.
+// List inspects every target root in projectDir and returns installed skills grouped by skill name.
 func List(ctx context.Context, reg *agent.Registry, projectDir, libraryDir string) ([]domain.ProjectSkill, error) {
-	normLib := platform.NormalizePath(libraryDir)
-	linkedSources := collectLibraryLinkedSources(libraryDir)
-	homeDir, _ := platform.UserHome()
+	return ListWithManifest(ctx, reg, projectDir, libraryDir, "")
+}
 
-	grouped := make(map[string][]domain.ProjectSkillInstallation)
-	listedRoots := make(map[string]bool)
-
-	for _, target := range allInstallTargets(reg) {
-		parent, ok, err := ResolveTargetRoot(ctx, reg, projectDir, homeDir, target)
-		if err != nil || !ok || parent == "" {
-			continue
-		}
-		if listedRoots[parent] {
-			continue
-		}
-		listedRoots[parent] = true
-
-		entries, err := os.ReadDir(parent)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			p := filepath.Join(parent, entry.Name())
-			skillMD := filepath.Join(p, "SKILL.md")
-			if fi, err := os.Stat(skillMD); err != nil || !fi.Mode().IsRegular() {
-				continue
-			}
-
-			managed := false
-			if resolved, err := filepath.EvalSymlinks(p); err == nil {
-				normResolved := platform.NormalizePath(resolved)
-				if isBelowDir(normLib, normResolved) {
-					managed = true
-				} else if linkedSources[normResolved] {
-					if isLink, err := platform.IsDirLink(p); err == nil && isLink {
-						managed = true
-					}
-				}
-			}
-
-			name, _, _ := library.ReadFrontmatter(skillMD)
-			if name == "" {
-				name = entry.Name()
-			}
-			grouped[name] = append(grouped[name], domain.ProjectSkillInstallation{
-				Target:  target,
-				Path:    p,
-				Managed: managed,
+// ListWithManifest inspects every target root in projectDir using manifestPath to detect copy-mode deployments.
+func ListWithManifest(ctx context.Context, reg *agent.Registry, projectDir, libraryDir, manifestPath string) ([]domain.ProjectSkill, error) {
+	detailed, err := InstalledSkills(ctx, reg, projectDir, libraryDir, manifestPath)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ProjectSkill, 0, len(detailed))
+	for _, sk := range detailed {
+		insts := make([]domain.ProjectSkillInstallation, 0, len(sk.Installations))
+		for _, inst := range sk.Installations {
+			insts = append(insts, domain.ProjectSkillInstallation{
+				Target:  inst.Target,
+				Path:    inst.Path,
+				Managed: inst.Managed,
 			})
 		}
-	}
-
-	names := make([]string, 0, len(grouped))
-	for name := range grouped {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	out := make([]domain.ProjectSkill, 0, len(names))
-	for _, name := range names {
-		out = append(out, domain.ProjectSkill{
-			Name:          name,
-			Installations: grouped[name],
-		})
+		out = append(out, domain.ProjectSkill{Name: sk.Name, Installations: insts})
 	}
 	return out, nil
 }
 
-// ClassifyRemoval identifies whether an installation is a Kitter-managed link,
-// an external symlink/junction, or direct source files.
+// ClassifyRemoval identifies whether an installation is Kitter-managed, an external symlink, or direct source files.
 func ClassifyRemoval(inst domain.ProjectSkillInstallation) RemovalInfo {
 	if inst.Managed {
 		return RemovalInfo{Kind: RemovalManaged}
@@ -325,9 +219,13 @@ func ClassifyRemoval(inst domain.ProjectSkillInstallation) RemovalInfo {
 	return RemovalInfo{Kind: RemovalExternalLink, Source: target}
 }
 
-// RemoveSkill deletes one installed skill entry after verifying its path belongs
-// to a valid target directory.
+// RemoveSkill deletes one installed skill entry after verifying its path belongs to a valid target directory.
 func RemoveSkill(ctx context.Context, reg *agent.Registry, inst domain.ProjectSkillInstallation) error {
+	return RemoveSkillWithManifest(ctx, reg, inst, "")
+}
+
+// RemoveSkillWithManifest deletes one installed skill entry and removes any matching manifest record.
+func RemoveSkillWithManifest(ctx context.Context, reg *agent.Registry, inst domain.ProjectSkillInstallation, manifestPath string) error {
 	homeDir, _ := platform.UserHome()
 	if !IsSupportedInstallationPath(ctx, reg, homeDir, inst) {
 		return fmt.Errorf("%s: %w", i18n.T("errors.skill_path_outside_target", "path", inst.Path), domain.ErrInvalidArgument)
@@ -335,32 +233,54 @@ func RemoveSkill(ctx context.Context, reg *agent.Registry, inst domain.ProjectSk
 	if _, err := os.Lstat(inst.Path); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("errors.not_found", "path", inst.Path), domain.ErrNotFound)
 	}
-	return removeInstalledEntry(inst.Path)
+	if err := removeInstalledEntry(inst.Path); err != nil {
+		return err
+	}
+	if manifestPath != "" {
+		if manifest, err := LoadManifest(manifestPath); err == nil && RemoveDeployment(&manifest, inst.Path) {
+			return SaveManifest(manifestPath, manifest)
+		}
+	}
+	return nil
 }
 
-// RemoveSkills removes a batch of skill installations, deduplicating physical
-// paths via InstallationKey and collecting per-item failures.
+// RemoveSkills removes a batch of skill installations, deduplicating physical paths via InstallationKey.
 func RemoveSkills(ctx context.Context, reg *agent.Registry, installations []domain.ProjectSkillInstallation) RemovalReport {
+	return RemoveSkillsWithManifest(ctx, reg, installations, "")
+}
+
+// RemoveSkillsWithManifest removes a batch of skill installations and updates deployments.json.
+func RemoveSkillsWithManifest(ctx context.Context, reg *agent.Registry, installations []domain.ProjectSkillInstallation, manifestPath string) RemovalReport {
 	var report RemovalReport
 	seen := make(map[string]bool)
+	manifest, _ := LoadManifest(manifestPath)
+	dirty := false
 	for _, inst := range installations {
 		key := InstallationKey(inst.Path)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		if err := RemoveSkill(ctx, reg, inst); err != nil {
+		if err := RemoveSkillWithManifest(ctx, reg, inst, ""); err != nil {
 			report.Failures = append(report.Failures, i18n.T("errors.item_detail", "item", inst.Path, "error", err.Error()))
 		} else {
 			report.Removed++
+			dirty = RemoveDeployment(&manifest, inst.Path) || dirty
 		}
+	}
+	if dirty && manifestPath != "" {
+		_ = SaveManifest(manifestPath, manifest)
 	}
 	return report
 }
 
-// InstalledSources returns the set of normalized canonical source directories
-// currently installed across all targets in projectDir.
+// InstalledSources returns normalized canonical source directories installed across all targets in projectDir.
 func InstalledSources(ctx context.Context, reg *agent.Registry, projectDir string) map[string]bool {
+	return InstalledSourcesWithManifest(ctx, reg, projectDir, "", "")
+}
+
+// InstalledSourcesWithManifest includes both symlink targets and manifest-tracked copy deployments.
+func InstalledSourcesWithManifest(ctx context.Context, reg *agent.Registry, projectDir, libraryDir, manifestPath string) map[string]bool {
 	homeDir, _ := platform.UserHome()
 	seenRoots := make(map[string]bool)
 	sources := make(map[string]bool)
@@ -374,7 +294,6 @@ func InstalledSources(ctx context.Context, reg *agent.Registry, projectDir strin
 			continue
 		}
 		seenRoots[normRoot] = true
-
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			continue
@@ -385,55 +304,47 @@ func InstalledSources(ctx context.Context, reg *agent.Registry, projectDir strin
 			}
 		}
 	}
+	if resolvedManifest := inferManifestPath(libraryDir, manifestPath); resolvedManifest != "" && libraryDir != "" {
+		if manifest, err := LoadManifest(resolvedManifest); err == nil {
+			for _, rec := range FindDeploymentsByProject(manifest, projectDir) {
+				if rec.Mode != domain.InstallModeCopy || rec.SkillStorage == "" {
+					continue
+				}
+				if fi, err := os.Stat(filepath.Join(rec.Path, "SKILL.md")); err == nil && fi.Mode().IsRegular() {
+					sources[platform.NormalizePath(filepath.Join(libraryDir, rec.SkillStorage))] = true
+				}
+			}
+		}
+	}
 	return sources
 }
 
 // IsInstalledAny reports whether <libraryDir>/<name> is installed in any target of projectDir.
 func IsInstalledAny(ctx context.Context, reg *agent.Registry, projectDir, libraryDir, name string) bool {
-	return IsInstalledAnyFromPath(ctx, reg, projectDir, filepath.Join(libraryDir, name), name)
+	return IsInstalledAnyWithManifest(ctx, reg, projectDir, filepath.Join(libraryDir, name), name, inferManifestPath(libraryDir, ""), name)
 }
 
 // IsInstalledAnyFromPath reports whether sourceDir is installed in any target of projectDir.
 func IsInstalledAnyFromPath(ctx context.Context, reg *agent.Registry, projectDir, sourceDir, name string) bool {
-	resolvedSrc, err := filepath.EvalSymlinks(sourceDir)
-	if err != nil {
-		return false
-	}
-	normSrc := platform.NormalizePath(resolvedSrc)
-	homeDir, _ := platform.UserHome()
-	for _, target := range allInstallTargets(reg) {
-		parent, ok, err := ResolveTargetRoot(ctx, reg, projectDir, homeDir, target)
-		if err != nil || !ok || parent == "" {
-			continue
-		}
-		if name != "" {
-			if resolved, err := filepath.EvalSymlinks(filepath.Join(parent, name)); err == nil && platform.SamePath(resolved, normSrc) {
-				return true
-			}
-		}
-		entries, err := os.ReadDir(parent)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if resolved, err := filepath.EvalSymlinks(filepath.Join(parent, entry.Name())); err == nil && platform.SamePath(resolved, normSrc) {
-				return true
-			}
-		}
-	}
-	return false
+	return IsInstalledAnyWithManifest(ctx, reg, projectDir, sourceDir, name, inferManifestPath(filepath.Dir(sourceDir), ""), filepath.Base(sourceDir))
+}
+
+// IsInstalledAnyWithManifest reports whether a skill is installed via symlink or manifest-tracked copy in projectDir.
+func IsInstalledAnyWithManifest(ctx context.Context, reg *agent.Registry, projectDir, sourceDir, name, manifestPath, skillStorage string) bool {
+	found, err := FindSkillInstallations(ctx, reg, projectDir, sourceDir, name, manifestPath, skillStorage)
+	return err == nil && len(found) > 0
 }
 
 // ProjectsWithSkill returns all projects from candidates where the skill at sourceDir is installed.
-func ProjectsWithSkill(
-	ctx context.Context,
-	reg *agent.Registry,
-	candidates []string,
-	sourceDir, name string,
-) []string {
+func ProjectsWithSkill(ctx context.Context, reg *agent.Registry, candidates []string, sourceDir, name string) []string {
+	return ProjectsWithSkillWithManifest(ctx, reg, candidates, sourceDir, name, inferManifestPath(filepath.Dir(sourceDir), ""), filepath.Base(sourceDir))
+}
+
+// ProjectsWithSkillWithManifest returns all projects where sourceDir is deployed via symlink or copy mode.
+func ProjectsWithSkillWithManifest(ctx context.Context, reg *agent.Registry, candidates []string, sourceDir, name, manifestPath, skillStorage string) []string {
 	var matched []string
 	for _, proj := range candidates {
-		if IsInstalledAnyFromPath(ctx, reg, proj, sourceDir, name) {
+		if IsInstalledAnyWithManifest(ctx, reg, proj, sourceDir, name, manifestPath, skillStorage) {
 			matched = append(matched, proj)
 		}
 	}
@@ -448,8 +359,7 @@ func collectLibraryLinkedSources(libraryDir string) map[string]bool {
 	}
 	for _, entry := range entries {
 		p := filepath.Join(libraryDir, entry.Name())
-		isLink, err := platform.IsDirLink(p)
-		if err != nil || !isLink {
+		if isLink, err := platform.IsDirLink(p); err != nil || !isLink {
 			continue
 		}
 		if fi, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {

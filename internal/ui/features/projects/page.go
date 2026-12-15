@@ -221,6 +221,7 @@ func renderProjectsDetail(store *app.Store, st *projectsState) {
 				func() { renderProjectPresetsTab(store, st) },
 			)
 		})
+		kit.WindowDragStrip(24)
 	})
 }
 

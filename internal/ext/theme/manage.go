@@ -9,7 +9,17 @@ import (
 	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/i18n"
 )
+
+func localizedThemeName(id, fallback string) string {
+	if id == Standard {
+		if label := i18n.T("settings.style_standard"); label != "" && label != "settings.style_standard" {
+			return label
+		}
+	}
+	return fallback
+}
 
 // IconEntry describes one replaceable UI icon and whether a theme overrides it.
 type IconEntry struct {
@@ -31,7 +41,7 @@ func List(dataDir string) ([]domain.ThemeListEntry, error) {
 		}
 		entries = append(entries, domain.ThemeListEntry{
 			ID:      loaded.theme.ID,
-			Name:    loaded.theme.Name,
+			Name:    localizedThemeName(loaded.theme.ID, loaded.theme.Name),
 			Builtin: true,
 		})
 	}
@@ -104,7 +114,9 @@ func Load(dataDir, id string) (*domain.ResolvedTheme, error) {
 	if err != nil {
 		return nil, err
 	}
-	return cloneResolvedTheme(loaded.theme), nil
+	out := cloneResolvedTheme(loaded.theme)
+	out.Name = localizedThemeName(out.ID, out.Name)
+	return out, nil
 }
 
 // Resolve loads a theme by id, falling back to the standard built-in theme
@@ -125,7 +137,7 @@ func ShowJSON(dataDir, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return formatThemeJSON(loaded.theme.Name, loaded.theme.Extends, loaded.mergedDoc), nil
+	return formatThemeJSON(localizedThemeName(loaded.theme.ID, loaded.theme.Name), loaded.theme.Extends, loaded.mergedDoc), nil
 }
 
 // CreateFrom creates a new theme package <dataDir>/themes/<id>/ populated with

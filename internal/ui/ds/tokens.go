@@ -239,10 +239,10 @@ func (sk *ResolvedSkin) FallbackBorder(kind MaterialKind) s.Color {
 	}
 	c := sk.Colors
 	switch kind {
-	case MaterialPane, MaterialPopover, MaterialDialog, MaterialControl, MaterialField:
+	case MaterialPane:
 		return c.Border
-	case MaterialWell:
-		return c.Border
+	case MaterialPopover, MaterialDialog, MaterialControl, MaterialField:
+		return c.BorderStrong
 	default:
 		return s.Color{}
 	}

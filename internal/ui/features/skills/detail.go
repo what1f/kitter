@@ -3,7 +3,6 @@ package skills
 import (
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -107,6 +106,7 @@ func skillDetailPane(store *app.Store, state *pageState) {
 				)
 			},
 		)
+		kit.WindowDragStrip(24)
 	})
 }
 
@@ -149,11 +149,7 @@ func renderSkillDetailHeader(
 				Actions: func() {
 					if d.CanUpdate && d.Summary.Record.UpdateAvailable {
 						kit.GhostButton(i18n.T("skills.update"), func() {
-							go func() {
-								if err := <-store.Skills.UpdateSkill(storage); err != nil {
-									store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
-								}
-							}()
+							runSkillUpdate(store, state, storage)
 						}, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM))
 					}
 					if !builtin {
@@ -205,23 +201,23 @@ func renderSkillTagRow(store *app.Store, state *pageState, d *app.SkillDetail, t
 			chip.OnClick(func() { store.Skills.ToggleFilterTag(tid) })
 		}
 
+		hasAssigned := len(d.Tags) > 0
 		triggerLabel := i18n.T("skills.add_tag")
-		if len(d.Tags) > 0 {
+		var triggerIcon ds.IconName
+		if hasAssigned {
 			triggerLabel = i18n.T("skills.edit")
+		} else {
+			triggerIcon = ds.IconPlus
 		}
-		trigger := kit.GhostButton(triggerLabel, func() {
+		trigger := kit.CompactGhostButton(triggerLabel, triggerIcon, func() {
 			tagPopoverOpen.Set(!tagPopoverOpen.Peek())
-		}, kit.WithIcon(ds.IconPlus), kit.WithSize(kit.SizeSM))
+		})
 
-		kit.Popover(trigger, tagPopoverOpen, func() {
-			ui.Column().Style(s.Width(232), s.Gap(2)).Children(func() {
+		kit.MenuPopover(trigger, tagPopoverOpen, func() {
+			ui.Column().Style(s.Width(224), s.Gap(2)).Children(func() {
 				for _, t := range allTags {
 					tid := t.ID
-					ic := ds.IconName("")
-					if assigned[tid] {
-						ic = ds.IconCheck
-					}
-					kit.MenuAction("#"+formatTagPath(t, allTags), ic, false, func() {
+					kit.MenuItem("#"+formatTagPath(t, allTags), assigned[tid], func() {
 						go func() {
 							if err := <-store.Skills.ToggleTag(storage, tid); err != nil {
 								store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
@@ -230,7 +226,7 @@ func renderSkillTagRow(store *app.Store, state *pageState, d *app.SkillDetail, t
 					})
 				}
 				if len(allTags) > 0 {
-					kit.Divider()
+					kit.MenuSeparator()
 				}
 				kit.MenuAction(i18n.T("organize.new_tag"), ds.IconPlus, false, func() {
 					tagPopoverOpen.Set(false)
@@ -266,7 +262,6 @@ func renderSkillInstallsTab(store *app.Store, state *pageState) {
 						if captured.IsGlobal {
 							title = i18n.T("common.global")
 							sub = "~"
-							icon = ds.IconHouse
 						}
 						cluster := make([]kit.AgentClusterItem, 0, len(captured.AgentNames))
 						for idx, an := range captured.AgentNames {
@@ -286,15 +281,28 @@ func renderSkillInstallsTab(store *app.Store, state *pageState) {
 						).Children(func() {
 							kit.IconToned(icon, kit.ToneNeutral, 16)
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-								kit.MonoLabel(title).Style(s.SingleLine(true))
+								kit.MonoText(title).Style(s.SingleLine(true))
 								kit.MonoMuted(sub).Style(s.SingleLine(true))
 							})
 							kit.AgentIconCluster(cluster, 5)
 							kit.DangerIconButton(ds.IconTrash, i18n.T("common.remove"), func() {
+								projDir := captured.Project
+								if captured.IsGlobal {
+									projDir = app.GlobalProjectPath
+								}
 								go func() {
-									if err := <-store.Skills.UninstallFromProject(storage, captured.Project, captured.IsGlobal, captured.Targets); err != nil {
-										store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
-									}
+									err := <-store.Skills.UninstallWithForce(storage, projDir, captured.Targets, false)
+									store.Post(func() {
+										if err == nil {
+											return
+										}
+										if handleLocalModConflict(err, state, func() <-chan error {
+											return store.Skills.UninstallWithForce(storage, projDir, captured.Targets, true)
+										}) {
+											return
+										}
+										kit.NotifyError(i18n.T("errors.generic"), err.Error())
+									})
 								}()
 							})
 						})
@@ -306,127 +314,6 @@ func renderSkillInstallsTab(store *app.Store, state *pageState) {
 			})
 		})
 	})
-}
-
-func renderSkillContentTab(
-	store *app.Store,
-	selectedFile *ui.Signal[string],
-	fileContentSig *ui.Signal[string],
-	collapsedDirs *ui.Signal[map[string]bool],
-) {
-	ui.Row().Style(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
-		// Left 220px file tree pane matching skills_page.rs.
-		ui.Column().Style(s.Width(220), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
-			kit.ColumnPane(func() {
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					ui.Dynamic(func() {
-						d := store.Skills.SelectedDetail.Get()
-						if d == nil {
-							return
-						}
-						files := append([]string(nil), d.Files...)
-						if len(files) == 0 {
-							files = []string{"SKILL.md"}
-						}
-						nodes := buildContentTreeNodes(files, collapsedDirs.Get())
-						ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-							for _, n := range nodes {
-								node := n
-								if node.isDir {
-									kit.FileTreeRow(kit.FileTreeRowOptions{
-										Name:     node.name,
-										Depth:    node.depth,
-										IsDir:    true,
-										Expanded: func() bool { return !collapsedDirs.Get()[node.path] },
-										OnClick: func() {
-											cur := make(map[string]bool, len(collapsedDirs.Peek())+1)
-											for k, v := range collapsedDirs.Peek() {
-												cur[k] = v
-											}
-											cur[node.path] = !cur[node.path]
-											collapsedDirs.Set(cur)
-										},
-									})
-								} else {
-									kit.FileTreeRow(kit.FileTreeRowOptions{
-										Name:     node.name,
-										Depth:    node.depth,
-										Selected: func() bool { return selectedFile.Get() == node.path },
-										OnClick:  func() { selectedFile.Set(node.path) },
-									})
-								}
-							}
-						})
-					})
-				})
-			})
-		})
-		kit.VerticalDivider()
-		// Right file_bar (40px) + mono 13px code preview.
-		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-			kit.FileBar(selectedFile)
-			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-					kit.MonoText(fileContentSig).Style(s.LineHeight(1.6))
-				})
-			})
-		})
-	})
-}
-
-type contentTreeNode struct {
-	name  string
-	path  string
-	depth int
-	isDir bool
-}
-
-func buildContentTreeNodes(files []string, collapsed map[string]bool) []contentTreeNode {
-	type dirBucket struct {
-		dirs  map[string]*dirBucket
-		files []string
-	}
-	root := &dirBucket{dirs: map[string]*dirBucket{}}
-	for _, f := range files {
-		parts := strings.Split(filepath.ToSlash(f), "/")
-		cur := root
-		for i := 0; i < len(parts)-1; i++ {
-			if cur.dirs[parts[i]] == nil {
-				cur.dirs[parts[i]] = &dirBucket{dirs: map[string]*dirBucket{}}
-			}
-			cur = cur.dirs[parts[i]]
-		}
-		cur.files = append(cur.files, parts[len(parts)-1])
-	}
-	var out []contentTreeNode
-	var walk func(b *dirBucket, prefix string, depth int)
-	walk = func(b *dirBucket, prefix string, depth int) {
-		dirNames := make([]string, 0, len(b.dirs))
-		for k := range b.dirs {
-			dirNames = append(dirNames, k)
-		}
-		sort.Strings(dirNames)
-		for _, dn := range dirNames {
-			p := dn
-			if prefix != "" {
-				p = prefix + "/" + dn
-			}
-			out = append(out, contentTreeNode{name: dn, path: p, depth: depth, isDir: true})
-			if !collapsed[p] {
-				walk(b.dirs[dn], p, depth+1)
-			}
-		}
-		sort.Strings(b.files)
-		for _, fn := range b.files {
-			p := fn
-			if prefix != "" {
-				p = prefix + "/" + fn
-			}
-			out = append(out, contentTreeNode{name: fn, path: p, depth: depth})
-		}
-	}
-	walk(root, "", 0)
-	return out
 }
 
 func skillSourceSubtitle(rec domain.SkillRecord) string {
@@ -441,6 +328,13 @@ func skillSourceSubtitle(rec domain.SkillRecord) string {
 		if rec.Origin.Plugin != "" {
 			return rec.Origin.Plugin
 		}
+	case domain.OriginPlugin:
+		if rec.Origin.Locator != "" {
+			return rec.Origin.Locator
+		}
+		if rec.Origin.SourceID != "" {
+			return rec.Origin.SourceID
+		}
 	case domain.OriginLocal:
 		if rec.Origin.SourceRoot != "" {
 			return filepath.Base(rec.Origin.SourceRoot)
@@ -453,6 +347,9 @@ func skillSourceSubtitle(rec domain.SkillRecord) string {
 }
 
 func originURL(o domain.SkillOrigin) string {
+	if o.WebURL != "" {
+		return o.WebURL
+	}
 	if (o.Type == domain.OriginNpx || o.Type == domain.OriginGit) && o.Repository != "" {
 		if strings.HasPrefix(o.Repository, "http://") || strings.HasPrefix(o.Repository, "https://") {
 			return o.Repository

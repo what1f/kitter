@@ -42,6 +42,7 @@ type SkillOriginType string
 
 const (
 	OriginBuiltin           SkillOriginType = "builtin"
+	OriginPlugin            SkillOriginType = "plugin"
 	OriginNpx               SkillOriginType = "npx"
 	OriginClaudeMarketplace SkillOriginType = "claude_marketplace"
 	OriginGit               SkillOriginType = "git"
@@ -51,15 +52,20 @@ const (
 
 // SkillOrigin matches the tagged enum persisted in registry.json.
 type SkillOrigin struct {
-	Type        SkillOriginType  `json:"type"`
-	Repository  string           `json:"repository,omitempty"`
-	Skill       string           `json:"skill,omitempty"`
-	Plugin      string           `json:"plugin,omitempty"`
-	Subdir      *string          `json:"subdir,omitempty"`
-	Path        string           `json:"path,omitempty"`
-	SourceRoot  string           `json:"source_root,omitempty"`
-	InstallMode LocalInstallMode `json:"install_mode,omitempty"`
-	SourceHash  string           `json:"source_hash,omitempty"`
+	Type        SkillOriginType   `json:"type"`
+	SourceID    string            `json:"source_id,omitempty"`
+	Locator     string            `json:"locator,omitempty"`
+	Revision    string            `json:"revision,omitempty"`
+	WebURL      string            `json:"web_url,omitempty"`
+	Meta        map[string]string `json:"meta,omitempty"`
+	Repository  string            `json:"repository,omitempty"`
+	Skill       string            `json:"skill,omitempty"`
+	Plugin      string            `json:"plugin,omitempty"`
+	Subdir      *string           `json:"subdir,omitempty"`
+	Path        string            `json:"path,omitempty"`
+	SourceRoot  string            `json:"source_root,omitempty"`
+	InstallMode LocalInstallMode  `json:"install_mode,omitempty"`
+	SourceHash  string            `json:"source_hash,omitempty"`
 }
 
 func (o SkillOrigin) IsBuiltin() bool { return o.Type == OriginBuiltin }
@@ -68,6 +74,8 @@ func (o SkillOrigin) Source() SkillSource {
 	switch o.Type {
 	case OriginBuiltin:
 		return SkillSource{Type: OriginBuiltin}
+	case OriginPlugin:
+		return SkillSource{Type: OriginPlugin, SourceID: o.SourceID, Locator: o.Locator, WebURLValue: o.WebURL}
 	case OriginNpx:
 		return SkillSource{Type: OriginNpx, Repository: o.Repository}
 	case OriginClaudeMarketplace:
@@ -91,17 +99,22 @@ func (o SkillOrigin) IdentityKey(name string) string {
 
 // SkillSource matches the tagged enum persisted in registry.json sources.
 type SkillSource struct {
-	Type       SkillOriginType `json:"type"`
-	Repository string          `json:"repository,omitempty"`
-	Plugin     string          `json:"plugin,omitempty"`
-	Subdir     *string         `json:"subdir,omitempty"`
-	Path       string          `json:"path,omitempty"`
+	Type        SkillOriginType `json:"type"`
+	SourceID    string          `json:"source_id,omitempty"`
+	Locator     string          `json:"locator,omitempty"`
+	WebURLValue string          `json:"web_url,omitempty"`
+	Repository  string          `json:"repository,omitempty"`
+	Plugin      string          `json:"plugin,omitempty"`
+	Subdir      *string         `json:"subdir,omitempty"`
+	Path        string          `json:"path,omitempty"`
 }
 
 func (s SkillSource) Key() string {
 	switch s.Type {
 	case OriginBuiltin:
 		return "builtin"
+	case OriginPlugin:
+		return "plugin:" + s.SourceID + ":" + s.Locator
 	case OriginNpx:
 		return "npx:" + s.Repository
 	case OriginClaudeMarketplace:
@@ -120,6 +133,9 @@ func (s SkillSource) Key() string {
 }
 
 func (s SkillSource) WebURL() string {
+	if s.Type == OriginPlugin {
+		return s.WebURLValue
+	}
 	if s.Type != OriginNpx && s.Type != OriginGit {
 		return ""
 	}
@@ -130,6 +146,11 @@ func (s SkillSource) DefaultLabel() string {
 	switch s.Type {
 	case OriginBuiltin:
 		return "Kitter"
+	case OriginPlugin:
+		if s.Locator != "" {
+			return s.Locator
+		}
+		return s.SourceID
 	case OriginNpx:
 		if strings.Contains(s.Repository, "vercel-labs/skills") {
 			return "Vercel Skills"

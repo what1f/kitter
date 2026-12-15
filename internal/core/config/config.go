@@ -261,6 +261,7 @@ func normalizeLoadedConfig(cfg *domain.AppConfig, defaultLib string) {
 	if cfg.ThemeStyle == "" {
 		cfg.ThemeStyle = domain.DefaultThemeStyle
 	}
+	cfg.DefaultInstallMode = domain.NormalizeInstallMode(cfg.DefaultInstallMode)
 	if cfg.LibraryDir == "" {
 		cfg.LibraryDir = defaultLib
 	}

@@ -8,8 +8,8 @@ import (
 
 	"github.com/what1f/kitter/internal/core/config"
 	"github.com/what1f/kitter/internal/core/source"
-	"github.com/what1f/kitter/internal/core/tags"
 	"github.com/what1f/kitter/internal/core/updater"
+	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
 )
 
@@ -29,30 +29,17 @@ func (a *appCtx) cmdCheck(args []string) error {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(pos, " "))
 	}
 
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	available, err := source.CheckUpdates(a.ctx, lib, nil)
+	available, err := svc.CheckSkillUpdates(a.ctx, nil)
 	if err != nil {
 		return err
 	}
 	if jsonOut {
-		summaries, err := lib.ListSummaries(a.ctx)
-		if err != nil {
-			return err
-		}
-		tagStore, err := tags.Load(a.dataDir)
-		if err != nil {
-			return err
-		}
-		items := make([]skillOutput, 0, len(summaries))
-		for _, s := range summaries {
-			items = append(items, buildSkillOutput(lib, tagStore.Skills, s))
-		}
 		return a.writeJSON(map[string]any{
-			"updates_available": available,
-			"skills":            items,
+			"updates": available,
 		})
 	}
 	fmt.Fprintln(a.stdout, i18n.TN("cli.update_count", available))
@@ -60,67 +47,96 @@ func (a *appCtx) cmdCheck(args []string) error {
 }
 
 func (a *appCtx) cmdUpdate(args []string) error {
-	var all bool
+	var all, force bool
 	jsonOut := a.jsonOut
 	p := newArgParser()
 	p.boolFlag("all", "", &all)
+	p.boolFlag("force", "", &force)
 	p.boolFlag("json", "", &jsonOut)
 	pos, err := p.parse(args)
 	if errors.Is(err, errHelpRequested) {
-		fmt.Fprintln(a.stdout, "Usage: kitter update (<skill>... | --all) [--json]")
+		fmt.Fprintln(a.stdout, "Usage: kitter update (<skill>... | --all) [--force] [--json]")
 		return errHelpRequested
 	}
 	if err != nil {
 		return err
 	}
 	if all && len(pos) > 0 {
-		return fmt.Errorf("cannot combine --all with explicit skill names")
+		return fmt.Errorf("cannot combine --all with explicit skill names: %w", domain.ErrInvalidArgument)
 	}
 	if !all && len(pos) == 0 {
-		return fmt.Errorf("usage: kitter update (<skill>... | --all)")
+		return fmt.Errorf("usage: kitter update (<skill>... | --all) [--force]: %w", domain.ErrInvalidArgument)
 	}
 
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
 
-	var storageNames []string
+	var selectors []string
 	if all {
-		summaries, err := lib.ListSummaries(a.ctx)
+		lib := svc.Library()
+		summaries, err := svc.ListSkills(a.ctx, "")
 		if err != nil {
 			return err
 		}
+		pluginUpdatable := make(map[string]bool)
+		for _, src := range svc.ListSources() {
+			if src.Enabled && src.SupportsUpdate {
+				pluginUpdatable[src.ID] = true
+			}
+		}
 		for _, s := range summaries {
-			if source.CanUpdate(lib, s.Record) {
-				storageNames = append(storageNames, s.Record.EffectiveStorageName())
+			isPlugin := s.Record.Origin.Type == domain.OriginPlugin && pluginUpdatable[s.Record.Origin.SourceID]
+			if isPlugin || source.CanUpdate(lib, s.Record) {
+				selectors = append(selectors, "id:"+s.Record.EffectiveStorageName())
 			}
 		}
 	} else {
-		skills, err := resolveSkills(a.ctx, lib, pos)
-		if err != nil {
-			return err
+		selectors = pos
+	}
+
+	updated := 0
+	var failures []string
+	var modSkill string
+	var modPaths []string
+
+	for _, sel := range selectors {
+		if err := svc.UpdateSkill(a.ctx, sel, force); err != nil {
+			var lmErr *domain.LocalModConflictError
+			if errors.As(err, &lmErr) {
+				if modSkill == "" {
+					modSkill = lmErr.SkillName
+				}
+				modPaths = append(modPaths, lmErr.Paths...)
+				continue
+			}
+			if len(selectors) == 1 {
+				return err
+			}
+			failures = append(failures, fmt.Sprintf("%s: %s", sel, err.Error()))
+			continue
 		}
-		for _, s := range skills {
-			storageNames = append(storageNames, s.Record.EffectiveStorageName())
+		updated++
+	}
+
+	if len(modPaths) > 0 {
+		return &domain.LocalModConflictError{
+			SkillName: modSkill,
+			Paths:     modPaths,
 		}
 	}
 
-	report, err := source.UpdateAll(a.ctx, lib, storageNames, nil)
-	if err != nil {
-		return err
-	}
-	failures := make([]string, 0, len(report.Failures))
-	for _, f := range report.Failures {
-		failures = append(failures, fmt.Sprintf("%s: %s", f.Name, f.Error))
+	if failures == nil {
+		failures = []string{}
 	}
 	if jsonOut {
 		return a.writeJSON(map[string]any{
-			"updated":  report.Updated,
+			"updated":  updated,
 			"failures": failures,
 		})
 	}
-	return finishBatch(a.stdout, a.stderr, "cli.updated_skills", report.Updated, failures)
+	return finishBatch(a.stdout, a.stderr, "cli.updated_skills", updated, failures)
 }
 
 func (a *appCtx) cmdSelfUpdate(args []string) error {

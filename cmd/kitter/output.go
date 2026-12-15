@@ -5,17 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/what1f/kitter/internal/core"
 	"github.com/what1f/kitter/internal/core/library"
-	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/core/tags"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/agent"
 	"github.com/what1f/kitter/internal/i18n"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 func (a *appCtx) writeJSON(v any) error {
@@ -54,7 +52,7 @@ func buildSkillOutput(lib *library.Library, tagSet *tags.TagSet, s domain.SkillS
 		}
 	}
 	return skillOutput{
-		ID:                  s.Record.EffectiveStorageName(),
+		ID:                  "id:" + s.Record.EffectiveStorageName(),
 		Name:                s.Record.Name,
 		Description:         s.DisplayDescription(),
 		OriginalDescription: s.OriginalDescription,
@@ -158,18 +156,11 @@ func canonicalProject(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("%s", i18n.T("errors.project_missing", "path", path))
 	}
-	abs, err := filepath.Abs(path)
+	resolved, err := core.CanonicalProjectDir(path)
 	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(abs)
-	if err != nil || !info.IsDir() {
 		return "", fmt.Errorf("%s", i18n.T("errors.project_missing", "path", path))
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved), nil
-	}
-	return filepath.Clean(abs), nil
+	return resolved, nil
 }
 
 func originName(kind agent.PluginOriginKind) string {
@@ -224,24 +215,123 @@ func finishBatch(stdout, stderr io.Writer, key string, succeeded int, failures [
 	))
 }
 
-// cliSkillLinker bridges preset.Store to internal/core/project installation primitives.
-type cliSkillLinker struct {
-	reg  *agent.Registry
-	home string
+// effectiveSkillOutput aligns CLI JSON output with the stable Kitter JSON schema.
+type effectiveSkillOutput struct {
+	ID          string              `json:"id"`
+	Name        string              `json:"name"`
+	Description string              `json:"description"`
+	WhenToUse   *string             `json:"when_to_use"`
+	Path        string              `json:"path"`
+	RootPath    *string             `json:"root_path"`
+	PromptPath  *string             `json:"prompt_path"`
+	Scope       domain.RootScope    `json:"scope"`
+	Visibility  string              `json:"visibility"`
+	Source      effectiveSourceJSON `json:"source"`
 }
 
-func (l *cliSkillLinker) InstallToProject(ctx context.Context, projectDir string, skill domain.SkillSummary, targets []domain.InstallTarget) error {
-	return project.InstallFromPath(ctx, l.reg, projectDir, skill.Path, skill.Record.Name, targets)
+type effectiveSourceJSON struct {
+	Type        string `json:"type"`
+	ID          string `json:"id,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
 }
 
-func (l *cliSkillLinker) RemoveFromProject(ctx context.Context, projectDir string, skill domain.SkillSummary, targets []domain.InstallTarget) error {
-	return project.UninstallFromPath(ctx, l.reg, projectDir, skill.Path, skill.Record.Name, targets)
+// agentEstimateOutput aligns CLI JSON output for `project --json` and `agents check --json`.
+type agentEstimateOutput struct {
+	Agent             domain.AgentID         `json:"agent"`
+	DiscoveredCount   int                    `json:"discovered_count"`
+	ModelVisibleCount int                    `json:"model_visible_count"`
+	ManualOnlyCount   int                    `json:"manual_only_count"`
+	ConditionalCount  int                    `json:"conditional_count"`
+	NameOnlyCount     int                    `json:"name_only_count"`
+	EstimatedTokens   int                    `json:"estimated_tokens"`
+	Skills            []effectiveSkillOutput `json:"skills"`
 }
 
-func (l *cliSkillLinker) HasSkill(ctx context.Context, projectDir string, skill domain.SkillSummary, target domain.InstallTarget) bool {
-	root, ok, err := project.ResolveTargetRoot(ctx, l.reg, projectDir, l.home, target)
-	if err != nil || !ok || root == "" {
-		return false
+func formatVisibilityJSON(v domain.SkillVisibility) string {
+	switch v {
+	case domain.VisibilityManualOnly:
+		return "manual_only"
+	case domain.VisibilityNameOnly:
+		return "name_only"
+	case domain.VisibilityConditional:
+		return "conditional"
+	default:
+		return "automatic"
 	}
-	return platform.SamePath(filepath.Join(root, skill.Record.Name), skill.Path)
+}
+
+func formatSourceJSON(src domain.SkillEntrySource, plugin *domain.PluginBadge) effectiveSourceJSON {
+	if src == domain.EntrySourcePlugin && plugin != nil {
+		return effectiveSourceJSON{
+			Type:        "plugin",
+			ID:          plugin.ID,
+			DisplayName: plugin.DisplayName,
+		}
+	}
+	if src == "" {
+		return effectiveSourceJSON{Type: "filesystem"}
+	}
+	return effectiveSourceJSON{Type: string(src)}
+}
+
+func toAgentEstimateOutputs(estimates []domain.AgentContextEstimate) []agentEstimateOutput {
+	out := make([]agentEstimateOutput, 0, len(estimates))
+	for _, est := range estimates {
+		skills := make([]effectiveSkillOutput, 0, len(est.Skills))
+		var modelVisible, manualOnly, conditional, nameOnly int
+		for _, sk := range est.Skills {
+			switch sk.Visibility {
+			case domain.VisibilityManualOnly:
+				manualOnly++
+			case domain.VisibilityConditional:
+				conditional++
+			case domain.VisibilityNameOnly:
+				nameOnly++
+				modelVisible++
+			default:
+				modelVisible++
+			}
+			var whenPtr *string
+			if sk.WhenToUse != "" {
+				v := sk.WhenToUse
+				whenPtr = &v
+			}
+			var promptPtr *string
+			if sk.PromptPath != "" {
+				v := sk.PromptPath
+				promptPtr = &v
+			}
+			var rootPtr *string
+			if sk.RootPath != "" {
+				v := sk.RootPath
+				rootPtr = &v
+			} else if sk.Dir != "" {
+				v := filepath.Dir(sk.Dir)
+				rootPtr = &v
+			}
+			skills = append(skills, effectiveSkillOutput{
+				ID:          sk.ID,
+				Name:        sk.Name,
+				Description: sk.Description,
+				WhenToUse:   whenPtr,
+				Path:        sk.File,
+				RootPath:    rootPtr,
+				PromptPath:  promptPtr,
+				Scope:       sk.Scope,
+				Visibility:  formatVisibilityJSON(sk.Visibility),
+				Source:      formatSourceJSON(sk.Source, sk.Plugin),
+			})
+		}
+		out = append(out, agentEstimateOutput{
+			Agent:             est.AgentID,
+			DiscoveredCount:   len(est.Skills),
+			ModelVisibleCount: modelVisible,
+			ManualOnlyCount:   manualOnly,
+			ConditionalCount:  conditional,
+			NameOnlyCount:     nameOnly,
+			EstimatedTokens:   est.EstimatedTokens,
+			Skills:            skills,
+		})
+	}
+	return out
 }

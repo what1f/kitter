@@ -7,10 +7,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/what1f/kitter/internal/core/adoption"
 	"github.com/what1f/kitter/internal/core/config"
-	"github.com/what1f/kitter/internal/core/effective"
-	"github.com/what1f/kitter/internal/core/preset"
 	"github.com/what1f/kitter/internal/core/updater"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/agent"
@@ -49,6 +46,7 @@ type SettingsStore struct {
 	Agents                *ui.Signal[[]AgentListItem]
 	AgentDiagnostics      *ui.Signal[[]domain.PluginDiagnostic]
 	AgentUpdating         *ui.Signal[bool]
+	DefaultInstallMode    *ui.Signal[domain.InstallMode]
 	DataDir               *ui.Signal[string]
 	LibraryDir            *ui.Signal[string]
 	LibraryFallbackActive *ui.Signal[string]
@@ -71,6 +69,7 @@ func newSettingsStore(root *Store) *SettingsStore {
 		Agents:                ui.NewSignalFunc[[]AgentListItem](nil, nil),
 		AgentDiagnostics:      ui.NewSignalFunc[[]domain.PluginDiagnostic](nil, nil),
 		AgentUpdating:         ui.NewSignal(false),
+		DefaultInstallMode:    ui.NewSignal(domain.NormalizeInstallMode(root.cfg.DefaultInstallMode)),
 		DataDir:               ui.NewSignal(root.dataDir),
 		LibraryDir:            ui.NewSignal(""),
 		LibraryFallbackActive: ui.NewSignal(""),
@@ -131,6 +130,7 @@ func (s *SettingsStore) Refresh() error {
 	s.root.Post(func() {
 		s.Agents.Set(items)
 		s.AgentDiagnostics.Set(diags)
+		s.DefaultInstallMode.Set(domain.NormalizeInstallMode(cfg.DefaultInstallMode))
 		s.DataDir.Set(dataDir)
 		s.LibraryDir.Set(libDir)
 		s.LibraryFallbackActive.Set(cfg.LibraryFallbackActive)
@@ -140,40 +140,18 @@ func (s *SettingsStore) Refresh() error {
 	return nil
 }
 
-// ReloadAgents reloads all built-in and user agent plugins and rebinds dependent services.
+// ReloadAgents reloads all built-in and user agent plugins via core.Service.
 func (s *SettingsStore) ReloadAgents() <-chan error {
 	return s.runMutation(func() error {
-		return s.reloadAgentsLocked(context.Background())
+		if err := s.root.svc.ReloadAgents(context.Background()); err != nil {
+			return err
+		}
+		return s.refreshAfterAgentReload()
 	})
 }
 
-func (s *SettingsStore) reloadAgentsLocked(ctx context.Context) error {
-	s.root.mu.RLock()
-	dataDir := s.root.dataDir
-	homeDir := s.root.homeDir
-	s.root.mu.RUnlock()
-
-	reg, err := agent.Load(ctx, dataDir)
-	if err != nil {
-		return err
-	}
-	presetStore, err := preset.Open(dataDir, reg, s.root.linker)
-	if err != nil {
-		return err
-	}
-	presetStore.WithHomeDir(homeDir)
-
-	s.root.mu.Lock()
-	s.root.agents = reg
-	if s.root.lib != nil {
-		s.root.lib.SetAgentRegistry(reg)
-	}
-	s.root.linker.Bind(reg, s.root.lib, homeDir)
-	s.root.presets = presetStore
-	s.root.effective = effective.New(reg)
-	s.root.adoption = adoption.NewScanner(reg)
-	s.root.mu.Unlock()
-
+func (s *SettingsStore) refreshAfterAgentReload() error {
+	s.root.syncFromCore()
 	if err := s.Refresh(); err != nil {
 		return err
 	}
@@ -187,87 +165,47 @@ func (s *SettingsStore) reloadAgentsLocked(ctx context.Context) error {
 // When ids is empty, all addable (ready or override) candidates are installed.
 func (s *SettingsStore) AddAgent(sourceInput string, ids []string) <-chan error {
 	return s.runAgentOp(func() error {
-		ctx := context.Background()
-		parsed, err := agent.ParseSource(sourceInput)
+		added, _, err := s.root.svc.AddAgents(context.Background(), sourceInput, ids)
 		if err != nil {
 			return err
 		}
-
-		s.root.mu.RLock()
-		dataDir := s.root.dataDir
-		exec := s.root.agents.Executor()
-		s.root.mu.RUnlock()
-
-		fetched, err := agent.Fetch(ctx, exec, dataDir, parsed)
-		if err != nil {
-			return err
-		}
-		defer fetched.Close()
-
-		targetIDs := append([]string(nil), ids...)
-		if len(targetIDs) == 0 {
-			for _, c := range fetched.Candidates {
-				if c.Status == agent.CandidateReady || c.Status == agent.CandidateOverride {
-					targetIDs = append(targetIDs, c.ID)
-				}
-			}
-		}
-		if len(targetIDs) == 0 {
+		if len(added) == 0 {
 			return fmt.Errorf("no addable agent plugins found in %s: %w", sourceInput, domain.ErrInvalidPlugin)
 		}
-		if err := agent.Add(dataDir, fetched, targetIDs); err != nil {
-			return err
-		}
-		return s.reloadAgentsLocked(ctx)
+		return s.refreshAfterAgentReload()
 	})
 }
 
 // RemoveAgent deletes a managed user agent plugin and reloads the registry.
 func (s *SettingsStore) RemoveAgent(id string) <-chan error {
 	return s.runAgentOp(func() error {
-		ctx := context.Background()
-		s.root.mu.RLock()
-		dataDir := s.root.dataDir
-		s.root.mu.RUnlock()
-
-		if err := agent.Remove(dataDir, id); err != nil {
+		if err := s.root.svc.RemoveAgent(context.Background(), id); err != nil {
 			return err
 		}
 		s.mu.Lock()
 		delete(s.agentUpdates, id)
 		s.mu.Unlock()
-		return s.reloadAgentsLocked(ctx)
+		return s.refreshAfterAgentReload()
 	})
 }
 
 // UpdateAgent refreshes a managed user agent plugin from its recorded source.
 func (s *SettingsStore) UpdateAgent(id string) <-chan error {
 	return s.runAgentOp(func() error {
-		ctx := context.Background()
-		s.root.mu.RLock()
-		dataDir := s.root.dataDir
-		exec := s.root.agents.Executor()
-		s.root.mu.RUnlock()
-
-		if _, err := agent.Refresh(ctx, exec, dataDir, id); err != nil {
+		if _, err := s.root.svc.UpdateAgent(context.Background(), id); err != nil {
 			return err
 		}
 		s.mu.Lock()
 		delete(s.agentUpdates, id)
 		s.mu.Unlock()
-		return s.reloadAgentsLocked(ctx)
+		return s.refreshAfterAgentReload()
 	})
 }
 
 // CheckAgentUpdates checks remote GitHub heads for managed user agent plugins.
 func (s *SettingsStore) CheckAgentUpdates() <-chan error {
 	return s.runAgentOp(func() error {
-		ctx := context.Background()
-		s.root.mu.RLock()
-		dataDir := s.root.dataDir
-		s.root.mu.RUnlock()
-
-		res, err := agent.CheckUpdates(ctx, dataDir)
+		res, err := s.root.svc.CheckAgentUpdates(context.Background())
 		if err != nil {
 			return err
 		}
@@ -285,33 +223,34 @@ func (s *SettingsStore) CheckAgentUpdates() <-chan error {
 // ToggleAgent enables or disables an agent plugin by ID and reloads the registry.
 func (s *SettingsStore) ToggleAgent(id string, enabled bool) <-chan error {
 	return s.runMutation(func() error {
-		ctx := context.Background()
-		s.root.mu.RLock()
-		dataDir := s.root.dataDir
-		exec := s.root.agents.Executor()
-		s.root.mu.RUnlock()
-
-		if err := agent.SetEnabled(ctx, exec, dataDir, id, enabled); err != nil {
+		if err := s.root.svc.SetAgentEnabled(context.Background(), id, enabled); err != nil {
 			return err
 		}
-		return s.reloadAgentsLocked(ctx)
+		return s.refreshAfterAgentReload()
 	})
 }
 
 // MoveAgent reorders agent id immediately before or after targetID.
 func (s *SettingsStore) MoveAgent(id, targetID string, after bool) <-chan error {
 	return s.runMutation(func() error {
-		ctx := context.Background()
-		s.root.mu.RLock()
-		dataDir := s.root.dataDir
-		exec := s.root.agents.Executor()
-		s.root.mu.RUnlock()
-
-		if err := agent.Move(ctx, exec, dataDir, id, targetID, after); err != nil {
+		if err := s.root.svc.MoveAgent(context.Background(), id, targetID, after); err != nil {
 			return err
 		}
-		return s.reloadAgentsLocked(ctx)
+		return s.refreshAfterAgentReload()
 	})
+}
+
+// SetDefaultInstallMode updates and persists the default skill deployment mode (symlink or copy).
+func (s *SettingsStore) SetDefaultInstallMode(mode domain.InstallMode) error {
+	normalized := domain.NormalizeInstallMode(mode)
+	if err := s.root.svc.SetDefaultInstallMode(normalized); err != nil {
+		return err
+	}
+	s.root.syncFromCore()
+	s.root.Post(func() {
+		s.DefaultInstallMode.Set(normalized)
+	})
+	return nil
 }
 
 // SelectThemeMode changes and persists the light/dark/system theme mode.
@@ -349,14 +288,10 @@ func (s *SettingsStore) OpenThemesDir() (string, error) {
 
 // InspectDataDir validates target and reports whether moving will migrate or switch data.
 func (s *SettingsStore) InspectDataDir(target string) (config.DataFolder, error) {
-	s.root.mu.RLock()
-	current := s.root.dataDir
-	defaultDir := s.root.defaultDataDir
-	s.root.mu.RUnlock()
-	return config.InspectLocationIn(current, defaultDir, target)
+	return s.root.svc.InspectDataDir(target)
 }
 
-// MoveDataDir migrates or switches the Kitter data directory to target and reloads Store.
+// MoveDataDir migrates or switches the Kitter data directory to target via core.Service and reloads Store.
 func (s *SettingsStore) MoveDataDir(target string) <-chan error {
 	return s.root.runAsync(func() error {
 		s.root.Post(func() {
@@ -365,19 +300,12 @@ func (s *SettingsStore) MoveDataDir(target string) <-chan error {
 		})
 		defer s.root.Post(func() { s.MovingDataDir.Set(false) })
 
-		ctx := context.Background()
-		s.root.mu.RLock()
-		reg := s.root.agents
-		current := s.root.dataDir
-		defaultDir := s.root.defaultDataDir
-		s.root.mu.RUnlock()
-
-		_, _, err := config.ChangeLocationIn(ctx, reg, current, defaultDir, target)
-		if err != nil {
+		if _, _, err := s.root.svc.MoveDataDir(context.Background(), target); err != nil {
 			s.reportError(err)
 			return err
 		}
-		if err := s.root.reloadForDataDir(ctx, target); err != nil {
+		s.root.syncFromCore()
+		if err := s.root.RefreshAll(); err != nil {
 			s.reportError(err)
 			return err
 		}

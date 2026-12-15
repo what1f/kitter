@@ -35,6 +35,7 @@ func Page(store *app.Store) ui.Element {
 
 			addSkillDialog(store, state)
 			installSkillDialog(store, state)
+			copyConflictDialog(store, state)
 			organizeDialogs(store, state)
 		})
 	})
@@ -114,26 +115,24 @@ func skillsListPane(store *app.Store, state *pageState) {
 	kit.ColumnPane(func() {
 		kit.PaneHeaderWithCount(i18n.T("common.skills"), countMemo, func() {
 			kit.EllipsisButton(i18n.T("common.skills"), func(closeMenu func()) {
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					kit.MenuAction(i18n.T("common.check_updates"), ds.IconRotateCW, false, func() {
+				kit.MenuAction(i18n.T("common.check_updates"), ds.IconRotateCW, false, func() {
+					closeMenu()
+					triggerCheckUpdates()
+				})
+				ui.Show(hasUpdates, func() {
+					kit.MenuAction(i18n.T("updates.update_all"), ds.IconDownload, false, func() {
 						closeMenu()
-						triggerCheckUpdates()
+						triggerUpdateAll()
 					})
-					ui.Show(hasUpdates, func() {
-						kit.MenuAction(i18n.T("updates.update_all"), ds.IconDownload, false, func() {
-							closeMenu()
-							triggerUpdateAll()
-						})
-					})
-					kit.Divider()
-					kit.MenuAction(i18n.T("common.manage_groups"), ds.IconFolder, false, func() {
-						closeMenu()
-						state.groupsOpen.Set(true)
-					})
-					kit.MenuAction(i18n.T("common.manage_tags"), ds.IconHash, false, func() {
-						closeMenu()
-						state.tagsOpen.Set(true)
-					})
+				})
+				kit.MenuSeparator()
+				kit.MenuAction(i18n.T("common.manage_groups"), ds.IconFolder, false, func() {
+					closeMenu()
+					state.groupsOpen.Set(true)
+				})
+				kit.MenuAction(i18n.T("common.manage_tags"), ds.IconHash, false, func() {
+					closeMenu()
+					state.tagsOpen.Set(true)
 				})
 			})
 			kit.IconButton(
@@ -149,7 +148,7 @@ func skillsListPane(store *app.Store, state *pageState) {
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Gap(6),
-			s.Padding(10, 12, 8, 12),
+			s.Padding(8, 12),
 			s.NoShrink(true),
 		).Children(func() {
 			kit.SearchField(
@@ -192,7 +191,7 @@ func skillsListPane(store *app.Store, state *pageState) {
 						}
 						skillListRow(store, state, item.skill, item.indented)
 					},
-				).EstimatedRowHeight(50).Style(s.Padding(2, 8, 10, 8))
+				).EstimatedRowHeight(50).Style(s.Padding(0, 8, 8, 8))
 			},
 			func() {
 				ui.Show(

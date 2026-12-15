@@ -51,6 +51,11 @@ type pageState struct {
 	assignTagsOpen    *ui.Signal[bool]
 	assignTagsStorage *ui.Signal[string]
 	assignTagsName    *ui.Signal[string]
+
+	copyConflictOpen  *ui.Signal[bool]
+	copyConflictSkill *ui.Signal[string]
+	copyConflictPaths *ui.Signal[[]string]
+	copyConflictRetry func() <-chan error
 }
 
 func newPageState() *pageState {
@@ -90,6 +95,9 @@ func newPageState() *pageState {
 		assignTagsOpen:        ui.NewSignal(false),
 		assignTagsStorage:     ui.NewSignal(""),
 		assignTagsName:        ui.NewSignal(""),
+		copyConflictOpen:      ui.NewSignal(false),
+		copyConflictSkill:     ui.NewSignal(""),
+		copyConflictPaths:     ui.NewSignalFunc[[]string](nil, nil),
 	}
 }
 
@@ -121,6 +129,13 @@ func (st *pageState) openAssignTags(storage, name string) {
 	st.assignTagsStorage.Set(storage)
 	st.assignTagsName.Set(name)
 	st.assignTagsOpen.Set(true)
+}
+
+func (st *pageState) openCopyConflict(skill string, paths []string, onForce func() <-chan error) {
+	st.copyConflictSkill.Set(skill)
+	st.copyConflictPaths.Set(append([]string(nil), paths...))
+	st.copyConflictRetry = onForce
+	st.copyConflictOpen.Set(true)
 }
 
 func (st *pageState) openRenameGroup(g domain.SkillGroup) {

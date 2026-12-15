@@ -42,7 +42,7 @@ func ListRow(opts ListRowOptions) ui.Element {
 		s.Width(s.Fill),
 		s.Align(s.Center),
 		s.Gap(8),
-		s.Padding(4, 10),
+		s.Padding(4, 8),
 		ds.TransitionHover(),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.FocusVisible(s.BorderWidth(1), s.BorderColor(s.Palette.Focus)),
@@ -109,34 +109,21 @@ func ListRow(opts ListRowOptions) ui.Element {
 }
 
 // DropLine renders a 2px accent insertion guide line for drag-and-drop reordering.
+// It collapses to 0px height when hidden so lists never accumulate ghost vertical gaps.
 func DropLine[V s.BoolValue](visible V) ui.Element {
 	skin := ActiveSkin()
-	return ui.Row().BaseStyle(
-		s.Direction(s.Horizontal),
+	return ui.Box().BaseStyle(
 		s.Width(s.Fill),
-		s.Height(6),
-		s.Align(s.Center),
+		s.Height(0),
 		s.NoShrink(true),
+		s.Overflow(s.Clip),
 		s.Opacity(0),
+		s.Background(s.Palette.Accent),
 		ds.TransitionHover(),
 	).Style(
-		s.When(visible, s.Opacity(1)),
-	).IgnoreInput(true).Children(func() {
-		ui.Box().BaseStyle(
-			s.Width(6),
-			s.Height(6),
-			s.NoShrink(true),
-			s.Background(s.Palette.Accent),
-		).Style(
-			s.Radius(func() float32 { return resolveSkin(skin.Get()).Shape.RadiusPill }),
-		)
-		ui.Box().BaseStyle(
-			s.Grow(1),
-			s.Height(2),
-			s.Background(s.Palette.Accent),
-			s.Radius(1),
-		)
-	})
+		s.Radius(func() float32 { return resolveSkin(skin.Get()).Shape.RadiusPill }),
+		s.When(visible, s.Height(2), s.Opacity(1)),
+	).IgnoreInput(true)
 }
 
 // FileTreeRowOptions configures a FileTreeRow for skill/project file browsers.

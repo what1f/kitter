@@ -6,13 +6,16 @@ import (
 )
 
 var (
-	ErrNotFound         = errors.New("not found")
-	ErrAlreadyExists    = errors.New("already exists")
-	ErrInvalidArgument  = errors.New("invalid argument")
-	ErrInvalidPlugin    = errors.New("invalid agent plugin")
-	ErrInvalidTheme     = errors.New("invalid theme")
-	ErrPresetConflict   = errors.New("preset file conflict")
-	ErrCanceled         = errors.New("operation canceled")
+	ErrNotFound          = errors.New("not found")
+	ErrAlreadyExists     = errors.New("already exists")
+	ErrInvalidArgument   = errors.New("invalid argument")
+	ErrInvalidPlugin     = errors.New("invalid agent plugin")
+	ErrInvalidTheme      = errors.New("invalid theme")
+	ErrPresetConflict    = errors.New("preset file conflict")
+	ErrTargetConflict    = errors.New("target conflict")
+	ErrLocalModification = errors.New("local modification detected")
+	ErrSyncConflict      = errors.New("sync conflict")
+	ErrCanceled          = errors.New("operation canceled")
 )
 
 // FileConflictError reports unresolved modified preset files during sync.

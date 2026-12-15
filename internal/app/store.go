@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/what1f/kitter/internal/core"
 	"github.com/what1f/kitter/internal/core/adoption"
 	"github.com/what1f/kitter/internal/core/effective"
 	"github.com/what1f/kitter/internal/core/library"
@@ -15,7 +16,6 @@ import (
 	"github.com/what1f/kitter/internal/core/updater"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/agent"
-	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/platform"
 )
 
@@ -113,9 +113,12 @@ type Store struct {
 	Presets  *PresetsStore
 	Adoption *AdoptionStore
 	Settings *SettingsStore
+	Sources  *SourcesStore
+	Sync     *SyncStore
 
-	// Core services protected by mu.
+	// Unified core service and cached references protected by mu.
 	mu             sync.RWMutex
+	svc            *core.Service
 	dataDir        string
 	defaultDataDir string
 	homeDir        string
@@ -129,7 +132,6 @@ type Store struct {
 	updater        *updater.Client
 	currentVersion string
 	dirOpener      func(string) error
-	linker         *SkillLinker
 
 	// UI thread dispatch and background task lifecycle.
 	postMu     sync.Mutex
@@ -194,6 +196,17 @@ func Open(dataDir string, opts ...OpenOption) (*Store, error) {
 		dirOpener = openDirOS
 	}
 
+	svc, err := core.Open(
+		dataDir,
+		core.WithHomeDir(homeDir),
+		core.WithDefaultDataDir(defaultDataDir),
+		core.WithCurrentVersion(cfgOpts.currentVersion),
+		core.WithUpdaterClient(updaterClient),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	s := &Store{
 		ActivePage:     ui.NewSignal(PageSkills),
 		ThemeMode:      ui.NewSignal(domain.ThemeModeSystem),
@@ -205,6 +218,7 @@ func Open(dataDir string, opts ...OpenOption) (*Store, error) {
 		Busy:           ui.NewSignal(false),
 		ToastEvent:     ui.NewSignalFunc[*ToastMessage](nil, nil),
 		DataDir:        ui.NewSignal(dataDir),
+		svc:            svc,
 		dataDir:        dataDir,
 		defaultDataDir: defaultDataDir,
 		homeDir:        homeDir,
@@ -213,56 +227,46 @@ func Open(dataDir string, opts ...OpenOption) (*Store, error) {
 		dirOpener:      dirOpener,
 		dispatcher:     cfgOpts.dispatcher,
 	}
-	s.linker = NewSkillLinker(s)
+	s.syncFromCore()
 
 	s.Skills = newSkillsStore(s)
 	s.Projects = newProjectsStore(s)
 	s.Presets = newPresetsStore(s)
 	s.Adoption = newAdoptionStore(s)
 	s.Settings = newSettingsStore(s)
+	s.Sources = newSourcesStore(s)
+	s.Sync = newSyncStore(s)
 
-	if err := s.loadServices(context.Background(), dataDir); err != nil {
-		return nil, err
-	}
 	if err := s.RefreshAll(); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-// loadServices initializes or reloads all core services for dataDir.
-func (s *Store) loadServices(ctx context.Context, dataDir string) error {
-	reg, err := agent.Load(ctx, dataDir)
-	if err != nil {
-		return err
-	}
-	lib, err := library.OpenWithAgents(dataDir, reg)
-	if err != nil {
-		return err
-	}
-	tagStore, err := tags.Load(dataDir)
-	if err != nil {
-		return err
-	}
-	s.linker.Bind(reg, lib, s.homeDir)
-	presetStore, err := preset.Open(dataDir, reg, s.linker)
-	if err != nil {
-		return err
-	}
-	presetStore.WithHomeDir(s.homeDir)
+// Core returns the unified core Service backing this GUI Store.
+func (s *Store) Core() *core.Service {
+	return s.svc
+}
 
+func (s *Store) syncFromCore() {
 	s.mu.Lock()
-	s.dataDir = dataDir
-	s.cfg = lib.Config
-	s.agents = reg
-	s.lib = lib
-	s.tags = tagStore
-	s.presets = presetStore
-	s.effective = effective.New(reg)
-	s.adoption = adoption.NewScanner(reg)
+	s.dataDir = s.svc.DataDir()
+	s.cfg = s.svc.Config()
+	s.agents = s.svc.AgentRegistry()
+	s.lib = s.svc.Library()
+	s.tags = s.svc.TagStore()
+	s.presets = s.svc.PresetStore()
+	s.effective = s.svc.EffectiveEngine()
+	s.adoption = s.svc.AdoptionScanner()
 	s.mu.Unlock()
+}
 
-	i18n.SetLanguage(lib.Config.Language)
+// loadServices reloads the unified core Service for dataDir.
+func (s *Store) loadServices(ctx context.Context, dataDir string) error {
+	if err := s.svc.ReloadForDataDir(ctx, dataDir); err != nil {
+		return err
+	}
+	s.syncFromCore()
 	return nil
 }
 

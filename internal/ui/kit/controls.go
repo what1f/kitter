@@ -128,14 +128,15 @@ func SelectNamed[V ui.ListValue[string]](selected *ui.Signal[string], options V,
 				sk := resolveSkin(skin.Get())
 				return s.Of(
 					s.MinHeight(sk.Size.ControlSM),
-					s.Radius(sk.Shape.RadiusSM),
+					s.Radius(ds.ConcentricRadius(sk.Shape.RadiusLG, 4)),
 					s.FontSize(sk.Text.Base),
 					s.TextColor(sk.Colors.Text),
+					s.Hover(s.Background(sk.Colors.Hover)),
 				)
 			})).Children(func() {
 				ui.Text(label).BaseStyle(s.Grow(1), s.SingleLine(true))
 				ui.Show(func() bool { return selected.Get() == v }, func() {
-					Icon(ds.IconCheck, 13).Style(s.TextColor(s.Palette.Accent))
+					Icon(ds.IconCheck, 14).Style(s.NoShrink(true), s.TextColor(s.Palette.Text))
 				})
 			})
 		}

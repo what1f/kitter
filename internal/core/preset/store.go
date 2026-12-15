@@ -120,7 +120,37 @@ func (s *Store) isHome(project string) bool {
 	return projectKey(home) == projectKey(project)
 }
 
+func (s *Store) normalizeForSave() {
+	if s.doc.Presets == nil {
+		s.doc.Presets = []domain.Preset{}
+	}
+	for i := range s.doc.Presets {
+		if s.doc.Presets[i].Skills == nil {
+			s.doc.Presets[i].Skills = []string{}
+		}
+	}
+	if s.doc.Installations == nil {
+		s.doc.Installations = []persistedInstallation{}
+	}
+	for i := range s.doc.Installations {
+		inst := &s.doc.Installations[i]
+		if inst.Targets == nil {
+			inst.Targets = []domain.InstallTarget{}
+		}
+		if inst.Owned == nil {
+			inst.Owned = []domain.OwnedLink{}
+		}
+		if inst.Files == nil {
+			inst.Files = []domain.OwnedFile{}
+		}
+		if inst.CreatedDirs == nil {
+			inst.CreatedDirs = []string{}
+		}
+	}
+}
+
 func (s *Store) save() error {
+	s.normalizeForSave()
 	return platform.SaveJSON(filepath.Join(s.dataDir, presetsFileName), s.doc)
 }
 

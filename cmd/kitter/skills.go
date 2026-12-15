@@ -29,36 +29,23 @@ func (a *appCtx) cmdList(args []string) error {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(pos, " "))
 	}
 
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	summaries, err := lib.ListSummaries(a.ctx)
+	summaries, err := svc.ListSkills(a.ctx, tagFilter)
 	if err != nil {
 		return err
 	}
-	tagStore, err := tags.Load(a.dataDir)
-	if err != nil {
-		return err
-	}
-
-	if strings.TrimSpace(tagFilter) != "" {
-		tid, err := resolveTag(tagStore.Skills, tagFilter)
-		if err != nil {
-			return err
-		}
-		filtered := make([]domain.SkillSummary, 0, len(summaries))
-		for _, s := range summaries {
-			if tagStore.Skills.MatchesFilter(s.Record.EffectiveStorageName(), tid) {
-				filtered = append(filtered, s)
-			}
-		}
-		summaries = filtered
-	}
+	lib := svc.Library()
+	tagStore := svc.TagStore()
 
 	items := make([]skillOutput, 0, len(summaries))
+	nameCounts := make(map[string]int, len(summaries))
 	for _, s := range summaries {
-		items = append(items, buildSkillOutput(lib, tagStore.Skills, s))
+		item := buildSkillOutput(lib, tagStore.Skills, s)
+		items = append(items, item)
+		nameCounts[item.Name]++
 	}
 
 	if jsonOut {
@@ -71,13 +58,13 @@ func (a *appCtx) cmdList(args []string) error {
 	for _, item := range items {
 		group := ""
 		if item.Group != nil {
-			group = " [" + *item.Group + "]"
+			group = "  [" + *item.Group + "]"
 		}
-		flag := ""
-		if item.UpdateAvailable {
-			flag = " *"
+		disambig := ""
+		if nameCounts[item.Name] > 1 {
+			disambig = "  " + item.ID
 		}
-		fmt.Fprintf(a.stdout, "%-28s %s%s%s\n", item.Name, item.Description, group, flag)
+		fmt.Fprintf(a.stdout, "%-28s %s%s%s\n", item.Name, item.Description, group, disambig)
 	}
 	return nil
 }
@@ -193,51 +180,95 @@ func (a *appCtx) cmdRead(args []string) error {
 }
 
 func (a *appCtx) cmdRemove(args []string) error {
+	var dryRun bool
+	jsonOut := a.jsonOut
 	p := newArgParser()
+	p.boolFlag("dry-run", "", &dryRun)
+	p.boolFlag("json", "", &jsonOut)
 	pos, err := p.parse(args)
 	if errors.Is(err, errHelpRequested) {
-		fmt.Fprintln(a.stdout, "Usage: kitter remove <skill>...")
+		fmt.Fprintln(a.stdout, "Usage: kitter remove <skill>... [--dry-run] [--json]")
 		return errHelpRequested
 	}
 	if err != nil {
 		return err
 	}
 	if len(pos) == 0 {
-		return fmt.Errorf("usage: kitter remove <skill>...")
+		return fmt.Errorf("usage: kitter remove <skill>...: %w", domain.ErrInvalidArgument)
 	}
 
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	skills, err := resolveSkills(a.ctx, lib, pos)
-	if err != nil {
-		return err
-	}
-	presets, err := a.presetStore()
-	if err != nil {
-		return err
-	}
-	tagStore, err := tags.Load(a.dataDir)
-	if err != nil {
-		return err
-	}
-
-	extraProjects := presets.Projects()
-	removed := 0
-	var failures []string
-	for _, s := range skills {
-		storage := s.Record.EffectiveStorageName()
-		if err := lib.RemoveByStorage(a.ctx, storage, extraProjects...); err != nil {
-			failures = append(failures, fmt.Sprintf("%s: %v", s.Record.Name, err))
-			continue
+	if dryRun {
+		skills, err := svc.ResolveSkills(a.ctx, pos)
+		if err != nil {
+			return err
 		}
-		_ = presets.ForgetSkill(storage)
-		tagStore.Skills.RemoveItem(storage)
-		removed++
+		targetStorages := make(map[string]string, len(skills))
+		actions := make([]DryRunAction, 0, len(skills))
+		for _, sk := range skills {
+			if sk.Record.Origin.IsBuiltin() {
+				actions = append(actions, DryRunAction{
+					Op:     "skip",
+					Target: sk.Path,
+					Detail: sk.Record.Name + " (builtin protected)",
+				})
+				continue
+			}
+			storage := sk.Record.EffectiveStorageName()
+			targetStorages[storage] = sk.Record.Name
+			actions = append(actions, DryRunAction{
+				Op:     "remove",
+				Target: sk.Path,
+				Detail: sk.Record.Name,
+			})
+		}
+		roots := append([]string{svc.HomeDir()}, svc.RememberedProjects()...)
+		seenPath := make(map[string]bool)
+		for _, root := range roots {
+			if root == "" {
+				continue
+			}
+			installed, listErr := svc.ListInstalledSkills(a.ctx, root)
+			if listErr != nil {
+				continue
+			}
+			for _, ps := range installed {
+				for _, inst := range ps.Installations {
+					if !inst.Managed || seenPath[inst.Path] {
+						continue
+					}
+					if name, ok := targetStorages[inst.SkillStorage]; ok {
+						seenPath[inst.Path] = true
+						actions = append(actions, DryRunAction{
+							Op:     "unlink",
+							Target: inst.Path,
+							Detail: fmt.Sprintf("%s, target=%s", name, inst.Target),
+						})
+					}
+				}
+			}
+		}
+		return WriteDryRun(a.stdout, jsonOut, "remove", actions)
 	}
-	_ = tagStore.Save()
-	return finishBatch(a.stdout, a.stderr, "cli.removed_skills", removed, failures)
+
+	res, err := svc.RemoveSkills(a.ctx, pos)
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		failures := res.Failures
+		if failures == nil {
+			failures = []string{}
+		}
+		return a.writeJSON(map[string]any{
+			"removed":  res.Removed,
+			"failures": failures,
+		})
+	}
+	return finishBatch(a.stdout, a.stderr, "cli.removed_skills", res.Removed, res.Failures)
 }
 
 func (a *appCtx) cmdRename(args []string) error {
@@ -256,17 +287,17 @@ func (a *appCtx) cmdRename(args []string) error {
 		return fmt.Errorf("usage: kitter rename <skill> <new-name>")
 	}
 
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	rec, err := lib.Rename(pos[0], pos[1])
+	rec, err := svc.RenameSkill(pos[0], pos[1])
 	if err != nil {
 		return err
 	}
 	if jsonOut {
 		return a.writeJSON(map[string]any{
-			"id":   rec.EffectiveStorageName(),
+			"id":   "id:" + rec.EffectiveStorageName(),
 			"name": rec.Name,
 		})
 	}

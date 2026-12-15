@@ -75,7 +75,8 @@ func (e *Engine) Evaluate(ctx context.Context, opts EvalOptions) (*EvalResult, e
 		return nil, err
 	}
 
-	defs := e.selectAgents(resolvedOpts.AgentIDs)
+	isGlobal := buildHostContext(resolvedOpts).IsGlobal
+	defs := e.selectAgents(resolvedOpts.AgentIDs, isGlobal)
 	res := &EvalResult{
 		Estimates:        make([]domain.AgentContextEstimate, 0, len(defs)),
 		RenderedCatalogs: make(map[domain.AgentID]string, len(defs)),
@@ -252,21 +253,33 @@ func (e *Engine) EvaluateAgent(
 	return baseEst, cat.Text, nil
 }
 
-func (e *Engine) selectAgents(agentIDs []string) []*agent.AgentDef {
+func (e *Engine) selectAgents(agentIDs []string, isGlobal bool) []*agent.AgentDef {
+	var raw []*agent.AgentDef
 	if len(agentIDs) == 0 {
-		return e.registry.Agents()
+		raw = e.registry.Agents()
+	} else {
+		raw = make([]*agent.AgentDef, 0, len(agentIDs))
+		seen := make(map[domain.AgentID]bool, len(agentIDs))
+		for _, idStr := range agentIDs {
+			id, ok := e.registry.Resolve(idStr)
+			if !ok || seen[id] {
+				continue
+			}
+			if def, exists := e.registry.Agent(string(id)); exists {
+				seen[id] = true
+				raw = append(raw, def)
+			}
+		}
 	}
-	defs := make([]*agent.AgentDef, 0, len(agentIDs))
-	seen := make(map[domain.AgentID]bool, len(agentIDs))
-	for _, raw := range agentIDs {
-		id, ok := e.registry.Resolve(raw)
-		if !ok || seen[id] {
+	if isGlobal {
+		return raw
+	}
+	defs := make([]*agent.AgentDef, 0, len(raw))
+	for _, def := range raw {
+		if def != nil && def.Spec != nil && def.Spec.GlobalOnly {
 			continue
 		}
-		if def, exists := e.registry.Agent(string(id)); exists {
-			seen[id] = true
-			defs = append(defs, def)
-		}
+		defs = append(defs, def)
 	}
 	return defs
 }

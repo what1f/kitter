@@ -85,7 +85,9 @@ func Builtin(id string) (*domain.ResolvedTheme, error) {
 	if err != nil {
 		return nil, err
 	}
-	return cloneResolvedTheme(loaded.theme), nil
+	out := cloneResolvedTheme(loaded.theme)
+	out.Name = localizedThemeName(out.ID, out.Name)
+	return out, nil
 }
 
 // MustBuiltin returns a built-in theme by id, panicking if id is unknown.

@@ -90,6 +90,12 @@ func (s *Store) RefreshAll() error {
 	if err := s.Presets.Refresh(); err != nil {
 		return err
 	}
+	if err := s.Sources.Refresh(); err != nil {
+		return err
+	}
+	if err := s.Sync.Refresh(); err != nil {
+		return err
+	}
 	return s.Settings.Refresh()
 }
 

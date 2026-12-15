@@ -5,26 +5,25 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/what1f/kitter/internal/core/effective"
-	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 type projectOutput struct {
-	Path                string                        `json:"path"`
-	DirectInstallations []domain.ProjectSkill         `json:"direct_installations"`
-	Agents              []domain.AgentContextEstimate `json:"agents"`
+	Path                string                `json:"path"`
+	DirectInstallations []domain.ProjectSkill `json:"direct_installations"`
+	Agents              []agentEstimateOutput `json:"agents"`
 }
 
 type effectiveOutput struct {
-	Scope       string                        `json:"scope"`
-	Path        string                        `json:"path"`
-	Agents      []domain.AgentContextEstimate `json:"agents"`
-	Diagnostics []domain.PluginDiagnostic     `json:"diagnostics,omitempty"`
+	Scope       string                    `json:"scope"`
+	Path        string                    `json:"path"`
+	Agents      []agentEstimateOutput     `json:"agents"`
+	Diagnostics []domain.PluginDiagnostic `json:"diagnostics,omitempty"`
 }
 
 func (a *appCtx) cmdProject(args []string) error {
@@ -48,67 +47,40 @@ func (a *appCtx) cmdProject(args []string) error {
 		return fmt.Errorf("usage: kitter project <path> [--agent <id>] [--view all|skills|plugins] [--json]")
 	}
 
-	projDir, err := canonicalProject(pos[0])
-	if err != nil {
-		return err
-	}
 	srcFilter, err := parseSourceFilter(viewArg)
 	if err != nil {
 		return err
 	}
 
-	reg, err := a.registry()
-	if err != nil {
-		return err
-	}
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
 	var agentIDs []string
 	if strings.TrimSpace(agentFilter) != "" {
-		id, err := parseAgentID(reg, agentFilter)
+		id, err := svc.ParseAgentID(agentFilter)
 		if err != nil {
 			return err
 		}
 		agentIDs = []string{string(id)}
 	}
 
-	home, _ := platform.UserHome()
-	direct, err := project.List(a.ctx, reg, projDir, lib.LibraryDir())
-	if err != nil {
-		return err
-	}
-	if direct == nil {
-		direct = []domain.ProjectSkill{}
-	}
-
-	eng := effective.New(reg)
-	evalRes, err := eng.Evaluate(a.ctx, effective.EvalOptions{
-		HomeDir:      home,
-		ProjectDir:   projDir,
-		LibraryDir:   lib.LibraryDir(),
-		View:         effective.ViewAll,
-		SourceFilter: srcFilter,
-		AgentIDs:     agentIDs,
-		Parallel:     true,
-	})
+	insp, err := svc.InspectProject(a.ctx, pos[0], agentIDs, srcFilter)
 	if err != nil {
 		return err
 	}
 
-	out := projectOutput{
-		Path:                projDir,
-		DirectInstallations: direct,
-		Agents:              nonNilEstimates(evalRes.Estimates),
-	}
 	if jsonOut {
-		return a.writeJSON(out)
+		return a.writeJSON(projectOutput{
+			Path:                insp.Path,
+			DirectInstallations: insp.DirectInstallations,
+			Agents:              toAgentEstimateOutputs(insp.Estimates),
+		})
 	}
 	a.warnPluginDiagnostics()
-	fmt.Fprintln(a.stdout, i18n.T("cli.project", "path", projDir))
-	fmt.Fprintln(a.stdout, i18n.T("cli.direct_installations", "count", len(direct)))
-	for _, skill := range direct {
+	fmt.Fprintln(a.stdout, i18n.T("cli.project", "path", insp.Path))
+	fmt.Fprintln(a.stdout, i18n.T("cli.direct_installations", "count", len(insp.DirectInstallations)))
+	for _, skill := range insp.DirectInstallations {
 		for _, inst := range skill.Installations {
 			kind := i18n.T("cli.external")
 			if inst.Managed {
@@ -117,7 +89,7 @@ func (a *appCtx) cmdProject(args []string) error {
 			fmt.Fprintf(a.stdout, "  %-24s %-16s %-10s %s\n", skill.Name, inst.Target, kind, inst.Path)
 		}
 	}
-	printEffective(a.stdout, out.Agents)
+	printEffective(a.stdout, insp.Estimates)
 	return nil
 }
 
@@ -160,32 +132,21 @@ func (a *appCtx) cmdEffective(args []string) error {
 		return err
 	}
 
-	reg, err := a.registry()
-	if err != nil {
-		return err
-	}
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
 
 	var agentIDs []string
 	for _, raw := range agentFilters {
-		id, err := parseAgentID(reg, raw)
+		id, err := svc.ParseAgentID(raw)
 		if err != nil {
 			return err
 		}
 		agentIDs = append(agentIDs, string(id))
 	}
 
-	home, err := platform.UserHome()
-	if err != nil {
-		return err
-	}
-
 	opts := effective.EvalOptions{
-		HomeDir:      home,
-		LibraryDir:   lib.LibraryDir(),
 		SourceFilter: srcFilter,
 		AgentIDs:     agentIDs,
 		Parallel:     true,
@@ -195,7 +156,7 @@ func (a *appCtx) cmdEffective(args []string) error {
 	displayPath := ""
 	if globalScope {
 		scope = "global"
-		displayPath = home
+		displayPath = svc.HomeDir()
 		opts.View = effective.ViewGlobal
 	} else {
 		if projectPath == "" {
@@ -214,8 +175,7 @@ func (a *appCtx) cmdEffective(args []string) error {
 		opts.View = effective.ViewAll
 	}
 
-	eng := effective.New(reg)
-	evalRes, err := eng.Evaluate(a.ctx, opts)
+	evalRes, err := svc.EvaluateEffective(a.ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -225,7 +185,7 @@ func (a *appCtx) cmdEffective(args []string) error {
 		return a.writeJSON(effectiveOutput{
 			Scope:       scope,
 			Path:        displayPath,
-			Agents:      estimates,
+			Agents:      toAgentEstimateOutputs(estimates),
 			Diagnostics: evalRes.Diagnostics,
 		})
 	}
@@ -262,6 +222,13 @@ func nonNilEstimates(in []domain.AgentContextEstimate) []domain.AgentContextEsti
 
 func printEffective(w io.Writer, estimates []domain.AgentContextEstimate) {
 	fmt.Fprintln(w, i18n.T("cli.agents"))
+	type groupedSkill struct {
+		name   string
+		scope  domain.RootScope
+		path   string
+		agents []string
+	}
+	grouped := map[string]*groupedSkill{}
 	for _, est := range estimates {
 		name := est.AgentName
 		if name == "" {
@@ -274,5 +241,30 @@ func printEffective(w io.Writer, estimates []domain.AgentContextEstimate) {
 			"visible", est.IncludedCount,
 			"tokens", est.EstimatedTokens,
 		))
+		for _, sk := range est.Skills {
+			key := sk.Name + "\x00" + sk.File
+			entry, ok := grouped[key]
+			if !ok {
+				entry = &groupedSkill{name: sk.Name, scope: sk.Scope, path: sk.File}
+				grouped[key] = entry
+			}
+			entry.agents = append(entry.agents, string(est.AgentID))
+		}
+	}
+	if len(grouped) > 0 {
+		list := make([]*groupedSkill, 0, len(grouped))
+		for _, g := range grouped {
+			list = append(list, g)
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].name != list[j].name {
+				return list[i].name < list[j].name
+			}
+			return list[i].path < list[j].path
+		})
+		fmt.Fprintln(w, i18n.T("cli.effective_skills", "count", len(list)))
+		for _, g := range list {
+			fmt.Fprintf(w, "  %-24s %-12s %-28s %s\n", g.name, g.scope, strings.Join(g.agents, ","), g.path)
+		}
 	}
 }

@@ -69,20 +69,20 @@ func (s *Store) HasAgentsMD(id string) bool {
 
 // StartMarker returns the opening HTML comment marker for a preset's managed block.
 func StartMarker(id string) string {
-	return fmt.Sprintf("<!-- kitter:preset:%s:start -->", id)
+	return fmt.Sprintf("<!-- kitter:preset:%s -->", id)
 }
 
 // EndMarker returns the closing HTML comment marker for a preset's managed block.
 func EndMarker(id string) string {
-	return fmt.Sprintf("<!-- kitter:preset:%s:end -->", id)
-}
-
-func legacyStartMarker(id string) string {
-	return fmt.Sprintf("<!-- kitter:preset:%s -->", id)
-}
-
-func legacyEndMarker(id string) string {
 	return fmt.Sprintf("<!-- /kitter:preset:%s -->", id)
+}
+
+func altStartMarker(id string) string {
+	return fmt.Sprintf("<!-- kitter:preset:%s:start -->", id)
+}
+
+func altEndMarker(id string) string {
+	return fmt.Sprintf("<!-- kitter:preset:%s:end -->", id)
 }
 
 type managedBlock struct {
@@ -95,7 +95,7 @@ func findManagedBlock(text, id string) (managedBlock, bool) {
 	if blk, ok := findBlockWithMarkers(text, StartMarker(id), EndMarker(id)); ok {
 		return blk, true
 	}
-	return findBlockWithMarkers(text, legacyStartMarker(id), legacyEndMarker(id))
+	return findBlockWithMarkers(text, altStartMarker(id), altEndMarker(id))
 }
 
 func findBlockWithMarkers(text, startMark, endMark string) (managedBlock, bool) {

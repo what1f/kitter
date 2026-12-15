@@ -135,7 +135,7 @@ func renderAgentRow(store *app.Store, st *settingsState, item app.AgentListItem,
 								}
 							}()
 						})
-						kit.Divider()
+						kit.MenuSeparator()
 						kit.MenuAction(i18n.T("common.remove"), ds.IconTrash, true, func() {
 							closeMenu()
 							st.removeAgentID.Set(string(captured.ID))

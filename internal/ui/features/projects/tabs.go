@@ -264,7 +264,7 @@ func renderProjectPluginsTab(store *app.Store, st *projectsState) {
 							if isOpen {
 								ic = ds.IconChevronDown
 							}
-							kit.IconToned(ic, kit.ToneNeutral, 14)
+							kit.IconMuted(ic, 14)
 						})
 
 						if isOpen {
@@ -396,8 +396,8 @@ func renderProjectPresetsTab(store *app.Store, _ *projectsState) {
 						installOpen.Set(!installOpen.Peek())
 					}, kit.WithIcon(ds.IconPlus), kit.WithSize(kit.SizeSM))
 
-					kit.Popover(trigger, installOpen, func() {
-						ui.Column().Style(s.Width(252), s.Gap(2)).Children(func() {
+					kit.MenuPopover(trigger, installOpen, func() {
+						ui.Column().Style(s.Width(244), s.Gap(2)).Children(func() {
 							for _, pr := range available {
 								captured := pr
 								targetDir := proj

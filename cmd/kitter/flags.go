@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/what1f/kitter/internal/domain"
 )
 
 // errHelpRequested is returned by argParser when -h or --help is encountered.
@@ -188,13 +190,23 @@ func nextFlagValue(eqVal string, hasEq bool, args []string, idx *int, label stri
 	return args[*idx], nil
 }
 
-// extractGlobalFlags strips leading or global --json / --version / --help flags
+type globalFlags struct {
+	jsonOut       bool
+	showVersion   bool
+	showHelp      bool
+	skillsRoot    string
+	hasSkillsRoot bool
+}
+
+// extractGlobalFlags strips global --json / --skills-root / --version / --help flags
 // while preserving the remaining subcommand tokens in order.
-func extractGlobalFlags(args []string) (rest []string, jsonOut, showVersion, showHelp bool) {
-	rest = make([]string, 0, len(args))
+func extractGlobalFlags(args []string) ([]string, globalFlags, error) {
+	var gf globalFlags
+	rest := make([]string, 0, len(args))
 	endOfFlags := false
 	seenCmd := false
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if endOfFlags {
 			rest = append(rest, arg)
 			continue
@@ -204,16 +216,43 @@ func extractGlobalFlags(args []string) (rest []string, jsonOut, showVersion, sho
 			rest = append(rest, arg)
 			continue
 		}
+		if arg == "--json" {
+			gf.jsonOut = true
+			continue
+		}
+		if strings.HasPrefix(arg, "--json=") {
+			val := strings.TrimPrefix(arg, "--json=")
+			switch strings.ToLower(val) {
+			case "true", "1", "yes":
+				gf.jsonOut = true
+			case "false", "0", "no":
+				gf.jsonOut = false
+			default:
+				return nil, gf, fmt.Errorf("invalid boolean value %q for --json: %w", val, domain.ErrInvalidArgument)
+			}
+			continue
+		}
+		if arg == "--skills-root" {
+			if i+1 >= len(args) {
+				return nil, gf, fmt.Errorf("missing value for --skills-root: %w", domain.ErrInvalidArgument)
+			}
+			i++
+			gf.skillsRoot = args[i]
+			gf.hasSkillsRoot = true
+			continue
+		}
+		if strings.HasPrefix(arg, "--skills-root=") {
+			gf.skillsRoot = strings.TrimPrefix(arg, "--skills-root=")
+			gf.hasSkillsRoot = true
+			continue
+		}
 		if !seenCmd {
 			switch arg {
 			case "-h", "--help":
-				showHelp = true
+				gf.showHelp = true
 				continue
 			case "-V", "--version":
-				showVersion = true
-				continue
-			case "--json":
-				jsonOut = true
+				gf.showVersion = true
 				continue
 			}
 			if !strings.HasPrefix(arg, "-") {
@@ -222,7 +261,20 @@ func extractGlobalFlags(args []string) (rest []string, jsonOut, showVersion, sho
 		}
 		rest = append(rest, arg)
 	}
-	return rest, jsonOut, showVersion, showHelp
+	return rest, gf, nil
+}
+
+// hasJSONFlag reports whether --json appears before "--" in args.
+func hasJSONFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == "--json" || strings.EqualFold(arg, "--json=true") || arg == "--json=1" {
+			return true
+		}
+	}
+	return false
 }
 
 // wantsHelp reports whether any token before "--" is -h or --help.

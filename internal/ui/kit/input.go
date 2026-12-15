@@ -136,7 +136,8 @@ func TextInput(value *ui.Signal[string], opts ...InputOption) *ui.TextInputEleme
 	return el
 }
 
-// SearchField renders a compact 28px single-line search box with a subtle 13px icon and clear control.
+// SearchField renders a 32px single-line search box with a 16px muted icon and clear control
+// matching original Kitter's kit::search_input.
 func SearchField(query *ui.Signal[string], opts ...InputOption) ui.Element {
 	var cfg inputConfig
 	for _, opt := range opts {
@@ -148,15 +149,15 @@ func SearchField(query *ui.Signal[string], opts ...InputOption) ui.Element {
 	box := ui.Row().BaseStyle(
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
-		s.Gap(6),
+		s.Gap(8),
 		s.Width(s.Fill),
-		s.Padding(0, 8),
+		s.Padding(0, 10),
 		ds.TransitionHover(),
 		s.FocusWithin(s.BorderColor(s.Palette.Focus)),
 	).Style(s.Dynamic(func() s.Attr {
 		sk := resolveSkin(skin.Get())
 		return s.Of(
-			s.Height(sk.Size.ControlSM),
+			s.Height(sk.Size.ControlMD),
 			s.Radius(sk.Shape.RadiusMD),
 		)
 	}))
@@ -166,7 +167,7 @@ func SearchField(query *ui.Signal[string], opts ...InputOption) ui.Element {
 	})
 
 	box.Children(func() {
-		IconToned(ds.IconSearch, ToneNeutral, 13).Style(s.TextColor(s.Palette.TextMuted))
+		Icon(ds.IconSearch, 16).Style(s.TextColor(s.Palette.TextMuted))
 		el := ui.TextInput(query)
 		if cfg.placeholder != "" {
 			el.Placeholder(cfg.placeholder)

@@ -144,7 +144,7 @@ func IconButton(icon ds.IconName, label string, onClick func(), opts ...ButtonOp
 
 	applyButtonStyle(el, skin, cfg, true)
 	el.Children(func() {
-		Icon(icon, buttonIconSize(cfg.size))
+		Icon(icon, 16)
 	})
 	return el
 }
@@ -171,11 +171,15 @@ func applyButtonStyle(el ui.Element, skin *ui.Signal[*ds.ResolvedSkin], cfg butt
 	el.Style(s.Dynamic(func() s.Attr {
 			sk := resolveSkin(skin.Get())
 			h, padX, fontSz, radius := buttonMetrics(sk, cfg.size)
+			weight := s.Medium
+			if cfg.variant == ButtonGhost {
+				weight = s.Regular
+			}
 			attrs := []s.Attr{
 				s.Height(h),
 				s.Radius(radius),
 				s.FontSize(fontSz),
-				s.FontWeight(s.Medium),
+				s.FontWeight(weight),
 			}
 			if iconOnly {
 				attrs = append(attrs, s.Width(h), s.Padding(0))
@@ -224,7 +228,7 @@ func applyButtonStyle(el ui.Element, skin *ui.Signal[*ds.ResolvedSkin], cfg butt
 func buttonMetrics(sk *ds.ResolvedSkin, sz ButtonSize) (h, padX, fontSz, radius float32) {
 	switch sz {
 	case SizeSM:
-		return sk.Size.ControlSM, 10, sk.Text.SM, sk.Shape.RadiusSM
+		return sk.Size.ControlSM, 10, sk.Text.Base, sk.Shape.RadiusMD
 	case SizeLG:
 		return sk.Size.ControlLG, 16, sk.Text.MD, sk.Shape.RadiusMD
 	default:
@@ -236,10 +240,8 @@ func buttonIconSize(sz ButtonSize) float32 {
 	switch sz {
 	case SizeSM:
 		return 14
-	case SizeLG:
-		return 16
 	default:
-		return 15
+		return 16
 	}
 }
 
@@ -259,6 +261,7 @@ func buildSegmented(selected *ui.Signal[int], fill bool, labels ...string) ui.El
 	parts := ui.SegmentedBase(selected)
 
 	const groovePad float32 = 2
+	const segmentH float32 = 24
 	parts.Group.BaseStyle(
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
@@ -270,7 +273,7 @@ func buildSegmented(selected *ui.Signal[int], fill bool, labels ...string) ui.El
 	parts.Group.Style(s.Dynamic(func() s.Attr {
 		sk := resolveSkin(skin.Get())
 		attrs := []s.Attr{
-			s.Height(sk.Size.ControlSM + groovePad*2),
+			s.Height(segmentH + groovePad*2),
 			s.Radius(sk.Shape.RadiusMD),
 		}
 		if fill {
@@ -298,7 +301,10 @@ func buildSegmented(selected *ui.Signal[int], fill bool, labels ...string) ui.El
 				innerRadius := ds.ConcentricRadius(sk.Shape.RadiusMD, groovePad)
 				mat := sk.Material(ds.MaterialState)
 				checkedAttrs := []s.Attr{
-					s.Background(sk.Colors.Surface),
+					s.Background(sk.Colors.Elevated),
+					s.BorderWidth(sk.Shape.Border),
+					s.BorderColor(sk.Colors.Border),
+					s.FontWeight(s.Medium),
 					s.TextColor(sk.Colors.Text),
 				}
 				if mat.HasFill {
@@ -306,16 +312,12 @@ func buildSegmented(selected *ui.Signal[int], fill bool, labels ...string) ui.El
 				}
 				if len(mat.Shadows) > 0 {
 					checkedAttrs = append(checkedAttrs, s.Shadow(mat.Shadows))
-				} else {
-					checkedAttrs = append(checkedAttrs, s.Shadow(s.BoxShadow{
-						Y: 1, Blur: 2, Color: sk.Colors.Shadow,
-					}))
 				}
 				attrs := []s.Attr{
 					s.Radius(innerRadius),
-					s.FontSize(sk.Text.SM),
-					s.FontWeight(s.Medium),
-					s.TextColor(sk.Colors.Muted),
+					s.FontSize(sk.Text.Base),
+					s.FontWeight(s.Regular),
+					s.TextColor(sk.Colors.Secondary),
 					s.Hover(s.TextColor(sk.Colors.Text)),
 					s.Pressed(s.Background(s.Palette.SurfacePressed)),
 					s.Checked(checkedAttrs...),

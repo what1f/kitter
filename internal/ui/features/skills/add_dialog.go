@@ -2,7 +2,6 @@ package skills
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -16,90 +15,101 @@ import (
 	"github.com/what1f/kitter/internal/ui/kit"
 )
 
-const (
-	addSourceNpx    = "npx"
-	addSourceClaude = "claude"
-	addSourceLocal  = "local"
-)
-
-// addSkillDialog renders the 520px Add Skill dialog matching original Kitter (06_dialog_add_skill_local.png):
-// Source dropdown -> Address input (or Local Link/Copy + folder picker) -> scanned skills -> Group selector.
+// addSkillDialog renders the 520px Source-plugin-driven Add Skill modal.
+// Enabled Source plugins are read reactively from store.Sources.Sources in priority order,
+// and the input step adapts dynamically to each plugin's InputKind (address/file/dir/scan).
 func addSkillDialog(store *app.Store, state *pageState) {
-	sourceKind := ui.NewSignal(addSourceNpx)
+	sourceID := ui.NewSignal("")
 	address := ui.NewSignal("")
-	localModeIdx := ui.NewSignal(0) // 0=Link, 1=Copy
-	localPath := ui.NewSignal("")
+	pickedPath := ui.NewSignal("")
 	scanning := ui.NewSignal(false)
+	scannedOnce := ui.NewSignal(false)
 	importing := ui.NewSignal(false)
 	errMsg := ui.NewSignal("")
-	scanned := ui.NewSignalFunc[[]app.ScannedSkill](nil, nil)
+	candidates := ui.NewSignalFunc[[]domain.SourceCandidate](nil, nil)
 	selected := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
 	groupName := ui.NewSignal("")
 
-	var activeSession *app.SkillScanSession
+	var (
+		activeSession *app.SourceScanSession
+		scanSeq       uint64
+	)
+
 	closeSession := func() {
 		if activeSession != nil {
 			_ = activeSession.Close()
 			activeSession = nil
 		}
 	}
+	ui.OnCleanup(closeSession)
+
 	resetScan := func() {
+		scanSeq++
 		closeSession()
-		scanned.Set(nil)
+		scanning.Set(false)
+		scannedOnce.Set(false)
+		candidates.Set(nil)
 		selected.Set(map[string]bool{})
 		groupName.Set("")
 		errMsg.Set("")
 	}
 
-	ui.Watch(state.addOpen.Get, func(open, _ bool) {
-		if !open {
-			resetScan()
-			address.Set("")
-			localPath.Set("")
-			sourceKind.Set(addSourceNpx)
+	enabledSources := func(reactive bool) []domain.SourcePluginDescriptor {
+		all := store.Sources.Sources.Peek()
+		if reactive {
+			all = store.Sources.Sources.Get()
 		}
-	})
-	ui.Watch(sourceKind.Get, func(_, _ string) { resetScan() })
+		out := make([]domain.SourcePluginDescriptor, 0, len(all))
+		for _, d := range all {
+			if d.Enabled {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
 
-	runScan := func() {
-		if scanning.Peek() {
-			return
+	findSource := func(id string, reactive bool) (domain.SourcePluginDescriptor, bool) {
+		for _, d := range enabledSources(reactive) {
+			if d.ID == id {
+				return d, true
+			}
 		}
-		kind := sourceKind.Peek()
-		var target string
-		if kind == addSourceLocal {
-			target = strings.TrimSpace(localPath.Peek())
-		} else {
-			target = strings.TrimSpace(address.Peek())
-		}
-		if target == "" {
+		return domain.SourcePluginDescriptor{}, false
+	}
+
+	runScanWith := func(sid, input string) {
+		desc, ok := findSource(sid, false)
+		trimmed := strings.TrimSpace(input)
+		if !ok || (desc.InputKind != domain.SourceInputScan && trimmed == "") {
 			return
 		}
 		resetScan()
+		seq := scanSeq
 		scanning.Set(true)
 		go func() {
-			var sess *app.SkillScanSession
-			var err error
-			if kind == addSourceLocal {
-				sess, err = store.Skills.ScanLocal(target)
-			} else {
-				sess, err = store.Skills.ScanRemote(context.Background(), target)
-			}
+			sess, err := store.Sources.ScanSource(context.Background(), sid, trimmed)
 			store.Post(func() {
+				if seq != scanSeq || !state.addOpen.Peek() {
+					if sess != nil {
+						_ = sess.Close()
+					}
+					return
+				}
 				scanning.Set(false)
+				scannedOnce.Set(true)
 				if err != nil {
 					errMsg.Set(err.Error())
 					return
 				}
 				activeSession = sess
-				list := sess.Skills()
+				list := sess.Candidates()
 				sel := make(map[string]bool, len(list))
-				for _, sk := range list {
-					sel[sk.Name] = true
+				for _, c := range list {
+					sel[c.Name] = true
 				}
 				selected.Set(sel)
 				groupName.Set(sess.DefaultGroupName())
-				scanned.Set(list)
+				candidates.Set(list)
 			})
 		}()
 	}
@@ -109,21 +119,17 @@ func addSkillDialog(store *app.Store, state *pageState) {
 			return
 		}
 		selMap := selected.Peek()
-		var ids []string
-		for _, sk := range scanned.Peek() {
-			if selMap[sk.Name] {
-				ids = append(ids, sk.Name)
+		var names []string
+		for _, c := range candidates.Peek() {
+			if selMap[c.Name] {
+				names = append(names, c.Name)
 			}
 		}
-		if len(ids) == 0 {
+		if len(names) == 0 {
 			return
 		}
-		mode := domain.LocalInstallLink
-		if localModeIdx.Peek() == 1 {
-			mode = domain.LocalInstallCopy
-		}
 		importing.Set(true)
-		ch := activeSession.Import(ids, strings.TrimSpace(groupName.Peek()), mode)
+		ch := activeSession.Import(names, strings.TrimSpace(groupName.Peek()))
 		go func() {
 			err := <-ch
 			store.Post(func() {
@@ -138,127 +144,221 @@ func addSkillDialog(store *app.Store, state *pageState) {
 		}()
 	}
 
-	sourceOptions := []string{addSourceNpx, addSourceClaude, addSourceLocal}
+	ui.Watch(state.addOpen.Get, func(open, _ bool) {
+		resetScan()
+		address.Set("")
+		pickedPath.Set("")
+		if !open {
+			sourceID.Set("")
+			return
+		}
+		if enabled := enabledSources(false); len(enabled) > 0 {
+			sourceID.Set(enabled[0].ID)
+			if enabled[0].InputKind == domain.SourceInputScan {
+				runScanWith(enabled[0].ID, "")
+			}
+		}
+	})
+
+	ui.Watch(sourceID.Get, func(next, prev string) {
+		if !state.addOpen.Peek() || next == "" || next == prev {
+			return
+		}
+		resetScan()
+		pickedPath.Set("")
+		if desc, ok := findSource(next, false); ok && desc.InputKind == domain.SourceInputScan {
+			runScanWith(next, "")
+		}
+	})
+
+	sourceIDs := func() []string {
+		list := enabledSources(true)
+		ids := make([]string, 0, len(list))
+		for _, d := range list {
+			ids = append(ids, d.ID)
+		}
+		return ids
+	}
 
 	kit.DialogSized(state.addOpen, 520, i18n.T("common.add_skill"), func() {
 		kit.Field(i18n.T("add.source"), func() {
-			kit.SelectNamed(sourceKind, sourceOptions, func(v string) string {
-				switch v {
-				case addSourceClaude:
-					return i18n.T("common.claude_plugin")
-				case addSourceLocal:
-					return i18n.T("common.local_folder")
-				default:
-					return "skills.sh / github"
+			kit.SelectNamed(sourceID, sourceIDs, func(id string) string {
+				if desc, ok := findSource(id, false); ok {
+					return desc.Name
 				}
+				return id
 			})
 		})
 
-		ui.DynamicOn(sourceKind.Get, func(kind string) {
-			if kind == addSourceLocal {
-				kit.Field(i18n.T("add.local_mode"), func() {
-					kit.SegmentedFill(localModeIdx, i18n.T("add.local_mode_link"), i18n.T("add.local_mode_copy"))
+		ui.Dynamic(func() {
+			desc, ok := findSource(sourceID.Get(), true)
+			if !ok {
+				return
+			}
+			switch desc.InputKind {
+			case domain.SourceInputFile:
+				renderFileSourceInput(store, desc, pickedPath, func(p string) {
+					pickedPath.Set(p)
+					runScanWith(desc.ID, p)
 				})
-				kit.Field(i18n.T("common.local_folder"), func() {
-					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
-						kit.Button(i18n.T("add.choose_skill_folder"), func() {
-							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-								Title:     i18n.T("add.choose_skill_folder"),
-								Directory: true,
-							})
-							if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
-								return
-							}
-							localPath.Set(paths[0])
-							runScan()
-						}, kit.WithIcon(ds.IconFolder))
-						kit.MonoMuted(func() string {
-							if p := strings.TrimSpace(localPath.Get()); p != "" {
-								return abbreviateHome(p, store.HomeDir())
-							}
-							return ""
-						}).Style(s.Grow(1), s.SingleLine(true))
-					})
+			case domain.SourceInputDir:
+				renderDirSourceInput(store, pickedPath, func(p string) {
+					pickedPath.Set(p)
+					runScanWith(desc.ID, p)
 				})
-			} else {
-				ph := i18n.T("add.source_placeholder")
-				if kind == addSourceClaude {
-					ph = i18n.T("add.plugin_placeholder")
-				}
-				kit.Field(i18n.T("add.address"), func() {
-					kit.TextInput(address, kit.WithPlaceholder(ph), kit.WithOnSubmit(runScan))
+			case domain.SourceInputScan:
+				renderScanSourceInput(desc, scanning, scannedOnce, candidates, func() {
+					runScanWith(desc.ID, "")
+				})
+			default:
+				renderAddressSourceInput(desc, address, scanning, func() {
+					runScanWith(sourceID.Peek(), address.Peek())
 				})
 			}
+		})
+
+		ui.Show(scanning.Get, func() {
+			kit.MutedText(i18n.T("add.scanning_skills"))
 		})
 
 		kit.FieldError(errMsg)
 
 		ui.Dynamic(func() {
-			list := scanned.Get()
+			list := candidates.Get()
 			if len(list) == 0 {
 				return
 			}
-			kit.FlushCard(func() {
-				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(220)).Children(func() {
-					for i, sk := range list {
-						item := sk
-						chk := ui.NewSignal(selected.Peek()[item.Name])
-						ui.Watch(chk.Get, func(on, _ bool) {
-							m := make(map[string]bool, len(selected.Peek())+1)
-							for k, v := range selected.Peek() {
-								m[k] = v
-							}
-							if on {
-								m[item.Name] = true
-							} else {
-								delete(m, item.Name)
-							}
-							selected.Set(m)
-						})
-						ui.Row().Style(
-							s.Direction(s.Horizontal),
-							s.Align(s.Center),
-							s.Width(s.Fill),
-							s.MinHeight(40),
-							s.Padding(0, 12),
-							s.Gap(10),
-						).Children(func() {
-							kit.Checkbox(chk, "")
-							kit.MonoLabel(item.Name).Style(s.Grow(1), s.SingleLine(true))
-						})
-						if i < len(list)-1 {
-							kit.Divider()
-						}
-					}
-				})
-			})
-
+			renderCandidateList(list, selected)
 			kit.Field(i18n.T("common.group"), func() {
 				kit.TextInput(groupName, kit.WithPlaceholder(i18n.T("organize.no_group")))
 			})
 		})
 	}, func() {
 		kit.GhostButton(i18n.T("common.cancel"), func() { state.addOpen.Set(false) })
-		ui.Dynamic(func() {
-			n := len(scanned.Get())
-			if n == 0 {
-				if sourceKind.Get() == addSourceLocal {
-					return
-				}
-				kit.PrimaryButton(i18n.T("add.scan"), runScan, kit.WithDisabledFunc(func() bool {
-					return scanning.Get() || strings.TrimSpace(address.Get()) == ""
-				}))
-				return
+		kit.PrimaryButton(i18n.T("agent_manage.add_button"), runImport, kit.WithDisabledFunc(func() bool {
+			if importing.Get() || scanning.Get() {
+				return true
 			}
-			cnt := 0
 			for _, on := range selected.Get() {
 				if on {
-					cnt++
+					return false
 				}
 			}
-			kit.PrimaryButton(fmt.Sprintf("%s (%d)", i18n.T("agent_manage.add_button"), cnt), runImport, kit.WithDisabledFunc(func() bool {
-				return importing.Get() || cnt == 0
+			return true
+		}))
+	})
+}
+
+func renderAddressSourceInput(desc domain.SourcePluginDescriptor, address *ui.Signal[string], scanning *ui.Signal[bool], onScan func()) {
+	label := firstNonEmpty(desc.InputLabel, i18n.T("add.address"))
+	ph := firstNonEmpty(desc.InputPlaceholder, i18n.T("add.source_placeholder"))
+	kit.Field(label, func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				kit.TextInput(address, kit.WithPlaceholder(ph), kit.WithOnSubmit(onScan))
+			})
+			kit.Button(i18n.T("add.scan"), onScan, kit.WithDisabledFunc(func() bool {
+				return scanning.Get() || strings.TrimSpace(address.Get()) == ""
 			}))
 		})
 	})
+}
+
+func renderFileSourceInput(store *app.Store, desc domain.SourcePluginDescriptor, pickedPath *ui.Signal[string], onPicked func(string)) {
+	title := firstNonEmpty(desc.InputLabel, i18n.T("add.choose_file"))
+	if p := strings.TrimSpace(pickedPath.Get()); p != "" {
+		title = abbreviateHome(p, store.HomeDir())
+	}
+	subtitle := i18n.T("add.archive_hint")
+	if len(desc.FileExtensions) > 0 {
+		subtitle = strings.Join(desc.FileExtensions, " ")
+	}
+	kit.DropAreaCard(title, subtitle, i18n.T("add.choose_file"), ds.IconArchive, func() {
+		opts := mygo.OpenDialogOptions{Title: i18n.T("add.choose_file"), Filters: buildSourceFileFilters(desc)}
+		if paths, err := mygo.Dialog.Open(opts); err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+			onPicked(paths[0])
+		}
+	})
+}
+
+func renderDirSourceInput(store *app.Store, pickedPath *ui.Signal[string], onPicked func(string)) {
+	title := i18n.T("add.choose_skill_folder")
+	if p := strings.TrimSpace(pickedPath.Get()); p != "" {
+		title = abbreviateHome(p, store.HomeDir())
+	}
+	kit.DropAreaCard(title, i18n.T("add.local_copy_hint"), i18n.T("add.choose_skill_folder"), ds.IconFolder, func() {
+		opts := mygo.OpenDialogOptions{Title: i18n.T("add.choose_skill_folder"), Directory: true}
+		if paths, err := mygo.Dialog.Open(opts); err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+			onPicked(paths[0])
+		}
+	})
+}
+
+func renderScanSourceInput(desc domain.SourcePluginDescriptor, scanning, scannedOnce *ui.Signal[bool], candidates *ui.Signal[[]domain.SourceCandidate], onRescan func()) {
+	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+		kit.MutedText(func() string {
+			if !scanning.Get() && scannedOnce.Get() && len(candidates.Get()) == 0 {
+				return i18n.T("add.adoption_empty")
+			}
+			return desc.Description
+		}).Style(s.Grow(1), s.MinWidth(0))
+		kit.Button(i18n.T("add.scan"), onRescan, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM), kit.WithDisabledFunc(func() bool {
+			return scanning.Get()
+		}))
+	})
+}
+
+func renderCandidateList(list []domain.SourceCandidate, selected *ui.Signal[map[string]bool]) {
+	kit.FlushCard(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(220)).Children(func() {
+			for i, cand := range list {
+				item := cand
+				chk := ui.NewSignal(selected.Peek()[item.Name])
+				ui.Watch(chk.Get, func(on, _ bool) {
+					m := make(map[string]bool, len(selected.Peek())+1)
+					for k, v := range selected.Peek() {
+						m[k] = v
+					}
+					if on {
+						m[item.Name] = true
+					} else {
+						delete(m, item.Name)
+					}
+					selected.Set(m)
+				})
+				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.MinHeight(40), s.Padding(0, 12), s.Gap(10)).Children(func() {
+					kit.Checkbox(chk, "")
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						kit.MonoLabel(item.Name).Style(s.SingleLine(true))
+						if d := strings.TrimSpace(item.Description); d != "" {
+							kit.MutedText(d).Style(s.SingleLine(true))
+						}
+					})
+				})
+				if i < len(list)-1 {
+					kit.Divider()
+				}
+			}
+		})
+	})
+}
+
+func buildSourceFileFilters(desc domain.SourcePluginDescriptor) []mygo.FileFilter {
+	exts := make([]string, 0, len(desc.FileExtensions))
+	for _, raw := range desc.FileExtensions {
+		if cleaned := strings.TrimPrefix(strings.TrimSpace(raw), "."); cleaned != "" {
+			exts = append(exts, cleaned)
+		}
+	}
+	if len(exts) == 0 {
+		return nil
+	}
+	return []mygo.FileFilter{{Name: desc.Name, Extensions: exts}}
+}
+
+func firstNonEmpty(a, b string) string {
+	if s := strings.TrimSpace(a); s != "" {
+		return s
+	}
+	return b
 }

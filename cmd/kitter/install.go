@@ -3,99 +3,92 @@ package main
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
-	"github.com/what1f/kitter/internal/core/config"
+	"github.com/what1f/kitter/internal/core"
 	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 func (a *appCtx) cmdInstall(args []string) error {
 	var projectPath string
 	var globalScope bool
 	var rawTargets []string
-	var yes bool
+	var yes, force, copyShorthand, dryRun bool
+	var modeFlag string
 	jsonOut := a.jsonOut
 
 	p := newArgParser()
 	p.stringFlag("project", "", &projectPath)
 	p.boolFlag("global", "g", &globalScope)
 	p.stringSliceFlag("target", "t", &rawTargets)
+	p.stringFlag("mode", "", &modeFlag)
+	p.boolFlag("copy", "", &copyShorthand)
+	p.boolFlag("force", "", &force)
+	p.boolFlag("dry-run", "", &dryRun)
 	p.boolFlag("yes", "y", &yes)
 	p.boolFlag("json", "", &jsonOut)
 	pos, err := p.parse(args)
 	if errors.Is(err, errHelpRequested) {
-		fmt.Fprintln(a.stdout, "Usage: kitter install <skill>... (--project <dir> | --global) --target <target>... [-y|--yes]")
+		fmt.Fprintln(a.stdout, "Usage: kitter install <skill>... (--project <dir> | --global) [--target <target>...] [--mode symlink|copy] [--copy] [--force] [--dry-run] [-y|--yes] [--json]")
 		return errHelpRequested
 	}
 	if err != nil {
 		return err
 	}
 	if len(pos) == 0 {
-		return fmt.Errorf("usage: kitter install <skill>... (--project <dir> | --global) --target <target>...")
+		return fmt.Errorf("usage: kitter install <skill>... (--project <dir> | --global) --target <target>...: %w", domain.ErrInvalidArgument)
 	}
 	if globalScope && projectPath != "" {
-		return fmt.Errorf("cannot combine --global with --project")
+		return fmt.Errorf("cannot combine --global with --project: %w", domain.ErrInvalidArgument)
 	}
 	if !globalScope && projectPath == "" {
-		return fmt.Errorf("either --project <dir> or --global is required")
+		return fmt.Errorf("either --project <dir> or --global is required: %w", domain.ErrInvalidArgument)
+	}
+	mode, err := parseInstallModeFlags(modeFlag, copyShorthand)
+	if err != nil {
+		return err
 	}
 
-	reg, err := a.registry()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
 	if len(rawTargets) == 0 {
 		rawTargets = []string{string(domain.UniversalTarget)}
 	}
-	targets, err := parseTargets(reg, rawTargets)
+	targets, err := svc.ParseInstallTargets(rawTargets)
+	if err != nil {
+		return err
+	}
+	skills, err := svc.ResolveSkills(a.ctx, pos)
 	if err != nil {
 		return err
 	}
 
-	lib, err := a.library()
-	if err != nil {
-		return err
-	}
-	skills, err := resolveSkills(a.ctx, lib, pos)
-	if err != nil {
-		return err
+	req := core.InstallSkillsRequest{
+		Skills:     skills,
+		ProjectDir: projectPath,
+		Global:     globalScope,
+		Targets:    targets,
+		Overwrite:  yes,
+		Mode:       mode,
+		Force:      force || yes,
+		DryRun:     dryRun,
 	}
 
-	var destDir string
-	if globalScope {
-		destDir, err = platform.UserHome()
+	if dryRun {
+		actions, err := svc.InstallWithOptions(a.ctx, req)
 		if err != nil {
 			return err
 		}
-	} else {
-		destDir, err = canonicalProject(projectPath)
-		if err != nil {
-			return err
-		}
+		return WriteDryRun(a.stdout, jsonOut, "install", deployActionsToDryRun(actions))
 	}
 
-	var plan project.InstallPlan
-	for _, s := range skills {
-		if err := plan.Add(a.ctx, reg, destDir, s.Path, s.Record.Name, targets); err != nil {
-			return err
-		}
-	}
-	if conflicts := plan.Conflicts(); len(conflicts) > 0 && !yes {
-		paths := make([]string, 0, len(conflicts))
-		for _, c := range conflicts {
-			paths = append(paths, c.Destination)
-		}
-		return fmt.Errorf("existing installations would be overwritten (%s); re-run with --yes to confirm", strings.Join(paths, ", "))
-	}
-	if err := plan.Execute(); err != nil {
+	res, err := svc.InstallSkills(a.ctx, req)
+	if err != nil {
 		return err
-	}
-	if !globalScope {
-		_, _ = project.RegisterProject(a.dataDir, destDir)
 	}
 
 	if jsonOut {
@@ -103,14 +96,20 @@ func (a *appCtx) cmdInstall(args []string) error {
 		for _, s := range skills {
 			names = append(names, s.Record.Name)
 		}
+		effectiveMode := mode
+		if effectiveMode == "" {
+			effectiveMode = domain.NormalizeInstallMode(svc.Config().DefaultInstallMode)
+		}
 		return a.writeJSON(map[string]any{
 			"scope":   scopeLabel(globalScope),
-			"project": destDir,
+			"project": res.Destination,
 			"targets": targets,
 			"skills":  names,
+			"mode":    effectiveMode,
+			"actions": res.Actions,
 		})
 	}
-	fmt.Fprintf(a.stdout, "Installed %d skill(s) into %s\n", len(skills), destDir)
+	fmt.Fprintf(a.stdout, "Installed %d skill(s) into %s\n", res.Installed, res.Destination)
 	return nil
 }
 
@@ -119,7 +118,8 @@ func (a *appCtx) cmdUninstall(args []string) error {
 	var globalScope bool
 	var rawTargets []string
 	var rawPaths []string
-	var includeUnmanaged bool
+	var includeUnmanaged, force, copyShorthand, dryRun bool
+	var modeFlag string
 	jsonOut := a.jsonOut
 
 	p := newArgParser()
@@ -128,100 +128,69 @@ func (a *appCtx) cmdUninstall(args []string) error {
 	p.stringSliceFlag("target", "t", &rawTargets)
 	p.stringSliceFlag("path", "", &rawPaths)
 	p.boolFlag("include-unmanaged", "", &includeUnmanaged)
+	p.stringFlag("mode", "", &modeFlag)
+	p.boolFlag("copy", "", &copyShorthand)
+	p.boolFlag("force", "", &force)
+	p.boolFlag("dry-run", "", &dryRun)
 	p.boolFlag("json", "", &jsonOut)
 	pos, err := p.parse(args)
 	if errors.Is(err, errHelpRequested) {
-		fmt.Fprintln(a.stdout, "Usage: kitter uninstall [<skill>...] [--path <path>...] (--project <dir> | --global) [--target <target>...] [--include-unmanaged]")
+		fmt.Fprintln(a.stdout, "Usage: kitter uninstall [<skill>...] [--path <path>...] (--project <dir> | --global) [--target <target>...] [--include-unmanaged] [--mode symlink|copy] [--copy] [--force] [--dry-run] [--json]")
 		return errHelpRequested
 	}
 	if err != nil {
 		return err
 	}
 	if len(pos) == 0 && len(rawPaths) == 0 {
-		return fmt.Errorf("specify at least one skill name or --path to uninstall")
+		return fmt.Errorf("specify at least one skill name or --path to uninstall: %w", domain.ErrInvalidArgument)
 	}
 	if globalScope && projectPath != "" {
-		return fmt.Errorf("cannot combine --global with --project")
+		return fmt.Errorf("cannot combine --global with --project: %w", domain.ErrInvalidArgument)
 	}
 	if !globalScope && projectPath == "" {
-		return fmt.Errorf("either --project <dir> or --global is required")
+		return fmt.Errorf("either --project <dir> or --global is required: %w", domain.ErrInvalidArgument)
 	}
-
-	reg, err := a.registry()
-	if err != nil {
-		return err
-	}
-	lib, err := a.library()
-	if err != nil {
+	if _, err := parseInstallModeFlags(modeFlag, copyShorthand); err != nil {
 		return err
 	}
 
-	var destDir string
-	if globalScope {
-		destDir, err = platform.UserHome()
-		if err != nil {
-			return err
-		}
-	} else {
-		destDir, err = canonicalProject(projectPath)
-		if err != nil {
-			return err
-		}
+	svc, err := a.service()
+	if err != nil {
+		return err
 	}
 
-	var targetFilter map[domain.InstallTarget]bool
+	var targets []domain.InstallTarget
 	if len(rawTargets) > 0 {
-		parsed, err := parseTargets(reg, rawTargets)
+		targets, err = svc.ParseInstallTargets(rawTargets)
 		if err != nil {
 			return err
 		}
-		targetFilter = map[domain.InstallTarget]bool{}
-		for _, t := range parsed {
-			targetFilter[t] = true
-		}
 	}
 
-	installed, err := project.List(a.ctx, reg, destDir, lib.LibraryDir())
+	req := core.UninstallSkillsRequest{
+		SkillSelectors:   pos,
+		Paths:            rawPaths,
+		ProjectDir:       projectPath,
+		Global:           globalScope,
+		Targets:          targets,
+		IncludeUnmanaged: includeUnmanaged,
+		Force:            force,
+		DryRun:           dryRun,
+	}
+
+	if dryRun {
+		actions, err := svc.UninstallWithOptions(a.ctx, req)
+		if err != nil {
+			return err
+		}
+		return WriteDryRun(a.stdout, jsonOut, "uninstall", deployActionsToDryRun(actions))
+	}
+
+	report, err := svc.UninstallSkills(a.ctx, req)
 	if err != nil {
 		return err
 	}
 
-	// Build selected skill names (supporting both library selector and direct folder name).
-	skillNames := map[string]bool{}
-	for _, sel := range pos {
-		if s, err := lib.Resolve(a.ctx, sel); err == nil {
-			skillNames[s.Record.Name] = true
-		} else {
-			skillNames[sel] = true
-		}
-	}
-	pathKeys := map[string]bool{}
-	for _, rp := range rawPaths {
-		abs, err := filepath.Abs(rp)
-		if err != nil {
-			return err
-		}
-		pathKeys[project.InstallationKey(abs)] = true
-	}
-
-	var toRemove []domain.ProjectSkillInstallation
-	for _, ps := range installed {
-		for _, inst := range ps.Installations {
-			matched := skillNames[ps.Name] || pathKeys[project.InstallationKey(inst.Path)]
-			if !matched {
-				continue
-			}
-			if targetFilter != nil && !targetFilter[inst.Target] {
-				continue
-			}
-			if !inst.Managed && !includeUnmanaged {
-				continue
-			}
-			toRemove = append(toRemove, inst)
-		}
-	}
-
-	report := project.RemoveSkills(a.ctx, reg, toRemove)
 	if jsonOut {
 		failures := report.Failures
 		if failures == nil {
@@ -251,18 +220,12 @@ func (a *appCtx) cmdProjects(args []string) error {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(pos, " "))
 	}
 
-	cfg, err := config.LoadFrom(a.dataDir)
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	paths := config.ProjectPaths(cfg)
-	if paths == nil {
-		paths = []string{}
-	}
-
+	paths := svc.RememberedProjects()
 	if jsonOut {
-		reg, _ := a.registry()
-		lib, _ := a.library()
 		type projectItem struct {
 			Path   string `json:"path"`
 			Skills int    `json:"skills"`
@@ -270,10 +233,8 @@ func (a *appCtx) cmdProjects(args []string) error {
 		out := make([]projectItem, 0, len(paths))
 		for _, proj := range paths {
 			count := 0
-			if reg != nil && lib != nil {
-				if list, err := project.List(a.ctx, reg, proj, lib.LibraryDir()); err == nil {
-					count = len(list)
-				}
+			if list, err := svc.ListProjectSkills(a.ctx, proj); err == nil {
+				count = len(list)
 			}
 			out = append(out, projectItem{Path: proj, Skills: count})
 		}
@@ -283,8 +244,8 @@ func (a *appCtx) cmdProjects(args []string) error {
 		fmt.Fprintln(a.stdout, i18n.T("cli.no_installations"))
 		return nil
 	}
-	for _, proj := range paths {
-		fmt.Fprintln(a.stdout, proj)
+	for _, p := range paths {
+		fmt.Fprintln(a.stdout, p)
 	}
 	return nil
 }
@@ -294,4 +255,49 @@ func scopeLabel(global bool) string {
 		return "global"
 	}
 	return "project"
+}
+
+func parseInstallModeFlags(modeStr string, copyShorthand bool) (domain.InstallMode, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(modeStr))
+	if trimmed != "" && copyShorthand && trimmed != string(domain.InstallModeCopy) {
+		return "", fmt.Errorf("cannot combine --copy with --mode %s: %w", modeStr, domain.ErrInvalidArgument)
+	}
+	if copyShorthand {
+		return domain.InstallModeCopy, nil
+	}
+	switch trimmed {
+	case "":
+		return "", nil
+	case string(domain.InstallModeSymlink):
+		return domain.InstallModeSymlink, nil
+	case string(domain.InstallModeCopy):
+		return domain.InstallModeCopy, nil
+	default:
+		return "", fmt.Errorf("invalid --mode %q (expected symlink or copy): %w", modeStr, domain.ErrInvalidArgument)
+	}
+}
+
+func deployActionsToDryRun(actions []project.DeployAction) []DryRunAction {
+	out := make([]DryRunAction, 0, len(actions))
+	for _, act := range actions {
+		var details []string
+		if act.SkillName != "" {
+			details = append(details, act.SkillName)
+		}
+		if act.Target != "" {
+			details = append(details, "target="+string(act.Target))
+		}
+		if act.Mode != "" {
+			details = append(details, "mode="+string(act.Mode))
+		}
+		if act.Conflict != "" {
+			details = append(details, "conflict="+act.Conflict)
+		}
+		out = append(out, DryRunAction{
+			Op:     act.Action,
+			Target: act.Path,
+			Detail: strings.Join(details, ", "),
+		})
+	}
+	return out
 }

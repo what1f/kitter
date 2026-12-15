@@ -248,6 +248,7 @@ func renderPresetsDetail(store *app.Store, st *presetsState) {
 				)
 			})
 		})
+		kit.WindowDragStrip(24)
 	})
 }
 

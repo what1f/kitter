@@ -5,242 +5,236 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/what1f/kitter/internal/core"
 	"github.com/what1f/kitter/internal/core/preset"
-	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 func (a *appCtx) cmdPresetInstall(args []string) error {
-	var projectPath string
+	var projectPath, modeFlag string
 	var globalScope bool
 	var rawTargets []string
-	var yes, overwriteConflicts, skipConflicts bool
+	var yes, overwriteConflicts, skipConflicts, copyShorthand, dryRun bool
 	jsonOut := a.jsonOut
 
 	p := newArgParser()
 	p.stringFlag("project", "", &projectPath)
 	p.boolFlag("global", "g", &globalScope)
 	p.stringSliceFlag("target", "t", &rawTargets)
+	p.stringFlag("mode", "", &modeFlag)
+	p.boolFlag("copy", "", &copyShorthand)
+	p.boolFlag("dry-run", "", &dryRun)
 	p.boolFlag("yes", "y", &yes)
 	p.boolFlag("overwrite-conflicts", "", &overwriteConflicts)
 	p.boolFlag("skip-conflicts", "", &skipConflicts)
 	p.boolFlag("json", "", &jsonOut)
 	pos, err := p.parse(args)
 	if errors.Is(err, errHelpRequested) {
-		fmt.Fprintln(a.stdout, "Usage: kitter preset install <preset> (--project <dir> | --global) [--target <target>...] [-y] [--overwrite-conflicts | --skip-conflicts]")
+		fmt.Fprintln(a.stdout, "Usage: kitter preset install <preset> (--project <dir> | --global) [--target <target>...] [--mode symlink|copy] [--copy] [--dry-run] [-y] [--overwrite-conflicts | --skip-conflicts] [--json]")
 		return errHelpRequested
 	}
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || (overwriteConflicts && skipConflicts) || (globalScope && projectPath != "") || (!globalScope && projectPath == "") {
-		return fmt.Errorf("usage: kitter preset install <preset> (--project <dir> | --global) [--target <target>...]")
+	if len(pos) != 1 || (globalScope && projectPath != "") || (!globalScope && projectPath == "") || (overwriteConflicts && skipConflicts) {
+		return fmt.Errorf("usage: kitter preset install <preset> (--project <dir> | --global) --target <target>...: %w", domain.ErrInvalidArgument)
+	}
+	mode, err := parseInstallModeFlags(modeFlag, copyShorthand)
+	if err != nil {
+		return err
 	}
 
-	reg, err := a.registry()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
 	if len(rawTargets) == 0 {
 		rawTargets = []string{string(domain.UniversalTarget)}
 	}
-	targets, err := parseTargets(reg, rawTargets)
+	targets, err := svc.ParseInstallTargets(rawTargets)
 	if err != nil {
 		return err
 	}
 
-	destDir, err := resolvePresetTargetDir(projectPath, globalScope)
-	if err != nil {
-		return err
-	}
-	store, err := a.presetStore()
-	if err != nil {
-		return err
-	}
-	pr, err := store.Resolve(pos[0])
-	if err != nil {
-		return err
-	}
-	lib, err := a.library()
-	if err != nil {
-		return err
-	}
-	skills, err := lib.ListSummaries(a.ctx)
-	if err != nil {
-		return err
+	if dryRun {
+		actions, err := a.planPresetInstallDryRun(svc, pos[0], projectPath, globalScope, targets, mode, yes)
+		if err != nil {
+			return err
+		}
+		return WriteDryRun(a.stdout, jsonOut, "preset install", actions)
 	}
 
-	decisions, err := buildPresetFileDecisions(store, pr.ID, destDir, overwriteConflicts, skipConflicts)
+	var res core.PresetInstallResult
+	err = withTemporaryInstallMode(svc, mode, func() error {
+		var installErr error
+		res, installErr = svc.InstallPreset(a.ctx, core.PresetInstallRequest{
+			PresetSelector:     pos[0],
+			ProjectDir:         projectPath,
+			Global:             globalScope,
+			Targets:            targets,
+			OverwriteConflicts: overwriteConflicts,
+			SkipConflicts:      skipConflicts,
+		})
+		return installErr
+	})
 	if err != nil {
-		return err
+		return formatPresetFileConflictErr(err)
 	}
-	report, err := store.InstallWithDecisions(a.ctx, pr.ID, destDir, targets, skills, decisions)
-	if err != nil {
-		return err
+
+	failures := make([]string, 0, len(res.Report.Failures))
+	for _, f := range res.Report.Failures {
+		failures = append(failures, fmt.Sprintf("%s: %s", f.Skill, f.Error))
 	}
-	if !globalScope {
-		_, _ = project.RegisterProject(a.dataDir, destDir)
-	}
-	failures := presetFailureStrings(report.Failures)
 	if jsonOut {
 		return a.writeJSON(map[string]any{
-			"preset":    pr.Name,
-			"project":   destDir,
-			"targets":   targets,
-			"installed": report.Installed,
-			"removed":   report.Removed,
+			"preset":    res.Preset.Name,
+			"id":        res.Preset.ID,
+			"project":   res.Destination,
+			"installed": res.Report.Installed,
 			"failures":  failures,
 		})
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("%s", i18n.TN("cli.operations_failed", len(failures), "failures", strings.Join(failures, "; ")))
+		return finishBatch(a.stdout, a.stderr, "cli.synced_projects", 0, failures)
 	}
-	fmt.Fprintf(a.stdout, "Installed preset %s into %s (%d skill(s))\n", pr.Name, destDir, report.Installed)
+	fmt.Fprintf(a.stdout, "Installed preset %s into %s (%d skill(s))\n", res.Preset.Name, res.Destination, res.Report.Installed)
 	return nil
 }
 
 func (a *appCtx) cmdPresetSync(args []string) error {
-	var projectPath string
+	var projectPath, modeFlag string
 	var globalScope bool
-	var force, overwriteConflicts, skipConflicts bool
+	var force, overwriteConflicts, skipConflicts, copyShorthand, dryRun bool
 	jsonOut := a.jsonOut
 
 	p := newArgParser()
 	p.stringFlag("project", "", &projectPath)
 	p.boolFlag("global", "g", &globalScope)
 	p.boolFlag("force", "", &force)
+	p.stringFlag("mode", "", &modeFlag)
+	p.boolFlag("copy", "", &copyShorthand)
+	p.boolFlag("dry-run", "", &dryRun)
 	p.boolFlag("overwrite-conflicts", "", &overwriteConflicts)
 	p.boolFlag("skip-conflicts", "", &skipConflicts)
 	p.boolFlag("json", "", &jsonOut)
 	pos, err := p.parse(args)
 	if errors.Is(err, errHelpRequested) {
-		fmt.Fprintln(a.stdout, "Usage: kitter preset sync [<preset>] [--project <dir> | --global] [--force] [--overwrite-conflicts | --skip-conflicts]")
+		fmt.Fprintln(a.stdout, "Usage: kitter preset sync [<preset>] [--project <dir> | --global] [--force] [--mode symlink|copy] [--copy] [--dry-run] [--overwrite-conflicts | --skip-conflicts] [--json]")
 		return errHelpRequested
 	}
 	if err != nil {
 		return err
 	}
 	if len(pos) > 1 || (overwriteConflicts && skipConflicts) || (globalScope && projectPath != "") {
-		return fmt.Errorf("usage: kitter preset sync [<preset>] [--project <dir> | --global] [--force]")
+		return fmt.Errorf("usage: kitter preset sync [<preset>] [--project <dir> | --global] [--force]: %w", domain.ErrInvalidArgument)
 	}
-
-	store, err := a.presetStore()
-	if err != nil {
-		return err
-	}
-	lib, err := a.library()
-	if err != nil {
-		return err
-	}
-	skills, err := lib.ListSummaries(a.ctx)
+	mode, err := parseInstallModeFlags(modeFlag, copyShorthand)
 	if err != nil {
 		return err
 	}
 
-	var presetIDs []string
+	svc, err := a.service()
+	if err != nil {
+		return err
+	}
+	presetSel := ""
 	if len(pos) == 1 {
-		pr, err := store.Resolve(pos[0])
+		presetSel = pos[0]
+	}
+
+	if dryRun {
+		actions, err := a.planPresetSyncDryRun(svc, presetSel, projectPath, globalScope, mode)
 		if err != nil {
 			return err
 		}
-		presetIDs = []string{pr.ID}
-	} else {
-		for _, pr := range store.List() {
-			presetIDs = append(presetIDs, pr.ID)
-		}
+		return WriteDryRun(a.stdout, jsonOut, "preset sync", actions)
 	}
 
-	var filterDir string
-	if globalScope || projectPath != "" {
-		filterDir, err = resolvePresetTargetDir(projectPath, globalScope)
-		if err != nil {
-			return err
-		}
-	}
-
-	synced := 0
-	var failures []string
-	for _, pid := range presetIDs {
-		for _, inst := range store.Installations(pid) {
-			if filterDir != "" && !platform.SamePath(inst.Project, filterDir) {
-				continue
-			}
-			decisions, err := buildPresetFileDecisions(store, pid, inst.Project, overwriteConflicts, skipConflicts)
-			if err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %v", inst.Project, err))
-				continue
-			}
-			report, err := store.SyncWithOptions(a.ctx, pid, inst.Project, skills, preset.SyncOptions{
-				OverwriteModified: force,
-				Decisions:         decisions,
-			})
-			if err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %v", inst.Project, err))
-				continue
-			}
-			failures = append(failures, presetFailureStrings(report.Failures)...)
-			synced++
-		}
+	var res core.PresetSyncBatchResult
+	err = withTemporaryInstallMode(svc, mode, func() error {
+		var syncErr error
+		res, syncErr = svc.SyncPresets(a.ctx, core.PresetSyncBatchRequest{
+			PresetSelector:     presetSel,
+			ProjectDir:         projectPath,
+			Global:             globalScope,
+			Force:              force,
+			OverwriteConflicts: overwriteConflicts,
+			SkipConflicts:      skipConflicts,
+		})
+		return syncErr
+	})
+	if err != nil {
+		return formatPresetFileConflictErr(err)
 	}
 
 	if jsonOut {
+		failures := res.Failures
 		if failures == nil {
 			failures = []string{}
 		}
 		return a.writeJSON(map[string]any{
-			"synced":   synced,
+			"synced":   res.Synced,
 			"failures": failures,
 		})
 	}
-	return finishBatch(a.stdout, a.stderr, "cli.synced_projects", synced, failures)
+	return finishBatch(a.stdout, a.stderr, "cli.synced_projects", res.Synced, res.Failures)
 }
 
 func (a *appCtx) cmdPresetUninstall(args []string) error {
-	var projectPath string
-	var globalScope bool
+	var projectPath, modeFlag string
+	var globalScope, copyShorthand, dryRun bool
+	jsonOut := a.jsonOut
+
 	p := newArgParser()
 	p.stringFlag("project", "", &projectPath)
 	p.boolFlag("global", "g", &globalScope)
+	p.stringFlag("mode", "", &modeFlag)
+	p.boolFlag("copy", "", &copyShorthand)
+	p.boolFlag("dry-run", "", &dryRun)
+	p.boolFlag("json", "", &jsonOut)
 	pos, err := p.parse(args)
 	if errors.Is(err, errHelpRequested) {
-		fmt.Fprintln(a.stdout, "Usage: kitter preset uninstall <preset> (--project <dir> | --global)")
+		fmt.Fprintln(a.stdout, "Usage: kitter preset uninstall <preset> (--project <dir> | --global) [--mode symlink|copy] [--copy] [--dry-run] [--json]")
 		return errHelpRequested
 	}
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 || (globalScope && projectPath != "") || (!globalScope && projectPath == "") {
-		return fmt.Errorf("usage: kitter preset uninstall <preset> (--project <dir> | --global)")
+		return fmt.Errorf("usage: kitter preset uninstall <preset> (--project <dir> | --global): %w", domain.ErrInvalidArgument)
+	}
+	if _, err := parseInstallModeFlags(modeFlag, copyShorthand); err != nil {
+		return err
 	}
 
-	destDir, err := resolvePresetTargetDir(projectPath, globalScope)
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	store, err := a.presetStore()
+	if dryRun {
+		actions, err := a.planPresetUninstallDryRun(svc, pos[0], projectPath, globalScope)
+		if err != nil {
+			return err
+		}
+		return WriteDryRun(a.stdout, jsonOut, "preset uninstall", actions)
+	}
+
+	pr, destDir, report, err := svc.UninstallPreset(a.ctx, pos[0], projectPath, globalScope)
 	if err != nil {
 		return err
 	}
-	pr, err := store.Resolve(pos[0])
-	if err != nil {
-		return err
+	failures := make([]string, 0, len(report.Failures))
+	for _, f := range report.Failures {
+		failures = append(failures, fmt.Sprintf("%s: %s", f.Skill, f.Error))
 	}
-	lib, err := a.library()
-	if err != nil {
-		return err
-	}
-	skills, err := lib.ListSummaries(a.ctx)
-	if err != nil {
-		return err
-	}
-	report, err := store.Uninstall(a.ctx, pr.ID, destDir, skills)
-	if err != nil {
-		return err
-	}
-	if len(report.Failures) > 0 {
-		return fmt.Errorf("%s", strings.Join(presetFailureStrings(report.Failures), "; "))
+	if jsonOut {
+		return a.writeJSON(map[string]any{
+			"preset":   pr.Name,
+			"project":  destDir,
+			"removed":  report.Removed,
+			"failures": failures,
+		})
 	}
 	fmt.Fprintf(a.stdout, "Uninstalled preset %s from %s\n", pr.Name, destDir)
 	return nil
@@ -267,61 +261,17 @@ func (a *appCtx) cmdPresetStatus(args []string) error {
 		return fmt.Errorf("usage: kitter preset status [<preset>] [--project <dir> | --global] [--json]")
 	}
 
-	store, err := a.presetStore()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	lib, err := a.library()
-	if err != nil {
-		return err
-	}
-	skills, err := lib.ListSummaries(a.ctx)
-	if err != nil {
-		return err
-	}
-
-	var presets []domain.Preset
+	presetSel := ""
 	if len(pos) == 1 {
-		pr, err := store.Resolve(pos[0])
-		if err != nil {
-			return err
-		}
-		presets = []domain.Preset{pr}
-	} else {
-		presets = store.List()
+		presetSel = pos[0]
 	}
-
-	var filterDir string
-	if globalScope || projectPath != "" {
-		filterDir, err = resolvePresetTargetDir(projectPath, globalScope)
-		if err != nil {
-			return err
-		}
-	}
-
-	type statusEntry struct {
-		Preset  string              `json:"preset"`
-		ID      string              `json:"id"`
-		Project string              `json:"project"`
-		Status  domain.PresetStatus `json:"status"`
-	}
-	entries := []statusEntry{}
-	for _, pr := range presets {
-		for _, inst := range store.Installations(pr.ID) {
-			if filterDir != "" && !platform.SamePath(inst.Project, filterDir) {
-				continue
-			}
-			st, err := store.Status(a.ctx, pr.ID, inst.Project, skills)
-			if err != nil {
-				return err
-			}
-			entries = append(entries, statusEntry{
-				Preset:  pr.Name,
-				ID:      pr.ID,
-				Project: inst.Project,
-				Status:  st,
-			})
-		}
+	entries, err := svc.PresetStatuses(a.ctx, presetSel, projectPath, globalScope)
+	if err != nil {
+		return err
 	}
 	if jsonOut {
 		return a.writeJSON(entries)
@@ -338,4 +288,20 @@ func (a *appCtx) cmdPresetStatus(args []string) error {
 		fmt.Fprintf(a.stdout, "%-20s %-12s %s\n", e.Preset, state, e.Project)
 	}
 	return nil
+}
+
+func formatPresetFileConflictErr(err error) error {
+	var conflict *domain.FileConflictError
+	if errors.As(err, &conflict) {
+		return fmt.Errorf("file conflict(s): %s (%s): %w", strings.Join(conflict.Paths, ", "), i18n.T("cli.file_conflict_hint"), conflict)
+	}
+	return err
+}
+
+func presetFailureStrings(failures []preset.SkillFailure) []string {
+	out := make([]string, 0, len(failures))
+	for _, f := range failures {
+		out = append(out, fmt.Sprintf("%s: %s", f.Skill, f.Error))
+	}
+	return out
 }

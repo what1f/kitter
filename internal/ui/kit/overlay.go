@@ -147,6 +147,30 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], content func(), place ...
 	}, place...)
 }
 
+// MenuPopover attaches a compact themed dropdown menu panel backed by MaterialPopover.
+// Matches kit.Select and kit.ContextMenu (4px outer padding, 2px row gap, concentric inner radius).
+func MenuPopover(anchor ui.Element, open *ui.Signal[bool], content func(), place ...ui.Placement) {
+	skin := ActiveSkin()
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		ds.ApplySurface(panel, skin, ds.MaterialPopover)
+		panel.BaseStyle(
+			s.Direction(s.Vertical),
+			s.Padding(4),
+			s.Gap(2),
+			s.MinWidth(180),
+			s.Overflow(s.Clip),
+			ds.TransitionPanel(),
+			s.Enter(s.Opacity(0), s.Y(-4)),
+			s.Exit(s.Opacity(0), s.Y(-4)),
+		).Style(
+			s.Radius(func() float32 { return resolveSkin(skin.Get()).Shape.RadiusLG }),
+		)
+		if content != nil {
+			content()
+		}
+	}, place...)
+}
+
 // ContextMenuItem describes a single entry in a kit.ContextMenu.
 type ContextMenuItem struct {
 	Label     string
@@ -219,18 +243,26 @@ func ContextMenu(target ui.Element, build func() []ContextMenuItem) ui.Element {
 					}
 					return s.Of(
 						s.MinHeight(sk.Size.ControlSM),
-						s.Radius(sk.Shape.RadiusSM),
+						s.Radius(ds.ConcentricRadius(sk.Shape.RadiusLG, 4)),
 						s.FontSize(sk.Text.Base),
 						s.TextColor(col),
+						s.Hover(s.Background(sk.Colors.Hover)),
 					)
 				}),
 			).Children(func() {
 				if it.Icon != "" {
-					Icon(it.Icon, 14)
+					Icon(it.Icon, 14).Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+						sk := resolveSkin(skin.Get())
+						ic := sk.Colors.Secondary
+						if it.Danger {
+							ic = sk.Colors.Danger
+						}
+						return s.TextColor(ic)
+					}))
 				}
 				ui.Text(it.Label).BaseStyle(s.Grow(1), s.SingleLine(true))
 				if it.Checked {
-					Icon(ds.IconCheck, 13).Style(s.TextColor(s.Palette.Accent))
+					Icon(ds.IconCheck, 14).Style(s.NoShrink(true), s.TextColor(s.Palette.Text))
 				}
 			})
 		}

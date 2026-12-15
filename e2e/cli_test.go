@@ -156,7 +156,7 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 	cli.runJSON(&initialSkills, "list", "--json")
 	foundBuiltin := false
 	for _, s := range initialSkills {
-		if s.ID == "_kitter-builtin" && s.Name == "kitter" {
+		if s.ID == "id:_kitter-builtin" && s.Name == "kitter" {
 			foundBuiltin = true
 			break
 		}
@@ -211,10 +211,10 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 		Scope  string `json:"scope"`
 		Path   string `json:"path"`
 		Agents []struct {
-			AgentID string `json:"agent_id"`
-			Skills  []struct {
-				Name    string `json:"name"`
-				Managed bool   `json:"managed"`
+			Agent  string `json:"agent"`
+			Skills []struct {
+				Name string `json:"name"`
+				Path string `json:"path"`
 			} `json:"skills"`
 		} `json:"agents"`
 	}
@@ -225,7 +225,7 @@ func TestCLIEndToEndWorkflow(t *testing.T) {
 	discoveredAlpha := false
 	for _, ag := range effOut.Agents {
 		for _, sk := range ag.Skills {
-			if sk.Name == "alpha-skill" && sk.Managed {
+			if sk.Name == "alpha-skill" && sk.Path != "" {
 				discoveredAlpha = true
 				break
 			}

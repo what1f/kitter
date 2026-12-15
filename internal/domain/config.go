@@ -26,6 +26,7 @@ type AppConfig struct {
 	Language                      Language          `json:"language"`
 	Theme                         ThemeMode         `json:"theme"`
 	ThemeStyle                    string            `json:"theme_style"`
+	DefaultInstallMode            InstallMode       `json:"default_install_mode,omitempty"`
 	LibraryDir                    string            `json:"library_dir"`
 	RecentProjects                []string          `json:"recent_projects"`
 	ProjectActivity               map[string]uint64 `json:"project_activity"`
@@ -41,6 +42,7 @@ func DefaultAppConfig(libraryDir string) AppConfig {
 		Language:             LanguageSystem,
 		Theme:                ThemeModeSystem,
 		ThemeStyle:           DefaultThemeStyle,
+		DefaultInstallMode:   InstallModeSymlink,
 		LibraryDir:           libraryDir,
 		RecentProjects:       []string{},
 		ProjectActivity:      map[string]uint64{},

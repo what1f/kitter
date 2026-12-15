@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/what1f/kitter/internal/core/library"
 	"github.com/what1f/kitter/internal/domain"
@@ -43,35 +44,72 @@ type entryState struct {
 }
 
 type plannedEntry struct {
-	conflict InstallConflict
-	expected entryState
+	conflict      InstallConflict
+	expected      entryState
+	mode          domain.InstallMode
+	target        domain.InstallTarget
+	projectDir    string
+	skillStorage  string
+	managedBySame bool
 }
 
 // InstallPlan stages one or more skill installations, detects conflicts before
 // touching disk, verifies no TOCTOU drift, and executes with same-filesystem rollback.
 type InstallPlan struct {
-	entries []plannedEntry
+	entries      []plannedEntry
+	manifestPath string
 }
 
-// Add stages installing name from sourceDir into targets under projectDir.
+// Add stages installing name from sourceDir into targets under projectDir using symlink mode.
 func (p *InstallPlan) Add(
 	ctx context.Context,
 	reg *agent.Registry,
 	projectDir, sourceDir, name string,
 	targets []domain.InstallTarget,
 ) error {
+	return p.AddWithOptions(ctx, reg, projectDir, sourceDir, name, targets, InstallOptions{
+		Mode: domain.InstallModeSymlink,
+	})
+}
+
+// AddWithOptions stages installing name from sourceDir into targets under projectDir
+// honoring InstallOptions (symlink or copy mode, manifest tracking).
+func (p *InstallPlan) AddWithOptions(
+	ctx context.Context,
+	reg *agent.Registry,
+	projectDir, sourceDir, name string,
+	targets []domain.InstallTarget,
+	opts InstallOptions,
+) error {
 	if info, err := os.Stat(projectDir); err != nil || !info.IsDir() {
 		return fmt.Errorf("%s: %w", i18n.T("errors.project_missing", "path", projectDir), domain.ErrNotFound)
 	}
-	roots, err := resolveInstallationRoots(ctx, reg, projectDir, targets)
+	dests, err := resolveTargetDests(ctx, reg, projectDir, name, targets, true)
 	if err != nil {
 		return err
 	}
-	return p.AddToRoots(sourceDir, name, roots)
+	if opts.ManifestPath != "" {
+		p.manifestPath = opts.ManifestPath
+	}
+	return p.addTargetDests(projectDir, sourceDir, name, dests, opts)
 }
 
 // AddToRoots stages installing name from sourceDir into explicit target directories.
 func (p *InstallPlan) AddToRoots(sourceDir, name string, roots []string) error {
+	dests := make([]targetDest, 0, len(roots))
+	for _, parent := range roots {
+		dests = append(dests, targetDest{path: filepath.Join(parent, name)})
+	}
+	return p.addTargetDests("", sourceDir, name, dests, InstallOptions{
+		Mode: domain.InstallModeSymlink,
+	})
+}
+
+func (p *InstallPlan) addTargetDests(
+	projectDir, sourceDir, name string,
+	dests []targetDest,
+	opts InstallOptions,
+) error {
 	if err := library.ValidateName(name); err != nil {
 		return err
 	}
@@ -81,8 +119,18 @@ func (p *InstallPlan) AddToRoots(sourceDir, name string, roots []string) error {
 	}
 	resolvedSrc = filepath.Clean(resolvedSrc)
 
-	for _, parent := range roots {
-		dest := filepath.Join(parent, name)
+	mode := domain.NormalizeInstallMode(opts.Mode)
+	storage := opts.SkillStorage
+	if storage == "" {
+		storage = filepath.Base(resolvedSrc)
+	}
+	manifest, err := LoadManifest(p.manifestPath)
+	if err != nil {
+		return err
+	}
+
+	for _, td := range dests {
+		dest := td.path
 		destKey := InstallationKey(dest)
 		duplicate := false
 		for _, prev := range p.entries {
@@ -106,6 +154,11 @@ func (p *InstallPlan) AddToRoots(sourceDir, name string, roots []string) error {
 		if st.kind == entryLink {
 			currentSrc = st.linkTarget
 		}
+		managedSame := false
+		if rec, ok := LookupDeployment(manifest, dest); ok && sameSkillRecord(rec, storage, name) {
+			managedSame = true
+		}
+
 		p.entries = append(p.entries, plannedEntry{
 			conflict: InstallConflict{
 				Name:          name,
@@ -113,26 +166,35 @@ func (p *InstallPlan) AddToRoots(sourceDir, name string, roots []string) error {
 				Source:        resolvedSrc,
 				CurrentSource: currentSrc,
 			},
-			expected: st,
+			expected:      st,
+			mode:          mode,
+			target:        td.target,
+			projectDir:    projectDir,
+			skillStorage:  storage,
+			managedBySame: managedSame,
 		})
 	}
 	return nil
 }
 
 // Conflicts returns all planned entries whose destination is currently occupied
-// by something other than a link already pointing at the desired source.
+// by something other than an existing installation already managed by this skill.
 func (p *InstallPlan) Conflicts() []InstallConflict {
 	var out []InstallConflict
 	for _, item := range p.entries {
-		if item.expected.kind != entryMissing && !isUnchangedSource(item.conflict, item.expected) {
-			out = append(out, item.conflict)
+		if item.expected.kind == entryMissing {
+			continue
 		}
+		if isUnchangedEntry(item) || item.managedBySame {
+			continue
+		}
+		out = append(out, item.conflict)
 	}
 	return out
 }
 
-// Execute validates all destinations against their planned states and creates
-// links atomically, rolling back backups if any step fails.
+// Execute validates all destinations against their planned states and materializes
+// symlinks or copies atomically, rolling back backups if any step fails.
 func (p *InstallPlan) Execute() error {
 	for _, item := range p.entries {
 		cur, err := inspectEntryState(item.conflict.Destination)
@@ -151,42 +213,86 @@ func (p *InstallPlan) Execute() error {
 		}
 	}
 
+	manifest, err := LoadManifest(p.manifestPath)
+	if err != nil {
+		return err
+	}
+
 	type appliedChange struct {
 		destination string
 		backupDir   string
 		created     bool
 	}
 	var applied []appliedChange
+	now := uint64(time.Now().Unix())
 
 	execErr := func() error {
 		for _, item := range p.entries {
-			if isUnchangedSource(item.conflict, item.expected) {
+			mode := domain.NormalizeInstallMode(item.mode)
+			if isUnchangedEntry(item) {
+				if p.manifestPath != "" {
+					var dh string
+					if mode == domain.InstallModeCopy {
+						dh, _ = platform.HashDirSHA256(item.conflict.Destination)
+					}
+					UpsertDeployment(&manifest, domain.DeploymentRecord{
+						SkillStorage: item.skillStorage,
+						SkillName:    item.conflict.Name,
+						ProjectDir:   item.projectDir,
+						Target:       item.target,
+						Path:         item.conflict.Destination,
+						Mode:         mode,
+						DeployedHash: dh,
+						UpdatedAt:    now,
+					})
+				}
 				continue
 			}
+
 			parent := filepath.Dir(item.conflict.Destination)
 			if err := os.MkdirAll(parent, 0o755); err != nil {
 				return err
 			}
-			backupDir := ""
-			if item.expected.kind != entryMissing {
-				tmpDir, err := os.MkdirTemp(parent, ".kitter-replace-*")
+			var stagedTmp, stagedCopy, deployedHash string
+			if mode == domain.InstallModeCopy {
+				var err error
+				stagedTmp, stagedCopy, deployedHash, err = stageCopyDir(parent, item.conflict.Source)
 				if err != nil {
 					return err
 				}
-				if err := os.Rename(item.conflict.Destination, filepath.Join(tmpDir, "original")); err != nil {
-					_ = os.RemoveAll(tmpDir)
-					return err
-				}
-				backupDir = tmpDir
+			}
+			backupDir, err := backupExistingDest(parent, item.conflict.Destination, item.expected.kind != entryMissing)
+			if err != nil {
+				_ = os.RemoveAll(stagedTmp)
+				return err
 			}
 			applied = append(applied, appliedChange{
 				destination: item.conflict.Destination,
 				backupDir:   backupDir,
 			})
-			if err := platform.CreateDirLink(item.conflict.Source, item.conflict.Destination); err != nil {
+			if mode == domain.InstallModeCopy {
+				err = os.Rename(stagedCopy, item.conflict.Destination)
+				_ = os.RemoveAll(stagedTmp)
+			} else {
+				err = platform.CreateDirLink(item.conflict.Source, item.conflict.Destination)
+			}
+			if err != nil {
 				return err
 			}
 			applied[len(applied)-1].created = true
+
+			if p.manifestPath != "" {
+				UpsertDeployment(&manifest, domain.DeploymentRecord{
+					SkillStorage: item.skillStorage,
+					SkillName:    item.conflict.Name,
+					ProjectDir:   item.projectDir,
+					Target:       item.target,
+					Path:         item.conflict.Destination,
+					Mode:         mode,
+					DeployedHash: deployedHash,
+					UpdatedAt:    now,
+				})
+			}
 		}
 		return nil
 	}()
@@ -223,18 +329,25 @@ func (p *InstallPlan) Execute() error {
 			_ = os.RemoveAll(ch.backupDir)
 		}
 	}
+	if p.manifestPath != "" {
+		return SaveManifest(p.manifestPath, manifest)
+	}
 	return nil
 }
 
-func isUnchangedSource(c InstallConflict, st entryState) bool {
-	if st.kind != entryLink {
+func isUnchangedEntry(item plannedEntry) bool {
+	if domain.NormalizeInstallMode(item.mode) == domain.InstallModeCopy {
+		if item.expected.kind != entryFiles || !item.managedBySame {
+			return false
+		}
+		curHash, err1 := platform.HashDirSHA256(item.conflict.Destination)
+		srcHash, err2 := platform.HashDirSHA256(item.conflict.Source)
+		return err1 == nil && err2 == nil && curHash == srcHash
+	}
+	if item.expected.kind != entryLink {
 		return false
 	}
-	resolved, err := filepath.EvalSymlinks(c.Destination)
-	if err != nil {
-		return false
-	}
-	return platform.SamePath(resolved, c.Source)
+	return linkPointsTo(item.conflict.Destination, item.conflict.Source)
 }
 
 func inspectEntryState(path string) (entryState, error) {
@@ -283,8 +396,7 @@ func fingerprintEntry(root string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		relSlash := filepath.ToSlash(rel)
-		h.Write([]byte(relSlash))
+		h.Write([]byte(filepath.ToSlash(rel)))
 		binary.LittleEndian.PutUint64(buf[:], uint64(info.Size()))
 		h.Write(buf[:])
 		binary.LittleEndian.PutUint64(buf[:], uint64(info.ModTime().UnixNano()))

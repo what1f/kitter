@@ -47,7 +47,7 @@ func WindowShell(sidebar func(), content func()) ui.Element {
 // WindowShellResizable arranges a draggable split shell with sidebar + main content.
 func WindowShellResizable(sidebarWidth *ui.Signal[float32], sidebar func(), content func()) *ui.SplitElement {
 	skin := ActiveSkin()
-	return SplitPane(sidebarWidth, func() {
+	sp := SplitPane(sidebarWidth, func() {
 		side := ui.Column().BaseStyle(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
@@ -66,6 +66,8 @@ func WindowShellResizable(sidebarWidth *ui.Signal[float32], sidebar func(), cont
 		ds.ApplySurface(main, skin, ds.MaterialContent)
 		main.Children(content)
 	})
+	ds.ApplySurface(sp.Element, skin, ds.MaterialWindow)
+	return sp
 }
 
 // SidebarLayout renders the application sidebar with a 44px top drag clearance for
@@ -101,7 +103,7 @@ func SidebarLayout(selected *ui.Signal[string], topItems func(), bottomItems ...
 			ui.Column().BaseStyle(
 				s.Width(s.Fill),
 				s.MinHeight(46),
-				s.Justify(s.End),
+				s.Justify(s.Center),
 				s.Gap(1),
 				s.NoShrink(true),
 			).Children(bottomItems[0])
@@ -186,7 +188,7 @@ func SidebarItem(id string, icon ds.IconName, label string, trailing ...func()) 
 	)
 	item.Children(func() {
 		if icon != "" {
-			Icon(icon, 15)
+			Icon(icon, 16)
 		}
 		ui.Text(label).BaseStyle(s.Grow(1), s.SingleLine(true))
 		if len(trailing) > 0 && trailing[0] != nil {
@@ -245,19 +247,19 @@ func PaneHeader(title string, trailing ...func()) ui.Element {
 	return PaneHeaderWithCount(title, "", trailing...)
 }
 
-// PaneHeaderWithCount renders a 48px draggable pane header with title, optional muted count, and trailing actions.
+// PaneHeaderWithCount renders a 52px draggable pane header with title, optional muted count, and trailing actions.
 func PaneHeaderWithCount[V ui.StringValue](title string, count V, trailing ...func()) ui.Element {
 	skin := ActiveSkin()
 	return ui.Column().BaseStyle(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 		ui.Row().BaseStyle(
 			s.Direction(s.Horizontal),
 			s.Width(s.Fill),
-			s.Height(48),
-			s.Padding(0, 14),
+			s.Height(52),
+			s.Padding(0, 12),
 			s.Align(s.Center),
 			s.Gap(8),
 		).DragWindow().Children(func() {
-			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(9), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Text(title).BaseStyle(
 					s.SingleLine(true),
 					s.FontWeight(s.Semibold),
@@ -267,11 +269,11 @@ func PaneHeaderWithCount[V ui.StringValue](title string, count V, trailing ...fu
 				)
 				ui.Text(count).Style(s.Dynamic(func() s.Attr {
 					sk := resolveSkin(skin.Get())
-					return s.Of(s.FontSize(sk.Text.SM), s.TextColor(sk.Colors.Muted))
+					return s.Of(s.FontSize(sk.Text.XS), s.FontWeight(s.Medium), s.TextColor(sk.Colors.Muted), s.Padding(0, 4))
 				}))
 			})
 			if len(trailing) > 0 && trailing[0] != nil {
-				ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(trailing[0])
+				ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(trailing[0])
 			}
 		})
 		Divider()
@@ -362,9 +364,9 @@ func SectionHeader(title string, trailing ...func()) ui.Element {
 			s.Grow(1),
 			s.SingleLine(true),
 			s.FontWeight(s.Semibold),
-			s.TextColor(s.Palette.TextMuted),
+			s.TextColor(s.Palette.Text),
 		).Style(
-			s.FontSize(func() float32 { return resolveSkin(skin.Get()).Text.SM }),
+			s.FontSize(func() float32 { return resolveSkin(skin.Get()).Text.Base }),
 		)
 		if len(trailing) > 0 && trailing[0] != nil {
 			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(trailing[0])
@@ -436,4 +438,19 @@ func VerticalDivider() ui.Element {
 	).Style(
 		s.Width(func() s.Length { return s.Px(resolveSkin(skin.Get()).Shape.Divider) }),
 	)
+}
+
+// WindowDragStrip renders an absolute top window-drag strip over a pane's top padding
+// (matching GPUI's window_drag_strip) so borderless windows can be dragged from detail panes.
+func WindowDragStrip(height float32) ui.Element {
+	if height <= 0 {
+		height = 24
+	}
+	return ui.Box().BaseStyle(
+		s.Position(s.Absolute),
+		s.Top(0),
+		s.Left(0),
+		s.Right(0),
+		s.Height(height),
+	).DragWindow()
 }

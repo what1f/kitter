@@ -34,7 +34,7 @@ func toneColor(sk *ds.ResolvedSkin, tone Tone) s.Color {
 	case ToneDanger:
 		return c.Danger
 	default:
-		return c.Muted
+		return c.Secondary
 	}
 }
 
@@ -266,17 +266,32 @@ func AgentMark(icon domain.AgentIcon, fallbackName string, size float32) ui.Elem
 		ui.Dynamic(func() {
 			sk := resolveSkin(skin.Get())
 			brand := ds.ResolveBrandIcon(icon, sk.Dark)
-			if brand.SVG != nil {
+			if brand.Bitmap != nil || brand.SVG != nil {
 				scaled := size * brand.OpticalScale
 				if scaled < 8 {
 					scaled = size
 				}
-				img := ui.Image(brand.SVG).Fit(ui.Contain)
-				if brand.OffsetY != 0 {
-					img.Style(s.Width(scaled), s.Height(scaled), s.Y(brand.OffsetY))
+				// Position explicitly from center so marks optically scaled larger than
+				// `size` (e.g., Claude 1.4x, Codex 1.25x) center on both axes rather than
+				// clamping to top-left on the main flex axis when free space is negative.
+				offset := (size - scaled) / 2
+				var img *ui.ImageElement
+				if brand.Bitmap != nil {
+					img = ui.Image(brand.Bitmap).Fit(ui.Contain)
 				} else {
-					img.Style(s.Width(scaled), s.Height(scaled))
+					img = ui.Image(brand.SVG).Fit(ui.Contain)
 				}
+				attrs := []s.Attr{
+					s.Position(s.Absolute),
+					s.Left(offset),
+					s.Top(offset + brand.OffsetY),
+					s.Width(scaled),
+					s.Height(scaled),
+				}
+				if brand.Bitmap != nil && brand.ClipRadiusRatio > 0 {
+					attrs = append(attrs, s.Radius(scaled*brand.ClipRadiusRatio), s.Overflow(s.Clip))
+				}
+				img.Style(attrs...)
 				return
 			}
 

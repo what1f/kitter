@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/what1f/kitter/internal/core/config"
+	"github.com/what1f/kitter/internal/core"
 	"github.com/what1f/kitter/internal/core/preset"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/platform"
@@ -39,24 +39,21 @@ func (p *PresetsStore) ResolvePendingConflicts(overwrite bool) <-chan error {
 	return p.SyncWithDecisions(pc.PresetID, pc.Project, dec)
 }
 
-// Install installs preset id into projectDir for targets.
+// Install installs preset id into projectDir for targets via core.Service.
 // If unresolved file conflicts are detected, PendingConflicts is populated with the paths.
 func (p *PresetsStore) Install(id, projectDir string, targets []domain.InstallTarget) <-chan error {
 	return p.runSync(func() error {
 		ctx := context.Background()
+		isGlobal := projectDir == "" || projectDir == GlobalProjectPath
 		normProj := p.resolveProjectPath(projectDir)
 
-		p.root.mu.Lock()
-		summaries, err := p.root.lib.ListSummaries(ctx)
-		if err == nil {
-			_, err = p.root.presets.Install(ctx, id, normProj, targets, summaries)
-		}
-		if err == nil && !platform.SamePath(normProj, p.root.homeDir) {
-			config.TouchProject(&p.root.cfg, normProj)
-			_ = config.SaveTo(p.root.dataDir, p.root.cfg)
-			p.root.lib.Config = p.root.cfg
-		}
-		p.root.mu.Unlock()
+		_, err := p.root.svc.InstallPreset(ctx, core.PresetInstallRequest{
+			PresetSelector: id,
+			ProjectDir:     normProj,
+			Global:         isGlobal,
+			Targets:        targets,
+		})
+		p.root.syncFromCore()
 
 		if p.captureConflict(err, id, normProj, true, targets) {
 			return err
@@ -69,19 +66,17 @@ func (p *PresetsStore) Install(id, projectDir string, targets []domain.InstallTa
 	})
 }
 
-// Sync brings projectDir's installation of preset id up to date.
+// Sync brings projectDir's installation of preset id up to date via core.Service.
 // If unresolved file conflicts are detected, PendingConflicts is populated with the paths.
 func (p *PresetsStore) Sync(id, projectDir string) <-chan error {
 	return p.runSync(func() error {
 		ctx := context.Background()
 		normProj := p.resolveProjectPath(projectDir)
 
-		p.root.mu.Lock()
-		summaries, err := p.root.lib.ListSummaries(ctx)
-		if err == nil {
-			_, err = p.root.presets.Sync(ctx, id, normProj, summaries, nil)
-		}
-		p.root.mu.Unlock()
+		_, err := p.root.svc.SyncPreset(ctx, core.PresetSyncRequest{
+			PresetID:   id,
+			ProjectDir: normProj,
+		})
 
 		if p.captureConflict(err, id, normProj, false, nil) {
 			return err
@@ -111,21 +106,24 @@ func (p *PresetsStore) SyncWithDecisions(id, projectDir string, decisions preset
 			targets = append([]domain.InstallTarget(nil), pending.Targets...)
 		}
 
-		p.root.mu.Lock()
-		summaries, err := p.root.lib.ListSummaries(ctx)
-		if err == nil {
-			if isInstall {
-				_, err = p.root.presets.InstallWithDecisions(ctx, id, normProj, targets, summaries, decisions)
-				if err == nil && !platform.SamePath(normProj, p.root.homeDir) {
-					config.TouchProject(&p.root.cfg, normProj)
-					_ = config.SaveTo(p.root.dataDir, p.root.cfg)
-					p.root.lib.Config = p.root.cfg
-				}
-			} else {
-				_, err = p.root.presets.Sync(ctx, id, normProj, summaries, decisions)
-			}
+		var err error
+		if isInstall {
+			isGlobal := platform.SamePath(normProj, p.root.HomeDir())
+			_, err = p.root.svc.InstallPreset(ctx, core.PresetInstallRequest{
+				PresetSelector: id,
+				ProjectDir:     normProj,
+				Global:         isGlobal,
+				Targets:        targets,
+				Decisions:      decisions,
+			})
+			p.root.syncFromCore()
+		} else {
+			_, err = p.root.svc.SyncPreset(ctx, core.PresetSyncRequest{
+				PresetID:   id,
+				ProjectDir: normProj,
+				Decisions:  decisions,
+			})
 		}
-		p.root.mu.Unlock()
 
 		if p.captureConflict(err, id, normProj, isInstall, targets) {
 			return err
@@ -142,14 +140,10 @@ func (p *PresetsStore) SyncWithDecisions(id, projectDir string, decisions preset
 func (p *PresetsStore) Uninstall(id, projectDir string) <-chan error {
 	return p.runSync(func() error {
 		ctx := context.Background()
+		isGlobal := projectDir == "" || projectDir == GlobalProjectPath
 		normProj := p.resolveProjectPath(projectDir)
 
-		p.root.mu.Lock()
-		summaries, err := p.root.lib.ListSummaries(ctx)
-		if err == nil {
-			_, err = p.root.presets.Uninstall(ctx, id, normProj, summaries)
-		}
-		p.root.mu.Unlock()
+		_, _, _, err := p.root.svc.UninstallPreset(ctx, id, normProj, isGlobal)
 		if err != nil {
 			return err
 		}

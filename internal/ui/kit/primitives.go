@@ -2,7 +2,6 @@ package kit
 
 import (
 	"fmt"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -181,6 +180,7 @@ func AgentIconCluster(items []AgentClusterItem, maxVisible int) ui.Element {
 				s.Align(s.Center),
 				s.Justify(s.Center),
 				s.NoShrink(true),
+				s.Overflow(s.Clip),
 			).Style(
 				s.Width(24),
 				s.Height(24),
@@ -234,7 +234,7 @@ func AgentIconCluster(items []AgentClusterItem, maxVisible int) ui.Element {
 				ui.Text(fmt.Sprintf("+%d", overflow)).BaseStyle(s.NoWrap(true))
 			})
 			allItems := append([]AgentClusterItem(nil), items...)
-			Popover(more, open, func() {
+			MenuPopover(more, open, func() {
 				ui.ScrollView().BaseStyle(s.Width(172), s.MaxHeight(238)).Children(func() {
 					ui.Column().BaseStyle(s.Width(s.Fill), s.Gap(1)).Children(func() {
 						for _, it := range allItems {
@@ -295,7 +295,7 @@ func CollapsibleGroupHeader(title string, count int, expanded func() bool, onTog
 			}
 		})
 		ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(title).BaseStyle(s.SingleLine(true), s.FontWeight(s.Medium)).Style(s.Dynamic(func() s.Attr {
+			ui.Text(title).BaseStyle(s.SingleLine(true), s.FontWeight(s.Regular)).Style(s.Dynamic(func() s.Attr {
 				sk := resolveSkin(skin.Get())
 				return s.Of(s.Font(sk.Font.Mono), s.FontSize(sk.Text.Base), s.TextColor(sk.Colors.Secondary))
 			}))
@@ -306,170 +306,6 @@ func CollapsibleGroupHeader(title string, count int, expanded func() bool, onTog
 		if count > 0 {
 			SkillCount(fmt.Sprintf("%d", count))
 		}
-	})
-	return btn
-}
-
-// CardAddRow renders a 44px full-width "+ Add ..." action row at the bottom of a Card.
-func CardAddRow(label string, onClick func()) ui.Element {
-	skin := ActiveSkin()
-	btn := ui.ButtonBase().Label(label).OnClick(onClick).BaseStyle(
-		s.Direction(s.Horizontal),
-		s.Align(s.Center),
-		s.Gap(8),
-		s.Width(s.Fill),
-		s.Cursor(s.CursorPointer),
-		ds.TransitionHover(),
-		s.Hover(s.Background(s.Palette.SurfaceHover)),
-	).Style(
-		s.MinHeight(44),
-		s.Padding(0, 16),
-		s.Dynamic(func() s.Attr {
-			sk := resolveSkin(skin.Get())
-			return s.Of(s.FontSize(sk.Text.Base), s.TextColor(sk.Colors.Secondary))
-		}),
-	)
-	btn.Children(func() {
-		Icon(ds.IconPlus, 16)
-		ui.Text(label).BaseStyle(s.NoWrap(true))
-	})
-	return btn
-}
-
-// TokenValue renders a monospace token estimate metric (default success tone).
-func TokenValue[V ui.StringValue](value V) ui.Element {
-	return TokenValueToned(value, ToneSuccess)
-}
-
-// TokenValueToned renders a 14px semibold monospace token metric colored by severity tone.
-func TokenValueToned[V ui.StringValue](value V, tone Tone) ui.Element {
-	skin := ActiveSkin()
-	return ui.Text(value).Style(s.Dynamic(func() s.Attr {
-		sk := resolveSkin(skin.Get())
-		return s.Of(
-			s.Font(sk.Font.Mono),
-			s.FontSize(sk.Text.MD),
-			s.FontWeight(s.Semibold),
-			s.TextColor(toneColor(sk, tone)),
-		)
-	}))
-}
-
-// DangerIconButton renders a 28x28 destructive icon button (16px icon, danger_soft hover).
-func DangerIconButton(icon ds.IconName, label string, onClick func(), opts ...ButtonOption) ui.Element {
-	cfg := buttonConfig{size: SizeSM}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-	skin := ActiveSkin()
-	el := ui.ButtonBase().Label(label)
-	if onClick != nil {
-		el.OnClick(onClick)
-	}
-	if cfg.disabled != nil {
-		el.Disabled(cfg.disabled)
-	}
-	tip := strings.TrimSpace(cfg.tooltip)
-	if tip == "" {
-		tip = label
-	}
-	if tip != "" {
-		el.Tooltip(tip)
-	}
-	el.BaseStyle(
-		s.Direction(s.Horizontal),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.NoShrink(true),
-		s.Cursor(s.CursorPointer),
-		ds.TransitionHover(),
-		s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),
-	).Style(s.Dynamic(func() s.Attr {
-		sk := resolveSkin(skin.Get())
-		return s.Of(
-			s.Width(sk.Size.ControlSM),
-			s.Height(sk.Size.ControlSM),
-			s.Radius(sk.Shape.RadiusMD),
-			s.TextColor(sk.Colors.Danger),
-			s.Hover(s.Background(sk.Colors.DangerSoft)),
-		)
-	}))
-	el.Children(func() {
-		Icon(icon, 16)
-	})
-	return el
-}
-
-// EllipsisButton renders a 28x28 "..." icon button using official assets/icons/ellipsis.svg.
-func EllipsisButton(label string, build func(closeMenu func())) ui.Element {
-	open := ui.NewSignal(false)
-	skin := ActiveSkin()
-	trigger := ui.ButtonBase().Label(label).Tooltip(label).OnClick(func() {
-		open.Set(!open.Peek())
-	}).BaseStyle(
-		s.Direction(s.Horizontal),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.NoShrink(true),
-		s.Cursor(s.CursorPointer),
-		ds.TransitionHover(),
-		s.Hover(s.Background(s.Palette.SurfaceHover)),
-	).Style(s.Dynamic(func() s.Attr {
-		sk := resolveSkin(skin.Get())
-		return s.Of(
-			s.Width(sk.Size.ControlSM),
-			s.Height(sk.Size.ControlSM),
-			s.Radius(sk.Shape.RadiusMD),
-			s.TextColor(sk.Colors.Secondary),
-			s.Hover(s.TextColor(sk.Colors.Text)),
-		)
-	}))
-	trigger.Children(func() {
-		Icon(ds.IconEllipsis, 16)
-	})
-	Popover(trigger, open, func() {
-		if build != nil {
-			build(func() { open.Set(false) })
-		}
-	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4})
-	return trigger
-}
-
-// MenuAction renders a 32px menu row inside a Popover menu matching kit::menu_item.
-func MenuAction(label string, icon ds.IconName, danger bool, onClick func()) ui.Element {
-	skin := ActiveSkin()
-	btn := ui.ButtonBase().Label(label).OnClick(onClick).BaseStyle(
-		s.Direction(s.Horizontal),
-		s.Align(s.Center),
-		s.Gap(8),
-		s.Width(s.Fill),
-		s.MinWidth(172),
-		s.Cursor(s.CursorPointer),
-		ds.TransitionHover(),
-		s.Hover(s.Background(s.Palette.SurfaceHover)),
-	).Style(
-		s.Height(32),
-		s.Padding(0, 8),
-		s.Dynamic(func() s.Attr {
-			sk := resolveSkin(skin.Get())
-			tc := sk.Colors.Text
-			if danger {
-				tc = sk.Colors.Danger
-			}
-			return s.Of(
-				s.Radius(sk.Shape.RadiusSM),
-				s.FontSize(sk.Text.Base),
-				s.TextColor(tc),
-			)
-		}),
-	)
-	btn.Children(func() {
-		if icon != "" {
-			Icon(icon, 16)
-		}
-		ui.Text(label).BaseStyle(s.NoWrap(true))
 	})
 	return btn
 }

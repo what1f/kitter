@@ -6,11 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/what1f/kitter/internal/core/effective"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/agent"
 	"github.com/what1f/kitter/internal/i18n"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 type agentOutput struct {
@@ -28,10 +26,10 @@ type diagnosticOutput struct {
 }
 
 type agentsOutput struct {
-	Agents      []agentOutput                 `json:"agents"`
-	PluginDir   string                        `json:"pluginDir"`
-	Diagnostics []diagnosticOutput            `json:"diagnostics"`
-	Estimates   []domain.AgentContextEstimate `json:"estimates,omitempty"`
+	Agents      []agentOutput         `json:"agents"`
+	PluginDir   string                `json:"pluginDir"`
+	Diagnostics []diagnosticOutput    `json:"diagnostics"`
+	Estimates   []agentEstimateOutput `json:"estimates,omitempty"`
 }
 
 func (a *appCtx) cmdAgents(args []string) error {
@@ -125,23 +123,10 @@ func (a *appCtx) cmdAgentsCheck(args []string) error {
 		return fmt.Errorf("usage: kitter agents check [<file>] [--project <dir>] [--json]")
 	}
 
-	var reg *agent.Registry
-	if len(pos) == 1 {
-		exec, err := agent.NewExecutor()
-		if err != nil {
-			return err
-		}
-		reg, err = agent.Check(a.ctx, exec, a.dataDir, pos[0])
-		if err != nil {
-			return err
-		}
-	} else {
-		reg, err = a.registry()
-		if err != nil {
-			return err
-		}
+	svc, err := a.service()
+	if err != nil {
+		return err
 	}
-
 	if projectPath == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -149,28 +134,15 @@ func (a *appCtx) cmdAgentsCheck(args []string) error {
 		}
 		projectPath = cwd
 	}
-	projDir, err := canonicalProject(projectPath)
+	pluginFile := ""
+	if len(pos) == 1 {
+		pluginFile = pos[0]
+	}
+	checkRes, err := svc.CheckAgents(a.ctx, pluginFile, projectPath)
 	if err != nil {
 		return err
 	}
-	home, _ := platform.UserHome()
-	libDir := ""
-	if lib, err := a.library(); err == nil {
-		libDir = lib.LibraryDir()
-	}
-
-	eng := effective.New(reg)
-	evalRes, err := eng.Evaluate(a.ctx, effective.EvalOptions{
-		HomeDir:    home,
-		ProjectDir: projDir,
-		LibraryDir: libDir,
-		View:       effective.ViewAll,
-		Parallel:   true,
-	})
-	if err != nil {
-		return err
-	}
-	return a.renderAgentsReport(reg, projDir, nonNilEstimates(evalRes.Estimates), evalRes.Diagnostics, jsonOut)
+	return a.renderAgentsReport(checkRes.Registry, checkRes.ProjectDir, nonNilEstimates(checkRes.Estimates), checkRes.Diagnostics, jsonOut)
 }
 
 func (a *appCtx) renderAgentsReport(
@@ -230,7 +202,7 @@ func (a *appCtx) renderAgentsReport(
 			Diagnostics: diags,
 		}
 		if projectDir != "" {
-			out.Estimates = estimates
+			out.Estimates = toAgentEstimateOutputs(estimates)
 		}
 		return a.writeJSON(out)
 	}

@@ -11,8 +11,9 @@ import (
 
 // SyncOptions controls conflict handling during preset sync.
 type SyncOptions struct {
-	OverwriteModified bool
-	Decisions         FileDecisions
+	OverwriteModified       bool
+	Decisions               FileDecisions
+	DefaultConflictDecision domain.FileConflictDecision
 }
 
 // Install installs a preset into project for the specified targets.
@@ -22,7 +23,7 @@ func (s *Store) Install(
 	targets []domain.InstallTarget,
 	skills []domain.SkillSummary,
 ) (SyncReport, error) {
-	return s.InstallWithDecisions(ctx, id, project, targets, skills, nil)
+	return s.InstallWithOptions(ctx, id, project, targets, skills, SyncOptions{OverwriteModified: true})
 }
 
 // InstallWithDecisions installs a preset into project, applying file conflict decisions.
@@ -32,6 +33,20 @@ func (s *Store) InstallWithDecisions(
 	targets []domain.InstallTarget,
 	skills []domain.SkillSummary,
 	decisions FileDecisions,
+) (SyncReport, error) {
+	return s.InstallWithOptions(ctx, id, project, targets, skills, SyncOptions{
+		OverwriteModified: true,
+		Decisions:         decisions,
+	})
+}
+
+// InstallWithOptions installs a preset into project with explicit conflict handling options.
+func (s *Store) InstallWithOptions(
+	ctx context.Context,
+	id, project string,
+	targets []domain.InstallTarget,
+	skills []domain.SkillSummary,
+	opts SyncOptions,
 ) (SyncReport, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -47,7 +62,7 @@ func (s *Store) InstallWithDecisions(
 	if err != nil || !info.IsDir() {
 		return SyncReport{}, fmt.Errorf("project directory %q does not exist: %w", project, domain.ErrNotFound)
 	}
-	if err := s.checkFileDecisions(id, project, true, decisions); err != nil {
+	if err := s.checkFileDecisions(id, project, true, opts.Decisions, opts.DefaultConflictDecision); err != nil {
 		return SyncReport{}, err
 	}
 
@@ -89,10 +104,8 @@ func (s *Store) InstallWithDecisions(
 		})
 	}
 
-	return s.SyncWithOptions(ctx, id, projKey, skills, SyncOptions{
-		OverwriteModified: true,
-		Decisions:         decisions,
-	})
+	opts.OverwriteModified = true
+	return s.SyncWithOptions(ctx, id, projKey, skills, opts)
 }
 
 // Sync brings a project installation in line with the preset, returning *domain.FileConflictError
@@ -140,12 +153,12 @@ func (s *Store) SyncWithOptions(
 		return SyncReport{}, fmt.Errorf("AGENTS.md block was modified locally: %w", domain.ErrPresetConflict)
 	}
 
-	if err := s.checkFileDecisions(id, projKey, opts.OverwriteModified, opts.Decisions); err != nil {
+	if err := s.checkFileDecisions(id, projKey, opts.OverwriteModified, opts.Decisions, opts.DefaultConflictDecision); err != nil {
 		return SyncReport{}, err
 	}
 
 	fileInst := clonePersistedInstallation(inst)
-	if err := s.syncFiles(id, &fileInst, opts.OverwriteModified, opts.Decisions); err != nil {
+	if err := s.syncFiles(id, &fileInst, opts.OverwriteModified, opts.Decisions, opts.DefaultConflictDecision); err != nil {
 		return SyncReport{}, err
 	}
 

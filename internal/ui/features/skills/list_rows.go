@@ -228,35 +228,41 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 
 	dropOver := ui.NewSignal(false)
 
-	row := kit.ListRow(kit.ListRowOptions{
-		Height: 48,
-		Selected: func() bool {
-			return store.Skills.SelectedStorage.Get() == storage
-		},
-		OnClick: func() {
-			store.Skills.Select(storage)
-		},
-		Content: func() {
-			if indented {
-				ui.Box().Style(s.Width(12), s.NoShrink(true))
-			}
-			kit.IconToned(icon, kit.ToneNeutral, 16)
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
-					kit.MonoLabel(name).Style(s.SingleLine(true))
-					if it.Record.UpdateAvailable {
-						kit.UpdateDot()
-					}
+	leftPad := float32(0)
+	if indented {
+		leftPad = 12
+	}
+
+	var row ui.Element
+	ui.Column().Style(s.Width(s.Fill), s.Padding(1, 0, 1, leftPad)).Children(func() {
+		row = kit.ListRow(kit.ListRowOptions{
+			Height: 48,
+			Selected: func() bool {
+				return store.Skills.SelectedStorage.Get() == storage
+			},
+			OnClick: func() {
+				store.Skills.Select(storage)
+			},
+			Content: func() {
+				kit.IconToned(icon, kit.ToneNeutral, 16)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
+					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(7), s.MinWidth(0)).Children(func() {
+						kit.MonoLabel(name).Style(s.SingleLine(true))
+						if it.Record.UpdateAvailable {
+							kit.UpdateDot()
+						}
+					})
+					kit.MutedText(func() string {
+						isGlobal := store.Skills.GlobalInstalled.Get()[storage]
+						return skillInstallSubtitle(isGlobal, projectCount)
+					}).Style(s.SingleLine(true))
 				})
-				kit.MutedText(func() string {
-					isGlobal := store.Skills.GlobalInstalled.Get()[storage]
-					return skillInstallSubtitle(isGlobal, projectCount)
-				}).Style(s.SingleLine(true))
-			})
-			if it.ManualOnly {
-				kit.ManualBadge(i18n.T("common.manual"))
-			}
-		},
+				if it.ManualOnly {
+					kit.ManualBadge(i18n.T("common.manual"))
+				}
+			},
+		})
+		kit.DropLine(dropOver.Get)
 	})
 
 	// Non-builtin skills can be dragged to groups or to ungrouped rows.
@@ -283,10 +289,6 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 		})
 	}
 
-	ui.Show(dropOver.Get, func() {
-		kit.DropLine(true)
-	})
-
 	kit.ContextMenu(row, func() []kit.ContextMenuItem {
 		items := []kit.ContextMenuItem{
 			{
@@ -299,11 +301,7 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 				Icon:     ds.IconRotateCW,
 				Disabled: !it.Record.UpdateAvailable,
 				OnClick: func() {
-					go func() {
-						if err := <-store.Skills.UpdateSkill(storage); err != nil {
-							store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
-						}
-					}()
+					runSkillUpdate(store, state, storage)
 				},
 			},
 			{

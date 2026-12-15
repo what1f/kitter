@@ -111,6 +111,7 @@ type EffectiveSkill struct {
 	WhenToUse   string           `json:"when_to_use,omitempty"`
 	File        string           `json:"file"`
 	Dir         string           `json:"dir"`
+	RootPath    string           `json:"root_path,omitempty"`
 	Scope       RootScope        `json:"scope"`
 	Visibility  SkillVisibility  `json:"visibility"`
 	Source      SkillEntrySource `json:"source"`

@@ -182,28 +182,16 @@ func (a *appCtx) cmdGroupDelete(args []string) error {
 		return fmt.Errorf("usage: kitter group delete <group> [--delete-skills]")
 	}
 
-	lib, err := a.library()
+	svc, err := a.service()
 	if err != nil {
 		return err
 	}
-	g, err := resolveGroup(lib, pos[0])
+	g, err := svc.ResolveGroup(pos[0])
 	if err != nil {
 		return err
 	}
-	var extraProjects []string
-	if ps, err := a.presetStore(); err == nil {
-		extraProjects = ps.Projects()
-	}
-	removed, err := lib.DeleteGroup(a.ctx, g.ID, deleteSkills, extraProjects...)
-	if err != nil {
+	if _, err := svc.DeleteGroup(a.ctx, g.ID, deleteSkills); err != nil {
 		return err
-	}
-	if deleteSkills && len(removed) > 0 {
-		if ps, err := a.presetStore(); err == nil {
-			for _, st := range removed {
-				_ = ps.ForgetSkill(st)
-			}
-		}
 	}
 	fmt.Fprintf(a.stdout, "Deleted group %s\n", g.Name)
 	return nil

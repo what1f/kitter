@@ -112,7 +112,12 @@ func (s *Store) fileStatus(id, project string) ([]domain.FileStatus, error) {
 	return statuses, nil
 }
 
-func (s *Store) checkFileDecisions(id, project string, overwriteModified bool, decisions FileDecisions) error {
+func (s *Store) checkFileDecisions(
+	id, project string,
+	overwriteModified bool,
+	decisions FileDecisions,
+	defaultConflictDecision domain.FileConflictDecision,
+) error {
 	statuses, err := s.fileStatus(id, project)
 	if err != nil {
 		return err
@@ -124,12 +129,8 @@ func (s *Store) checkFileDecisions(id, project string, overwriteModified bool, d
 		if !needsDecision {
 			continue
 		}
-		if decisions == nil {
-			unresolved = append(unresolved, st.Path)
-			continue
-		}
-		dec, ok := decisions[st.Path]
-		if !ok || (dec != domain.FileDecisionOverwrite && dec != domain.FileDecisionSkip) {
+		dec := resolveDecision(st.Path, st.State, overwriteModified, decisions, defaultConflictDecision)
+		if dec != domain.FileDecisionOverwrite && dec != domain.FileDecisionSkip {
 			unresolved = append(unresolved, st.Path)
 		}
 	}
@@ -139,11 +140,33 @@ func (s *Store) checkFileDecisions(id, project string, overwriteModified bool, d
 	return nil
 }
 
+func resolveDecision(
+	rel string,
+	state domain.FileState,
+	overwriteModified bool,
+	decisions FileDecisions,
+	defaultConflictDecision domain.FileConflictDecision,
+) domain.FileConflictDecision {
+	if decisions != nil {
+		if dec, ok := decisions[rel]; ok && (dec == domain.FileDecisionOverwrite || dec == domain.FileDecisionSkip) {
+			return dec
+		}
+	}
+	if state == domain.FileStateModified && overwriteModified {
+		return domain.FileDecisionOverwrite
+	}
+	if state == domain.FileStateConflict && (defaultConflictDecision == domain.FileDecisionOverwrite || defaultConflictDecision == domain.FileDecisionSkip) {
+		return defaultConflictDecision
+	}
+	return ""
+}
+
 func (s *Store) syncFiles(
 	id string,
 	inst *persistedInstallation,
 	overwriteModified bool,
 	decisions FileDecisions,
+	defaultConflictDecision domain.FileConflictDecision,
 ) error {
 	project := inst.Project
 	desired, err := s.projectFiles(id, project)
@@ -199,15 +222,19 @@ func (s *Store) syncFiles(
 		isUnmanagedConflict := ownedIdx < 0 && exists && fileHash(curBytes) != wantedHash
 		isModifiedOwned := ownedIdx >= 0 && exists && fileHash(curBytes) != inst.Files[ownedIdx].Hash
 
-		if isUnmanagedConflict && decisions[rel] == domain.FileDecisionSkip {
-			inst.SkippedFiles = append(inst.SkippedFiles, rel)
-			continue
-		}
-		if isModifiedOwned {
-			if dec, ok := decisions[rel]; ok && dec == domain.FileDecisionSkip {
+		if isUnmanagedConflict {
+			dec := resolveDecision(rel, domain.FileStateConflict, overwriteModified, decisions, defaultConflictDecision)
+			if dec == domain.FileDecisionSkip {
+				inst.SkippedFiles = append(inst.SkippedFiles, rel)
 				continue
 			}
-			if !overwriteModified && decisions[rel] != domain.FileDecisionOverwrite {
+		}
+		if isModifiedOwned {
+			dec := resolveDecision(rel, domain.FileStateModified, overwriteModified, decisions, defaultConflictDecision)
+			if dec == domain.FileDecisionSkip {
+				continue
+			}
+			if dec != domain.FileDecisionOverwrite {
 				continue
 			}
 		}

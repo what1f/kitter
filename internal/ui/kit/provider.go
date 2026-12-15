@@ -264,12 +264,12 @@ func MonoText[V ui.StringValue](v V) ui.Element {
 	)
 }
 
-// MonoTitle renders a 20px bold monospace detail header title matching original Kitter.
+// MonoTitle renders a 20px semibold monospace detail header title matching original Kitter.
 func MonoTitle[V ui.StringValue](v V) ui.Element {
 	skin := ActiveSkin()
 	return ui.Text(v).BaseStyle(
 		s.TextColor(s.Palette.Text),
-		s.FontWeight(s.Bold),
+		s.FontWeight(s.Semibold),
 		s.LineHeight(1.2),
 	).Style(
 		s.Dynamic(func() s.Attr {
@@ -279,12 +279,13 @@ func MonoTitle[V ui.StringValue](v V) ui.Element {
 	)
 }
 
-// MonoLabel renders a 13px medium monospace identifier (skill/group/project/preset row titles).
+// MonoLabel renders a 13px regular monospace identifier (skill/group/project/preset row titles),
+// matching GPUI's rendered weight with Regular + Bold bundled JetBrains Mono.
 func MonoLabel[V ui.StringValue](v V) ui.Element {
 	skin := ActiveSkin()
 	return ui.Text(v).BaseStyle(
 		s.TextColor(s.Palette.Text),
-		s.FontWeight(s.Medium),
+		s.FontWeight(s.Regular),
 	).Style(
 		s.Dynamic(func() s.Attr {
 			sk := resolveSkin(skin.Get())

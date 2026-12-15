@@ -17,9 +17,10 @@ import (
 )
 
 // installSkillDialog renders the 600px Install modal matching 10_dialog_install_skill.png:
-// Install to dropdown + folder picker, Universal card with 3-col agent grid, Agent-specific card.
+// Install to dropdown + folder picker, Install mode (Link / Copy), Universal card with 3-col agent grid, Agent-specific card.
 func installSkillDialog(store *app.Store, state *pageState) {
 	selectedProject := ui.NewSignal(app.GlobalProjectPath)
+	installModeIdx := ui.NewSignal(0) // 0=symlink, 1=copy
 	useUniversal := ui.NewSignal(true)
 	selectedAgents := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
 	installing := ui.NewSignal(false)
@@ -27,6 +28,11 @@ func installSkillDialog(store *app.Store, state *pageState) {
 	ui.Watch(state.installOpen.Get, func(open, _ bool) {
 		if open {
 			selectedProject.Set(app.GlobalProjectPath)
+			if store.Settings.DefaultInstallMode.Peek() == domain.InstallModeCopy {
+				installModeIdx.Set(1)
+			} else {
+				installModeIdx.Set(0)
+			}
 			useUniversal.Set(true)
 			selectedAgents.Set(map[string]bool{})
 			installing.Set(false)
@@ -39,7 +45,7 @@ func installSkillDialog(store *app.Store, state *pageState) {
 		}
 		storage := state.installStorage.Peek()
 		name := state.installSkillName.Peek()
-		title := fmt.Sprintf("Install %s", name)
+		title := fmt.Sprintf("%s %s", i18n.T("common.install"), name)
 
 		kit.DialogSized(state.installOpen, 600, title, func() {
 			// Install to: Global / recent projects + browse folder button
@@ -80,9 +86,22 @@ func installSkillDialog(store *app.Store, state *pageState) {
 				})
 			})
 
+			// Install mode: Symlink / Copy segmented control + dynamic hint
+			kit.Field(i18n.T("install.mode"), func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					kit.SegmentedFill(installModeIdx, i18n.T("install.mode_symlink"), i18n.T("install.mode_copy"))
+					kit.MutedText(func() string {
+						if installModeIdx.Get() == 1 {
+							return i18n.T("install.mode_copy_hint")
+						}
+						return i18n.T("install.mode_symlink_hint")
+					})
+				})
+			})
+
 			// Install location: Universal card (3-col agent grid) + Agent-specific card
 			kit.Field(i18n.T("install.install_location"), func() {
-				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(340)).Children(func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280)).Children(func() {
 					ui.DynamicOn(selectedProject.Get, func(proj string) {
 						isGlobal := proj == app.GlobalProjectPath
 						targetOpts := store.InstallTargetOptions(isGlobal)
@@ -128,16 +147,30 @@ func installSkillDialog(store *app.Store, state *pageState) {
 					return
 				}
 				proj := selectedProject.Peek()
-				isGlobal := proj == app.GlobalProjectPath
-				if isGlobal {
-					proj = ""
+				mode := domain.InstallModeSymlink
+				if installModeIdx.Peek() == 1 {
+					mode = domain.InstallModeCopy
 				}
 				installing.Set(true)
 				go func() {
-					err := <-store.Skills.InstallToTargets(storage, proj, isGlobal, targets)
+					err := <-store.Skills.InstallWithMode(storage, proj, targets, mode, false)
 					store.Post(func() {
 						installing.Set(false)
 						if err != nil {
+							if handleLocalModConflict(err, state, func() <-chan error {
+								ch := make(chan error, 1)
+								go func() {
+									retryErr := <-store.Skills.InstallWithMode(storage, proj, targets, mode, true)
+									if retryErr == nil {
+										store.Post(func() { state.installOpen.Set(false) })
+									}
+									ch <- retryErr
+									close(ch)
+								}()
+								return ch
+							}) {
+								return
+							}
 							kit.NotifyError(i18n.T("errors.generic"), err.Error())
 							return
 						}
@@ -271,7 +304,7 @@ func deleteSkillDialog(store *app.Store, state *pageState) {
 		name := state.deleteSkillName.Peek()
 		dir := abbreviateHome(store.Skills.SkillDir(storage), store.HomeDir())
 
-		kit.DialogSized(state.deleteSkillOpen, 420, fmt.Sprintf("Delete “%s”?", name), func() {
+		kit.DialogSized(state.deleteSkillOpen, 420, i18n.T("install.delete_confirm", "name", name), func() {
 			kit.SecondaryText(i18n.T("skills.delete_warning"))
 			if dir != "" {
 				kit.InsetBox(func() {

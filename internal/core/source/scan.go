@@ -134,6 +134,14 @@ func (s *SkillScan) ImportAll(lib *library.Library, groupName string, mode domai
 	return s.ImportSelected(lib, selected, groupName, mode)
 }
 
+// Import imports the chosen skill names, or every discovered skill when selected is empty.
+func (s *SkillScan) Import(lib *library.Library, selected []string, groupName string, mode domain.LocalInstallMode) (ImportSummary, error) {
+	if len(selected) == 0 {
+		return s.ImportAll(lib, groupName, mode)
+	}
+	return s.ImportSelected(lib, selected, groupName, mode)
+}
+
 // ImportSelected imports the chosen skill names into lib. mode applies only to
 // local folder scans (Link vs Tracked Copy). Already-imported identities are skipped.
 func (s *SkillScan) ImportSelected(

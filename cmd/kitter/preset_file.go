@@ -7,8 +7,6 @@ import (
 
 	"github.com/what1f/kitter/internal/core/preset"
 	"github.com/what1f/kitter/internal/domain"
-	"github.com/what1f/kitter/internal/i18n"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 type presetOutput struct {
@@ -295,41 +293,4 @@ func (a *appCtx) buildPresetOutput(store *preset.Store, pr domain.Preset, skills
 		Files:    files,
 		Projects: projects,
 	}, nil
-}
-
-func buildPresetFileDecisions(store *preset.Store, presetID, projectDir string, overwrite, skip bool) (preset.FileDecisions, error) {
-	conflicts, err := store.FileConflicts(presetID, projectDir)
-	if err != nil {
-		return nil, err
-	}
-	if len(conflicts) == 0 {
-		return nil, nil
-	}
-	if !overwrite && !skip {
-		return nil, fmt.Errorf("file conflict(s) in %s: %s (%s)", projectDir, strings.Join(conflicts, ", "), i18n.T("cli.file_conflict_hint"))
-	}
-	decision := domain.FileDecisionSkip
-	if overwrite {
-		decision = domain.FileDecisionOverwrite
-	}
-	out := make(preset.FileDecisions, len(conflicts))
-	for _, rel := range conflicts {
-		out[rel] = decision
-	}
-	return out, nil
-}
-
-func resolvePresetTargetDir(projectPath string, globalScope bool) (string, error) {
-	if globalScope {
-		return platform.UserHome()
-	}
-	return canonicalProject(projectPath)
-}
-
-func presetFailureStrings(failures []preset.SkillFailure) []string {
-	out := make([]string, 0, len(failures))
-	for _, f := range failures {
-		out = append(out, fmt.Sprintf("%s: %s", f.Skill, f.Error))
-	}
-	return out
 }

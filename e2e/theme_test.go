@@ -131,7 +131,7 @@ func TestThemeSingleFileInheritanceAndResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load(standard) failed: %v", err)
 	}
-	if std.Name != "Standard" || !std.Builtin {
+	if std.Name == "Evil Standard" || !std.Builtin {
 		t.Fatalf("built-in standard was shadowed: %+v", std)
 	}
 

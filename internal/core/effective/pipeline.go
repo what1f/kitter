@@ -192,6 +192,11 @@ func toEffectiveSkill(entry agent.SkillEntry, canonicalLib string) domain.Effect
 		}
 	}
 
+	var rootPath string
+	if entry.Root != nil {
+		rootPath = entry.Root.Path
+	}
+
 	return domain.EffectiveSkill{
 		ID:          entry.ID,
 		Name:        entry.Name,
@@ -199,6 +204,7 @@ func toEffectiveSkill(entry agent.SkillEntry, canonicalLib string) domain.Effect
 		WhenToUse:   whenToUse,
 		File:        entry.File,
 		Dir:         entry.Dir,
+		RootPath:    rootPath,
 		Scope:       entry.Scope,
 		Visibility:  entry.Visibility,
 		Source:      entry.Source,

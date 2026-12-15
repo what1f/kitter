@@ -14,9 +14,9 @@ import (
 	"github.com/what1f/kitter/internal/platform"
 )
 
-// Import imports a skill from sourceDir into the library as either a directory
-// link (LocalInstallLink), a tracked copy with SHA256 source_hash (LocalInstallCopy),
-// or a regular managed copy (Git / Npx / Claude / etc.).
+// Import imports a skill from sourceDir into the central library as a self-contained
+// managed copy. Local folder imports are always copied with a SHA256 source_hash so
+// the central library stays self-contained for sync plugins.
 func (l *Library) Import(sourceDir string, record domain.SkillRecord) (domain.SkillRecord, error) {
 	if !isRegularFile(filepath.Join(sourceDir, "SKILL.md")) {
 		return domain.SkillRecord{}, fmt.Errorf("%s: %w", i18n.T("errors.skill_marker_missing"), domain.ErrInvalidArgument)
@@ -25,17 +25,13 @@ func (l *Library) Import(sourceDir string, record domain.SkillRecord) (domain.Sk
 		return domain.SkillRecord{}, err
 	}
 
-	var localSource string
 	if record.Origin.Type == domain.OriginLocal {
 		resolved, err := filepath.EvalSymlinks(sourceDir)
 		if err != nil {
 			resolved = platform.NormalizePath(sourceDir)
 		}
 		record.Origin.Path = resolved
-		if record.Origin.InstallMode == "" {
-			record.Origin.InstallMode = domain.LocalInstallLink
-		}
-		localSource = resolved
+		record.Origin.InstallMode = domain.LocalInstallCopy
 	}
 
 	identity := record.IdentityKey()
@@ -72,56 +68,50 @@ func (l *Library) Import(sourceDir string, record domain.SkillRecord) (domain.Sk
 
 	rules := l.TriggerRules()
 	var restoredOverride *domain.TriggerOverride
-	localCopy := record.Origin.Type == domain.OriginLocal && record.Origin.InstallMode == domain.LocalInstallCopy
 
-	if localSource != "" && !localCopy {
-		if err := platform.CreateDirLink(localSource, dest); err != nil {
+	staging, err := os.MkdirTemp(l.Config.LibraryDir, ".kitter-import-*")
+	if err != nil {
+		return domain.SkillRecord{}, err
+	}
+	defer os.RemoveAll(staging)
+
+	staged := filepath.Join(staging, "skill")
+	if record.Origin.Type == domain.OriginLocal {
+		if err := platform.CopyDirRecursive(sourceDir, staged); err != nil {
 			return domain.SkillRecord{}, err
 		}
-		record.UpdateAvailable = false
-	} else {
-		staging, err := os.MkdirTemp(l.Config.LibraryDir, ".kitter-import-*")
+		hash, err := platform.HashDirSHA256(staged)
 		if err != nil {
 			return domain.SkillRecord{}, err
 		}
-		defer os.RemoveAll(staging)
+		record.Origin.InstallMode = domain.LocalInstallCopy
+		record.Origin.SourceHash = hash
+		record.UpdateAvailable = false
+	} else {
+		if err := CopySkillTree(sourceDir, staged); err != nil {
+			return domain.SkillRecord{}, err
+		}
+	}
 
-		staged := filepath.Join(staging, "skill")
-		if localCopy {
-			if err := platform.CopyDirRecursive(sourceDir, staged); err != nil {
-				return domain.SkillRecord{}, err
-			}
-			hash, err := platform.HashDirSHA256(staged)
+	if restoring {
+		if prev, ok := l.registry.TriggerOverrides[storageName]; ok {
+			baseSrc, err := ReadTriggerSource(staged, rules)
 			if err != nil {
 				return domain.SkillRecord{}, err
 			}
-			record.Origin.SourceHash = hash
-		} else {
-			if err := CopySkillTree(sourceDir, staged); err != nil {
+			rendered, err := RenderTriggerSource(baseSrc, prev.Mode, rules)
+			if err != nil {
 				return domain.SkillRecord{}, err
 			}
-		}
-
-		if restoring {
-			if prev, ok := l.registry.TriggerOverrides[storageName]; ok {
-				baseSrc, err := ReadTriggerSource(staged, rules)
-				if err != nil {
-					return domain.SkillRecord{}, err
-				}
-				rendered, err := RenderTriggerSource(baseSrc, prev.Mode, rules)
-				if err != nil {
-					return domain.SkillRecord{}, err
-				}
-				if err := WriteTriggerSource(staged, rendered, rules); err != nil {
-					return domain.SkillRecord{}, err
-				}
-				restoredOverride = &domain.TriggerOverride{Mode: prev.Mode, Source: baseSrc}
+			if err := WriteTriggerSource(staged, rendered, rules); err != nil {
+				return domain.SkillRecord{}, err
 			}
+			restoredOverride = &domain.TriggerOverride{Mode: prev.Mode, Source: baseSrc}
 		}
+	}
 
-		if err := os.Rename(staged, dest); err != nil {
-			return domain.SkillRecord{}, err
-		}
+	if err := os.Rename(staged, dest); err != nil {
+		return domain.SkillRecord{}, err
 	}
 
 	record.StorageName = storageName
@@ -189,10 +179,16 @@ func (l *Library) ReplaceByStorage(ctx context.Context, sourceDir, storageName s
 	rules := l.TriggerRules()
 
 	applyErr := func() error {
-		if record.Origin.Type == domain.OriginLocal && record.Origin.InstallMode == domain.LocalInstallCopy {
+		if record.Origin.Type == domain.OriginLocal {
+			record.Origin.InstallMode = domain.LocalInstallCopy
 			if err := platform.CopyDirRecursive(sourceDir, dest); err != nil {
 				return err
 			}
+			hash, err := platform.HashDirSHA256(dest)
+			if err != nil {
+				return err
+			}
+			record.Origin.SourceHash = hash
 		} else {
 			if err := CopySkillTree(sourceDir, dest); err != nil {
 				return err

@@ -66,13 +66,20 @@ func TestCoreStorageEndToEnd(t *testing.T) {
 	writeSkillMD(t, filepath.Join(localRoot, "beta"), "beta", "Beta tracked skill", "2.0.0", "Body of beta v1.\n")
 	writeFile(t, filepath.Join(localRoot, "beta", "agents", "openai.yaml"), "interface:\n  display_name: Beta\n")
 
-	if sum, err := source.ImportLocal(lib, localRoot, []string{"alpha"}, "Local Group", domain.LocalInstallLink); err != nil {
-		t.Fatalf("import local link: %v", err)
+	if sum, err := source.ImportLocal(lib, localRoot, []string{"alpha"}, "Local Group", domain.LocalInstallCopy); err != nil {
+		t.Fatalf("import local alpha: %v", err)
 	} else if sum.Added != 1 || sum.Skipped != 0 {
-		t.Fatalf("unexpected link import summary: %+v", sum)
+		t.Fatalf("unexpected local import summary: %+v", sum)
 	}
-	if !lib.IsLinkedSource("alpha") {
-		t.Fatalf("expected alpha to be a directory link")
+	if lib.IsLinkedSource("alpha") {
+		t.Fatalf("expected alpha to be a self-contained copied directory, not a link")
+	}
+	alphaRec, err := lib.Record("alpha")
+	if err != nil {
+		t.Fatalf("record alpha: %v", err)
+	}
+	if alphaRec.Origin.SourceHash == "" {
+		t.Fatalf("expected SHA256 source_hash on local copy alpha")
 	}
 
 	if sum, err := source.ImportLocal(lib, localRoot, []string{"beta"}, "Local Group", domain.LocalInstallCopy); err != nil {
