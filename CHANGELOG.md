@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.0 — 2026-12-16
+
+- Rebuilt the Kitter desktop app and standalone CLI in Go with MyGo native UI—zero WebView, zero Electron, ~60 MB everyday memory footprint, and full compatibility with existing Kitter data directories.
+- Added Source plugins for importing and updating skills from Git repositories, local folders, archive URLs, Claude plugins, existing installs, and custom JavaScript source plugins.
+- Added Sync plugins with built-in Git Sync, supporting snapshots, version history, conflict resolution, and automatic sync across machines (`kitter sync` and Settings → Sync).
+- Added tracked copy install mode (`--copy`) alongside managed links, with manifest tracking and interactive copy-conflict resolution.
+- Added theme packages including the `Liquid Glass` surface style, inline skill file inspection, and drag-and-drop enhancements across the desktop UI.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v0.2.7...v2.0.0)
+
 ## v0.2.7 — 2026-12-10
 
 - Added install status and tag filtering in the Skills list filter popover.

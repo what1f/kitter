@@ -10,14 +10,14 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3f8997?style=flat-square" alt="Apache-2.0 license"></a>
   <a href="https://github.com/what1f/kitter/releases/latest"><img src="https://img.shields.io/github/v/release/what1f/kitter?label=release&color=3f8997&style=flat-square" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-15191a?style=flat-square" alt="macOS, Windows, and Linux">
-  <img src="https://img.shields.io/badge/built_with-Go%20%2B%20MyGO-b8aaa0?style=flat-square" alt="Built with Go and MyGO">
+  <img src="https://img.shields.io/badge/built_with-Go%20%2B%20MyGo-b8aaa0?style=flat-square" alt="Built with Go and MyGo">
 </p>
 
 <p align="center"><strong>One skill library. Every project gets only what it needs.</strong></p>
 
 Kitter is a native desktop app and CLI for managing Agent Skills across projects. Keep your skills in one library, install the right combination for each project, and update them in one place.
 
-Built in Go with [MyGO](https://github.com/egoist/mygo), Kitter skips Electron and WebView entirely—delivering instant startup, a compact binary footprint, and single-process native efficiency.
+Built in Go with [MyGo](https://github.com/egoist/mygo), Kitter skips Electron and WebView entirely—delivering instant startup, a compact binary footprint, and single-process native efficiency.
 
 <p align="center">
   <img src="./assets/readme/skill-workflow.png" width="100%" alt="Kitter maintains one skill library and links selected skills to projects and user-level installations">
@@ -39,15 +39,15 @@ Download the latest release from **[kitter.shens.dev/download](https://kitter.sh
 
 ## Size & Memory Footprint
 
-Measured on **v0.2.6** release artifacts and an Apple Silicon Mac (`kitter list` across a multi-project library; running `Kitter.app` desktop window):
+Measured on **v2.0.0** build artifacts and an Apple Silicon Mac (`kitter list` across a multi-project library; running `Kitter.app` desktop window):
 
-| Target | Package / Artifact | Package Size | Disk / Peak Memory |
+| Target | Package / Artifact | Package Size | Disk / Memory |
 | --- | --- | --- | --- |
-| **Desktop · macOS (arm64)** | `Kitter-0.2.6-macos-arm64.dmg` | `11.7 MB` | `23 MB` app bundle · `~197 MB` physical footprint (incl. Metal GPU buffers, 1 process) |
-| **Desktop · macOS (x86_64)** | `Kitter-0.2.6-macos-x86_64.dmg` | `12.6 MB` | — |
-| **Desktop · Linux (x64)** | `Kitter-0.2.6-desktop-linux-x86_64.tar.gz` | `17.9 MB` | — |
-| **Desktop · Windows (x64)** | `Kitter-0.2.6-desktop-windows-x86_64.exe` | `33.8 MB` | — |
-| **Standalone CLI** | `Kitter-0.2.6-cli-*.tar.gz` / `.zip` | `3.4–4.0 MB` | `7.4 MB` binary (macOS arm64) · `~6.5 MB` peak footprint (`0.03s` `kitter list`) |
+| **Desktop · macOS (arm64)** | `Kitter-2.0.0-macos-arm64.dmg` | `11.9 MB` | `26 MB` app bundle · `~60 MB` everyday physical footprint (`~163 MB` peak, 1 process) |
+| **Desktop · macOS (x86_64)** | `Kitter-2.0.0-macos-x86_64.dmg` | `~12.8 MB` | — |
+| **Desktop · Linux (x64)** | `Kitter-2.0.0-desktop-linux-x86_64.tar.gz` | `11.7 MB` | — |
+| **Desktop · Windows (x64)** | `Kitter-2.0.0-desktop-windows-x86_64.exe` | `27.7 MB` | — |
+| **Standalone CLI** | `Kitter-2.0.0-cli-*.tar.gz` / `.zip` | `6.0–6.6 MB` | `14.7 MB` binary (macOS arm64) · `~16.4 MB` peak footprint (`0.03s` `kitter list`) |
 
 ---
 
