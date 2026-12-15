@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 // UpdateCLI downloads and atomically replaces the currently running CLI executable.
@@ -25,7 +26,7 @@ func (c *Client) UpdateCLI(
 	if err != nil {
 		return "", fmt.Errorf("resolve current executable: %w", err)
 	}
-	if realExe, err := filepath.EvalSymlinks(exe); err == nil {
+	if realExe, err := platform.ResolvePath(exe); err == nil {
 		exe = realExe
 	}
 	if err := c.UpdateCLIAt(ctx, rel, exe, runtime.GOOS, runtime.GOARCH, onProgress); err != nil {

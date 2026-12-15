@@ -113,7 +113,7 @@ func (p *InstallPlan) addTargetDests(
 	if err := library.ValidateName(name); err != nil {
 		return err
 	}
-	resolvedSrc, err := filepath.EvalSymlinks(sourceDir)
+	resolvedSrc, err := platform.ResolvePath(sourceDir)
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("errors.skill_missing"), domain.ErrNotFound)
 	}

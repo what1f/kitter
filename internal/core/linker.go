@@ -158,8 +158,8 @@ func (l *ProjectSkillLinker) HasSkill(
 	destPath := filepath.Join(root, skillLinkName(skill))
 
 	if sourceDir := resolveSkillSourceDir(lib, skill); sourceDir != "" {
-		if resolvedSrc, err := filepath.EvalSymlinks(sourceDir); err == nil {
-			if resolvedLink, err := filepath.EvalSymlinks(destPath); err == nil && platform.SamePath(resolvedLink, resolvedSrc) {
+		if resolvedSrc, err := platform.ResolvePath(sourceDir); err == nil {
+			if resolvedLink, err := platform.ResolvePath(destPath); err == nil && platform.SamePath(resolvedLink, resolvedSrc) {
 				return true
 			}
 		}

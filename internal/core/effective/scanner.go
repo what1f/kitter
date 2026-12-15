@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 const skillManifestName = "SKILL.md"
@@ -190,8 +191,13 @@ func scanRecursive(rootPath string, rootMarkdown, followSymlinks bool, opts doma
 			}
 
 			if isDirectory(child) {
-				if !followSymlinks && isSym {
-					continue
+				if !followSymlinks {
+					if isSym {
+						continue
+					}
+					if isLink, _ := platform.IsDirLink(child); isLink {
+						continue
+					}
 				}
 				if matcher != nil && matcher.isIgnored(child, true) {
 					continue
@@ -240,7 +246,7 @@ func hasMarkdownExt(path string) bool {
 }
 
 func canonicalOrClean(path string) string {
-	if realPath, err := filepath.EvalSymlinks(path); err == nil {
+	if realPath, err := platform.ResolvePath(path); err == nil {
 		return filepath.Clean(realPath)
 	}
 	if abs, err := filepath.Abs(path); err == nil {

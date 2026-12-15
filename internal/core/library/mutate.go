@@ -26,7 +26,7 @@ func (l *Library) Import(sourceDir string, record domain.SkillRecord) (domain.Sk
 	}
 
 	if record.Origin.Type == domain.OriginLocal {
-		resolved, err := filepath.EvalSymlinks(sourceDir)
+		resolved, err := platform.ResolvePath(sourceDir)
 		if err != nil {
 			resolved = platform.NormalizePath(sourceDir)
 		}
@@ -308,7 +308,7 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 			if !isLink {
 				continue
 			}
-			if resolved, err := filepath.EvalSymlinks(ref.Path); err == nil && platform.SamePath(resolved, adopted.Source) {
+			if resolved, err := platform.ResolvePath(ref.Path); err == nil && platform.SamePath(resolved, adopted.Source) {
 				_ = platform.RemoveDirLink(ref.Path)
 			}
 		}
@@ -384,7 +384,7 @@ func removeManagedLinksForSource(ctx context.Context, reg *agent.Registry, proje
 		if err != nil || !isLink {
 			continue
 		}
-		if resolved, err := filepath.EvalSymlinks(link); err == nil && platform.SamePath(resolved, normSource) {
+		if resolved, err := platform.ResolvePath(link); err == nil && platform.SamePath(resolved, normSource) {
 			_ = platform.RemoveDirLink(link)
 		}
 	}

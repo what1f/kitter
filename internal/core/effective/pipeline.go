@@ -2,7 +2,6 @@ package effective
 
 import (
 	"path/filepath"
-	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/agent"
@@ -215,15 +214,5 @@ func toEffectiveSkill(entry agent.SkillEntry, canonicalLib string) domain.Effect
 }
 
 func isWithinDir(path, root string) bool {
-	if path == "" || root == "" {
-		return false
-	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return platform.IsPathWithin(root, path)
 }

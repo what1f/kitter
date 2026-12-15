@@ -34,7 +34,7 @@ func ExtractZipSafe(archivePath, destDir string, maxBytes int64) error {
 	if err := os.MkdirAll(absDest, 0o755); err != nil {
 		return fmt.Errorf("create destination dir: %w", err)
 	}
-	realDest, err := filepath.EvalSymlinks(absDest)
+	realDest, err := ResolvePath(absDest)
 	if err != nil {
 		return fmt.Errorf("canonicalize destination dir: %w", err)
 	}

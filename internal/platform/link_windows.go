@@ -11,8 +11,14 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf16"
+	"unsafe"
 
 	"github.com/what1f/kitter/internal/domain"
+)
+
+var (
+	modKernel32                   = syscall.NewLazyDLL("kernel32.dll")
+	procGetFinalPathNameByHandleW = modKernel32.NewProc("GetFinalPathNameByHandleW")
 )
 
 const (
@@ -22,6 +28,8 @@ const (
 	ioReparseTagSymlink        = 0xA000000C
 	reparseDataHeaderSize      = 8
 	mountPointBufferHeaderSize = 8
+	fileNameNormalized         = 0x0
+	volumeNameDOS              = 0x0
 )
 
 // CreateDirLink creates an NTFS directory junction at link pointing to target
@@ -240,4 +248,60 @@ func deleteJunctionReparsePoint(link string) error {
 		&bytesReturned,
 		nil,
 	)
+}
+
+// ResolvePath resolves symbolic links and Windows NTFS directory junctions
+// across all path segments, returning a canonical absolute path.
+func ResolvePath(p string) (string, error) {
+	if p == "" {
+		return "", fmt.Errorf("empty path: %w", domain.ErrInvalidArgument)
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	ptr, err := syscall.UTF16PtrFromString(abs)
+	if err != nil {
+		return "", err
+	}
+	handle, err := syscall.CreateFile(
+		ptr,
+		0,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_EXISTING,
+		syscall.FILE_FLAG_BACKUP_SEMANTICS,
+		0,
+	)
+	if err != nil {
+		return "", err
+	}
+	defer syscall.CloseHandle(handle)
+
+	buf := make([]uint16, 260)
+	for {
+		r1, _, callErr := procGetFinalPathNameByHandleW.Call(
+			uintptr(handle),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+			uintptr(fileNameNormalized|volumeNameDOS),
+		)
+		if r1 == 0 {
+			if callErr != nil && callErr != syscall.Errno(0) {
+				return "", callErr
+			}
+			return "", errors.New("GetFinalPathNameByHandleW failed")
+		}
+		if int(r1) < len(buf) {
+			break
+		}
+		buf = make([]uint16, r1+1)
+	}
+	raw := syscall.UTF16ToString(buf)
+	if strings.HasPrefix(raw, `\\?\UNC\`) {
+		raw = `\\` + strings.TrimPrefix(raw, `\\?\UNC\`)
+	} else {
+		raw = strings.TrimPrefix(raw, `\\?\`)
+	}
+	return filepath.Clean(raw), nil
 }

@@ -209,11 +209,11 @@ func NormalizePath(p string) string {
 	if err != nil {
 		abs = filepath.Clean(p)
 	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
+	if real, err := ResolvePath(abs); err == nil {
 		return filepath.Clean(real)
 	}
 
-	// Walk up until an existing ancestor is found, resolve symlinks on it, and re-join.
+	// Walk up until an existing ancestor is found, resolve symlinks/junctions on it, and re-join.
 	cur := abs
 	var tail []string
 	for {
@@ -223,7 +223,7 @@ func NormalizePath(p string) string {
 		}
 		tail = append(tail, filepath.Base(cur))
 		cur = parent
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
+		if real, err := ResolvePath(cur); err == nil {
 			parts := make([]string, 0, len(tail)+1)
 			parts = append(parts, real)
 			for i := len(tail) - 1; i >= 0; i-- {
@@ -253,6 +253,47 @@ func SamePath(a, b string) bool {
 		return strings.EqualFold(normA, normB)
 	}
 	return normA == normB
+}
+
+// IsPathWithin reports whether child equals root or lies beneath root.
+// Comparison is case-insensitive on Windows.
+func IsPathWithin(root, child string) bool {
+	if root == "" || child == "" {
+		return false
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanChild := filepath.Clean(child)
+	if runtime.GOOS == "windows" {
+		cleanRoot = strings.ToLower(cleanRoot)
+		cleanChild = strings.ToLower(cleanChild)
+	}
+	rel, err := filepath.Rel(cleanRoot, cleanChild)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// IsStrictlyBelow reports whether child lies strictly beneath root (not equal to root).
+// Comparison is case-insensitive on Windows.
+func IsStrictlyBelow(root, child string) bool {
+	if root == "" || child == "" {
+		return false
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanChild := filepath.Clean(child)
+	if runtime.GOOS == "windows" {
+		cleanRoot = strings.ToLower(cleanRoot)
+		cleanChild = strings.ToLower(cleanChild)
+	}
+	rel, err := filepath.Rel(cleanRoot, cleanChild)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // FindRepoRoot walks upward from start looking for a .git directory or file

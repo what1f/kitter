@@ -62,7 +62,7 @@ func CanonicalProjectDir(raw string) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("%s is not a directory: %w", raw, domain.ErrInvalidArgument)
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+	if resolved, err := platform.ResolvePath(abs); err == nil {
 		return resolved, nil
 	}
 	return abs, nil

@@ -295,7 +295,7 @@ func InstalledSkills(
 			var mode domain.InstallMode
 			var storage, deployedHash string
 
-			if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			if resolved, err := platform.ResolvePath(p); err == nil {
 				normResolved := platform.NormalizePath(resolved)
 				if isBelowDir(normLib, normResolved) {
 					managed = true
@@ -353,7 +353,7 @@ func FindSkillInstallations(
 	reg *agent.Registry,
 	projectDir, sourceDir, skillName, manifestPath, skillStorage string,
 ) ([]SkillInstallation, error) {
-	resolvedSrc, _ := filepath.EvalSymlinks(sourceDir)
+	resolvedSrc, _ := platform.ResolvePath(sourceDir)
 	storage := skillStorage
 	if storage == "" && sourceDir != "" {
 		storage = filepath.Base(sourceDir)

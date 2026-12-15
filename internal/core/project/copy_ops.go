@@ -69,7 +69,7 @@ func DeploySkill(
 	if info, err := os.Stat(projectDir); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("%s: %w", i18n.T("errors.project_missing", "path", projectDir), domain.ErrNotFound)
 	}
-	resolvedSrc, err := filepath.EvalSymlinks(sourceDir)
+	resolvedSrc, err := platform.ResolvePath(sourceDir)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("errors.skill_missing"), domain.ErrNotFound)
 	}
@@ -310,7 +310,7 @@ func UninstallSkill(
 	if err := library.ValidateName(skillName); err != nil {
 		return nil, err
 	}
-	resolvedSrc, _ := filepath.EvalSymlinks(sourceDir)
+	resolvedSrc, _ := platform.ResolvePath(sourceDir)
 	storage := opts.SkillStorage
 	if storage == "" && sourceDir != "" {
 		storage = filepath.Base(sourceDir)
@@ -396,7 +396,7 @@ func linkPointsTo(linkPath, resolvedSrc string) bool {
 	if resolvedSrc == "" {
 		return false
 	}
-	resolved, err := filepath.EvalSymlinks(linkPath)
+	resolved, err := platform.ResolvePath(linkPath)
 	return err == nil && platform.SamePath(resolved, resolvedSrc)
 }
 

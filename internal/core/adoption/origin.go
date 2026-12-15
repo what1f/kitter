@@ -33,7 +33,7 @@ func classifyReferenceKind(entryPath string, isLink, isPlugin bool) domain.Refer
 func installationKey(entryPath string) string {
 	clean := filepath.Clean(entryPath)
 	parent := filepath.Dir(clean)
-	if realParent, err := filepath.EvalSymlinks(parent); err == nil {
+	if realParent, err := platform.ResolvePath(parent); err == nil {
 		return filepath.Clean(filepath.Join(realParent, filepath.Base(clean)))
 	}
 	return clean
@@ -208,7 +208,7 @@ func markerHash(dir string) (string, error) {
 }
 
 func canonicalDir(p string) (string, error) {
-	realPath, err := filepath.EvalSymlinks(p)
+	realPath, err := platform.ResolvePath(p)
 	if err != nil {
 		return "", err
 	}

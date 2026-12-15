@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/what1f/kitter/internal/core/config"
 	"github.com/what1f/kitter/internal/core/library"
@@ -138,7 +137,7 @@ func UninstallAllFromPath(ctx context.Context, reg *agent.Registry, projectDir, 
 	if err := library.ValidateName(name); err != nil {
 		return err
 	}
-	resolvedSrc, _ := filepath.EvalSymlinks(sourceDir)
+	resolvedSrc, _ := platform.ResolvePath(sourceDir)
 	manifestPath := inferManifestPath(filepath.Dir(sourceDir), "")
 	manifest, _ := LoadManifest(manifestPath)
 	storage := filepath.Base(sourceDir)
@@ -213,7 +212,7 @@ func ClassifyRemoval(inst domain.ProjectSkillInstallation) RemovalInfo {
 	if err != nil {
 		return RemovalInfo{Kind: RemovalExternalLink}
 	}
-	if resolved, err := filepath.EvalSymlinks(target); err == nil {
+	if resolved, err := platform.ResolvePath(target); err == nil {
 		target = resolved
 	}
 	return RemovalInfo{Kind: RemovalExternalLink, Source: target}
@@ -299,7 +298,7 @@ func InstalledSourcesWithManifest(ctx context.Context, reg *agent.Registry, proj
 			continue
 		}
 		for _, entry := range entries {
-			if resolved, err := filepath.EvalSymlinks(filepath.Join(root, entry.Name())); err == nil {
+			if resolved, err := platform.ResolvePath(filepath.Join(root, entry.Name())); err == nil {
 				sources[platform.NormalizePath(resolved)] = true
 			}
 		}
@@ -365,7 +364,7 @@ func collectLibraryLinkedSources(libraryDir string) map[string]bool {
 		if fi, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
-		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		if resolved, err := platform.ResolvePath(p); err == nil {
 			out[platform.NormalizePath(resolved)] = true
 		}
 	}
@@ -373,12 +372,5 @@ func collectLibraryLinkedSources(libraryDir string) map[string]bool {
 }
 
 func isBelowDir(parent, child string) bool {
-	if parent == "" || child == "" {
-		return false
-	}
-	rel, err := filepath.Rel(parent, child)
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return platform.IsStrictlyBelow(parent, child)
 }

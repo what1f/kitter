@@ -249,7 +249,7 @@ func evalExistingPrefix(absPath string) string {
 	cur := filepath.Clean(absPath)
 	var suffix []string
 	for {
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		if resolved, err := platform.ResolvePath(cur); err == nil {
 			for i := len(suffix) - 1; i >= 0; i-- {
 				resolved = filepath.Join(resolved, suffix[i])
 			}

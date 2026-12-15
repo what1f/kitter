@@ -383,7 +383,7 @@ func installedSourcesInDir(ctx context.Context, reg *agent.Registry, projectDir,
 		}
 		for _, entry := range entries {
 			full := filepath.Join(root, entry.Name())
-			if resolved, err := filepath.EvalSymlinks(full); err == nil {
+			if resolved, err := platform.ResolvePath(full); err == nil {
 				sources[platform.NormalizePath(resolved)] = true
 			}
 		}
@@ -449,12 +449,12 @@ func listSkillFiles(root string) ([]string, error) {
 }
 
 func readSkillFile(root, relPath string) (string, error) {
-	realRoot, err := filepath.EvalSymlinks(root)
+	realRoot, err := platform.ResolvePath(root)
 	if err != nil {
 		return "", err
 	}
 	target := filepath.Join(realRoot, filepath.FromSlash(relPath))
-	realTarget, err := filepath.EvalSymlinks(target)
+	realTarget, err := platform.ResolvePath(target)
 	if err != nil {
 		return "", err
 	}

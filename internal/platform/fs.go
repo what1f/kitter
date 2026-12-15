@@ -164,7 +164,7 @@ func CopyDirRecursive(src, dst string) error {
 }
 
 func copyDirWalk(src, dst string, ancestors map[string]bool) error {
-	realSrc, err := filepath.EvalSymlinks(src)
+	realSrc, err := ResolvePath(src)
 	if err != nil {
 		return err
 	}
@@ -255,7 +255,7 @@ func hashDirWalk(
 	lenBuf *[8]byte,
 	copyBuf []byte,
 ) error {
-	realDir, err := filepath.EvalSymlinks(absDir)
+	realDir, err := ResolvePath(absDir)
 	if err != nil {
 		return err
 	}

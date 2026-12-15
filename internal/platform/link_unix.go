@@ -63,3 +63,20 @@ func RemoveDirLink(link string) error {
 	}
 	return os.Remove(link)
 }
+
+// ResolvePath resolves symbolic links across all path segments, returning a
+// canonical absolute path.
+func ResolvePath(p string) (string, error) {
+	if p == "" {
+		return "", fmt.Errorf("empty path: %w", domain.ErrInvalidArgument)
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return filepath.Clean(resolved), nil
+	}
+	return filepath.Clean(abs), nil
+}

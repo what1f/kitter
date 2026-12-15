@@ -207,7 +207,7 @@ func RefreshCopyDeployments(
 	if len(records) == 0 {
 		return nil, nil
 	}
-	resolvedSrc, err := filepath.EvalSymlinks(sourceDir)
+	resolvedSrc, err := platform.ResolvePath(sourceDir)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("errors.skill_missing"), domain.ErrNotFound)
 	}
@@ -327,7 +327,7 @@ func findLibraryReplacement(libraryDir string, bl BrokenLink) string {
 	for _, cand := range candidates {
 		dir := filepath.Join(libraryDir, cand)
 		if fi, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil && fi.Mode().IsRegular() {
-			if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			if resolved, err := platform.ResolvePath(dir); err == nil {
 				return resolved
 			}
 			return dir

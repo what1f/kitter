@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -72,8 +73,11 @@ func TestPlatformPathsAndLocationFlow(t *testing.T) {
 	}
 
 	// 4. ExpandPathTemplate handles env vars, defaults, ~, and relative base.
+	testHome := filepath.Join(tmp, "home-u")
+	testBase := filepath.Join(tmp, "base")
+	testCodex := filepath.Join(tmp, "opt-codex")
 	envMap := map[string]string{
-		"CODEX_HOME": "/opt/codex",
+		"CODEX_HOME": testCodex,
 		"PI_DIR":     "~/custom",
 		"EMPTY_VAR":  "",
 	}
@@ -81,21 +85,25 @@ func TestPlatformPathsAndLocationFlow(t *testing.T) {
 		v, ok := envMap[k]
 		return v, ok
 	}
+	missingWant := filepath.FromSlash("/x")
+	if runtime.GOOS == "windows" {
+		missingWant = filepath.Join(testBase, "x")
+	}
 	cases := []struct {
 		tmpl string
 		want string
 	}{
-		{"~/.cursor/skills", filepath.Join("/home/u", ".cursor", "skills")},
-		{"~", "/home/u"},
-		{".pi/skills", filepath.Join("/base", ".pi", "skills")},
-		{"${env:UNSET:-~/.codex}/skills", filepath.Join("/home/u", ".codex", "skills")},
-		{"${env:EMPTY_VAR:-~/.codex}/skills", filepath.Join("/home/u", ".codex", "skills")},
-		{"${env:CODEX_HOME:-~/.codex}/skills", filepath.Join("/opt/codex", "skills")},
-		{"${env:PI_DIR:-~/.pi/agent}", filepath.Join("/home/u", "custom")},
-		{"${env:MISSING}/x", filepath.FromSlash("/x")},
+		{"~/.cursor/skills", filepath.Join(testHome, ".cursor", "skills")},
+		{"~", testHome},
+		{".pi/skills", filepath.Join(testBase, ".pi", "skills")},
+		{"${env:UNSET:-~/.codex}/skills", filepath.Join(testHome, ".codex", "skills")},
+		{"${env:EMPTY_VAR:-~/.codex}/skills", filepath.Join(testHome, ".codex", "skills")},
+		{"${env:CODEX_HOME:-~/.codex}/skills", filepath.Join(testCodex, "skills")},
+		{"${env:PI_DIR:-~/.pi/agent}", filepath.Join(testHome, "custom")},
+		{"${env:MISSING}/x", missingWant},
 	}
 	for _, tc := range cases {
-		got := platform.ExpandPathTemplateWithEnv(tc.tmpl, "/home/u", "/base", lookup)
+		got := platform.ExpandPathTemplateWithEnv(tc.tmpl, testHome, testBase, lookup)
 		if got != tc.want {
 			t.Errorf("ExpandPathTemplate(%q) = %q, want %q", tc.tmpl, got, tc.want)
 		}

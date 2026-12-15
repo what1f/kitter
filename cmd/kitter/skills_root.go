@@ -41,14 +41,14 @@ func ResolveExternalSkillsRoot(defaultDataDir, skillsRoot string) (dataDir strin
 		if !info.IsDir() {
 			return "", "", fmt.Errorf("skills-root %q is not a directory: %w", absRoot, domain.ErrInvalidArgument)
 		}
-		if resolved, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil && resolved != "" {
+		if resolved, evalErr := platform.ResolvePath(absRoot); evalErr == nil && resolved != "" {
 			absRoot = filepath.Clean(resolved)
 		}
 	} else if errors.Is(statErr, os.ErrNotExist) {
 		if mkErr := platform.EnsureDir(absRoot); mkErr != nil {
 			return "", "", fmt.Errorf("create skills-root %q: %w", absRoot, mkErr)
 		}
-		if resolved, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil && resolved != "" {
+		if resolved, evalErr := platform.ResolvePath(absRoot); evalErr == nil && resolved != "" {
 			absRoot = filepath.Clean(resolved)
 		}
 	} else {

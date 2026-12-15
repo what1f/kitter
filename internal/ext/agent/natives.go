@@ -12,6 +12,7 @@ import (
 	"github.com/MoeForge/moejs"
 
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 func (c HostContext) nativeHelpers() map[string]any {
@@ -274,7 +275,7 @@ func resolveRelative(p, home, base string) string {
 }
 
 func canonicalize(p string) string {
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+	if resolved, err := platform.ResolvePath(p); err == nil {
 		if abs, err := filepath.Abs(resolved); err == nil {
 			return abs
 		}
