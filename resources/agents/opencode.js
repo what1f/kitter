@@ -11,8 +11,24 @@ function permission(ctx, name) {
 export default defineAgent({
   apiVersion: 1,
   id: "opencode",
+  aliases: ["open_code"],
   name: "OpenCode",
   icon: "builtin:opencode",
+  adoption: {
+    ignoreDirs: [
+      [".opencode", "plugins"],
+      [".opencode", "extensions"],
+      [".opencode", "packages"],
+      [".config", "opencode", "plugins"],
+      [".config", "opencode", "extensions"],
+      [".config", "opencode", "packages"],
+    ],
+  },
+  trigger: {
+    metadataKey: "opencode/autoinvoke",
+    removeNestedKey: "opencode.autoinvoke",
+    invertBool: true,
+  },
   skills: standard.skills({
     roots(ctx) {
       const roots = [];
