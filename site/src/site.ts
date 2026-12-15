@@ -7,11 +7,10 @@ export const download = `${repo}/releases/latest`;
 export const pluginDocs = `${repo}/blob/main/docs/agent-plugins.md`;
 export const latestReleaseApi = 'https://api.github.com/repos/what1f/kitter/releases/latest';
 
-function readCargoVersion(): string {
+function readAppVersion(): string {
   try {
-    const text = readFileSync(resolve(process.cwd(), '..', 'Cargo.toml'), 'utf8');
-    const match = text.match(/^version\s*=\s*"([^"]+)"/m);
-    if (match?.[1]) return match[1];
+    const raw = JSON.parse(readFileSync(resolve(process.cwd(), '..', 'mygo.json'), 'utf8')) as { version?: unknown };
+    if (typeof raw.version === 'string' && raw.version.trim()) return raw.version.trim();
   } catch {
     // Fall back when built outside repo root.
   }
@@ -19,7 +18,7 @@ function readCargoVersion(): string {
 }
 
 export async function getLatestRelease(): Promise<ReleaseInfo> {
-  const fallback = buildFallbackRelease(readCargoVersion());
+  const fallback = buildFallbackRelease(readAppVersion());
   try {
     const response = await fetch(latestReleaseApi, {
       headers: { Accept: 'application/vnd.github+json' },

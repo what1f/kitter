@@ -10,7 +10,7 @@ const zh = {
   hero: {
     title: ['Agent Skills，', '集中管理。'],
     lede: '按项目分配 Skill，看清每个 Agent 加载的内容与 token 占用。',
-    traits: ['Rust 原生构建', '无 WebView 无 Electron', '安装包 12 MB', '内存占用 80 MB'],
+    traits: ['MyGo 原生构建', '无 WebView 无 Electron', '安装包 12 MB', '内存占用 80 MB'],
   },
   flow: {
     title: ['多个来源，', '按需分发。'],
@@ -57,7 +57,7 @@ const zh = {
   },
   open: {
     title: '开源，原生，本地运行。',
-    lede: '基于 Rust 与 GPUI 构建，提供桌面应用与命令行。Apache-2.0 协议。',
+    lede: '基于 Go 与 MyGo 构建，提供桌面应用与命令行。Apache-2.0 协议。',
     stats: [
       { value: '11.7 MB', label: 'macOS 安装包' },
       { value: '~80 MB', label: '日常内存占用' },
@@ -102,7 +102,7 @@ const en: Dict = {
   hero: {
     title: ['Agent skills,', 'in one place.'],
     lede: 'Assign skills per project. See what each agent loads and what it costs in tokens.',
-    traits: ['Native Rust', 'No WebView or Electron', '12 MB installer', '80 MB memory'],
+    traits: ['Built with MyGo', 'No WebView or Electron', '12 MB installer', '80 MB memory'],
   },
   flow: {
     title: ['Many sources.', 'Installed where needed.'],
@@ -149,7 +149,7 @@ const en: Dict = {
   },
   open: {
     title: 'Open source. Native. Runs locally.',
-    lede: 'Built with Rust and GPUI. Desktop app and CLI. Apache-2.0.',
+    lede: 'Built with Go and MyGo. Desktop app and CLI. Apache-2.0.',
     stats: [
       { value: '11.7 MB', label: 'macOS installer' },
       { value: '~80 MB', label: 'Everyday memory' },
