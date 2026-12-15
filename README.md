@@ -10,14 +10,14 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3f8997?style=flat-square" alt="Apache-2.0 license"></a>
   <a href="https://github.com/what1f/kitter/releases/latest"><img src="https://img.shields.io/github/v/release/what1f/kitter?label=release&color=3f8997&style=flat-square" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-15191a?style=flat-square" alt="macOS, Windows, and Linux">
-  <img src="https://img.shields.io/badge/built_with-Rust%20%2B%20GPUI-b8aaa0?style=flat-square" alt="Built with Rust and GPUI">
+  <img src="https://img.shields.io/badge/built_with-Go%20%2B%20MyGO-b8aaa0?style=flat-square" alt="Built with Go and MyGO">
 </p>
 
 <p align="center"><strong>One skill library. Every project gets only what it needs.</strong></p>
 
 Kitter is a native desktop app and CLI for managing Agent Skills across projects. Keep your skills in one library, install the right combination for each project, and update them in one place.
 
-Built entirely in Rust with [GPUI](https://www.gpui.rs/), Kitter skips Electron and WebView entirely—delivering instant startup, a compact binary footprint, and single-process native efficiency.
+Built in Go with [MyGO](https://github.com/egoist/mygo), Kitter skips Electron and WebView entirely—delivering instant startup, a compact binary footprint, and single-process native efficiency.
 
 <p align="center">
   <img src="./assets/readme/skill-workflow.png" width="100%" alt="Kitter maintains one skill library and links selected skills to projects and user-level installations">
@@ -253,10 +253,10 @@ git clone https://github.com/what1f/kitter.git
 cd kitter
 
 # Launch desktop app
-cargo run --release --locked --features desktop --bin kitter-desktop
+go run ./cmd/kitter-desktop
 
 # Build standalone CLI
-cargo build --release --locked --bin kitter
+go build ./cmd/kitter
 ```
 
 </details>

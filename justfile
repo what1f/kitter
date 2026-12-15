@@ -1,11 +1,11 @@
 set shell := ["zsh", "-cu"]
 
 root := justfile_directory()
-release_dir := root + "/target/release"
+release_dir := root + "/dist"
 app_dir := release_dir + "/Kitter.app"
 icon_source := root + "/assets/macos/app-icon.png"
 dmg_background := root + "/assets/dmg/background.png"
-version := `sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1`
+version := `sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' mygo.json | head -n 1`
 architecture := `uname -m`
 dmg := release_dir + "/Kitter-" + version + "-macos-" + architecture + ".dmg"
 
@@ -13,10 +13,14 @@ default:
     @just --list
 
 check:
-    cargo test --locked
+    go vet ./...
+    go tool mygo vet .
+    go test ./...
 
 build:
-    cargo build --release --locked --features desktop --bin kitter-desktop --bin kitter
+    mkdir -p "{{release_dir}}"
+    go build -ldflags "-s -w -X main.appVersion={{version}}" -o "{{release_dir}}/kitter-desktop" ./cmd/kitter-desktop
+    go build -ldflags "-s -w -X main.Version={{version}}" -o "{{release_dir}}/kitter" ./cmd/kitter
 
 # Regenerate the committed macOS icon with Apple's standalone Icon Composer.
 macos-icon:

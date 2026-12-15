@@ -11,36 +11,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install Linux desktop build dependencies
-        if: runner.os == 'Linux'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet Go and MyGO UI
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libfontconfig-dev \
-            libwayland-dev \
-            libx11-xcb-dev \
-            libxkbcommon-x11-dev \
-            libvulkan-dev
-      - name: Verify Apache tracing shim
-        if: runner.os == 'Linux'
-        shell: bash
+          go vet ./...
+          go tool mygo vet .
+      - name: Run tests
+        run: go test ./...
+      - name: Build CLI and desktop app
         run: |
-          dependency_tree="$(cargo tree --locked --features desktop --edges normal,build --prefix none)"
-          printf '%s\n' "$dependency_tree" | grep -F 'crates/ztracing-shim'
-          if printf '%s\n' "$dependency_tree" | grep -Eq '^(zlog|ztracing_macro) v|^ztracing .*github.com/zed'; then
-            echo 'GPL tracing dependencies must remain replaced by the local Apache-2.0 shim.' >&2
-            exit 1
-          fi
-      - name: Test core and directory-link behavior
-        run: cargo test --locked
-      - name: Check desktop app
-        run: cargo check --locked --features desktop --bin kitter-desktop
+          go build ./cmd/kitter
+          go build ./cmd/kitter-desktop
 
   windows-build:
     name: Windows build
@@ -48,13 +36,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Build desktop app and standalone CLI
-        run: cargo build --release --locked --features desktop --bin kitter-desktop --bin kitter
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -ldflags "-H=windowsgui -s -w" -o dist/kitter-desktop.exe ./cmd/kitter-desktop
+          go build -ldflags "-s -w" -o dist/kitter.exe ./cmd/kitter
       - uses: actions/upload-artifact@v4
         with:
           name: kitter-windows-x86_64
           path: |
-            target/release/kitter-desktop.exe
-            target/release/kitter.exe
+            dist/kitter-desktop.exe
+            dist/kitter.exe
           if-no-files-found: error

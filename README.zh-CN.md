@@ -10,14 +10,14 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3f8997?style=flat-square" alt="Apache-2.0 许可证"></a>
   <a href="https://github.com/what1f/kitter/releases/latest"><img src="https://img.shields.io/github/v/release/what1f/kitter?label=release&color=3f8997&style=flat-square" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-15191a?style=flat-square" alt="macOS、Windows 和 Linux">
-  <img src="https://img.shields.io/badge/built_with-Rust%20%2B%20GPUI-b8aaa0?style=flat-square" alt="使用 Rust 与 GPUI 构建">
+  <img src="https://img.shields.io/badge/built_with-Go%20%2B%20MyGO-b8aaa0?style=flat-square" alt="使用 Go 与 MyGO 构建">
 </p>
 
 <p align="center"><strong>一套 Skill 仓库，让每个项目只获得自己需要的 Skill。</strong></p>
 
 Kitter 是一个原生构建的 Agent Skill 管理桌面应用与 CLI。它将分散在各处的 Skill 集中在一套仓库中，按项目精准安装所需组合，并统一更新维护。
 
-完全使用 Rust 与 [GPUI](https://www.gpui.rs/) 构建，没有 Electron 或 WebView 开销——启动瞬时、打包体积小巧、单进程原生低内存占用。
+使用 Go 与 [MyGO](https://github.com/egoist/mygo) 构建，没有 Electron 或 WebView 开销——启动瞬时、打包体积小巧、单进程原生低内存占用。
 
 <p align="center">
   <img src="./assets/readme/skill-workflow.png" width="100%" alt="Kitter 统一维护 Skill 仓库，按需链接到项目和用户全局">
@@ -253,10 +253,10 @@ git clone https://github.com/what1f/kitter.git
 cd kitter
 
 # 运行桌面应用
-cargo run --release --locked --features desktop --bin kitter-desktop
+go run ./cmd/kitter-desktop
 
 # 构建独立 CLI
-cargo build --release --locked --bin kitter
+go build ./cmd/kitter
 ```
 
 </details>
