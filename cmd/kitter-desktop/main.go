@@ -12,7 +12,7 @@ import (
 	"github.com/what1f/kitter/internal/ui/shell"
 )
 
-var appVersion = "2.0.0"
+var appVersion = "2.0.1"
 
 func main() {
 	if _, err := platform.EnsureValidTempDir(); err != nil {

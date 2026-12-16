@@ -1,5 +1,12 @@
 # 更新日志
 
+## v2.0.1 — 2026-12-16
+
+- 为 Source 与 Sync 插件新增本地命令执行能力（`ctx.exec.run` 与 `ctx.exec.which`），支持在拉取和检查更新 Skill 时调用本地 CLI 工具（如 `npx`、`uvx`、`gh` 或自定义命令），支持工作目录约束、环境变量、`stdin`、超时与输出上限控制，并在插件加载与匹配阶段默认禁用 I/O。
+- 补全 macOS、Linux 与 Windows 桌面端启动子进程时的常用工具目录探测与 `PATH` 兜底（如 `~/.local/bin`、`~/.cargo/bin`、`~/go/bin`、`~/.bun/bin`、Volta、fnm、mise、asdf、pnpm）。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.0.0...v2.0.1)
+
 ## v2.0.0 — 2026-12-16
 
 - 使用 Go 与 MyGo 原生 UI 全面重构 Kitter 桌面端与独立 CLI：无 WebView 与 Electron，日常稳态内存约 60 MB，完全兼容原有 Kitter 数据目录。

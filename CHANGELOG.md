@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.1 — 2026-12-16
+
+- Added local command execution (`ctx.exec.run` and `ctx.exec.which`) to Source and Sync plugins so plugins can invoke local CLIs (such as `npx`, `uvx`, `gh`, or custom tools) when fetching and updating skills, with scoped working directories, stdin/env/timeout support, bounded output capture, and I/O guards during evaluation/matching.
+- Expanded GUI subprocess `PATH` discovery on macOS, Linux, and Windows to include common user toolchains (`~/.local/bin`, `~/.cargo/bin`, `~/go/bin`, `~/.bun/bin`, Volta, fnm, mise, asdf, pnpm).
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.0.0...v2.0.1)
+
 ## v2.0.0 — 2026-12-16
 
 - Rebuilt the Kitter desktop app and standalone CLI in Go with MyGo native UI—zero WebView, zero Electron, ~60 MB everyday memory footprint, and full compatibility with existing Kitter data directories.
