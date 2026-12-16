@@ -44,6 +44,8 @@ func buildCapBridge(ctx context.Context, b CapabilityBridge) map[string]any {
 	return map[string]any{
 		"httpFetch":       guard(h.httpFetch),
 		"gitRun":          guard(h.gitRun),
+		"execRun":         guard(h.execRun),
+		"execFind":        guard(h.execFind),
 		"extractZip":      guard(h.extractZip),
 		"fsReadText":      guard(h.fsReadText),
 		"fsWriteText":     guard(h.fsWriteText),

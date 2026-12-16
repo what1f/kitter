@@ -41,7 +41,16 @@ func toolCandidateDirs(home string) []string {
 		dirs = append(dirs, filepath.Join(appData, "npm"))
 	}
 	if home != "" {
-		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
+		dirs = append(dirs,
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".cargo", "bin"),
+			filepath.Join(home, "go", "bin"),
+			filepath.Join(home, ".bun", "bin"),
+			filepath.Join(home, ".volta", "bin"),
+		)
+	}
+	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+		dirs = append(dirs, filepath.Join(localAppData, "pnpm"))
 	}
 	return dirs
 }

@@ -31,6 +31,8 @@ delete globalThis.__kitter_cap;
 export const __cap = c;
 export const httpFetch = c.httpFetch;
 export const gitRun = c.gitRun;
+export const execRun = c.execRun;
+export const execFind = c.execFind;
 export const extractZip = c.extractZip;
 export const fsReadText = c.fsReadText;
 export const fsWriteText = c.fsWriteText;
