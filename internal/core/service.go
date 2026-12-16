@@ -151,6 +151,7 @@ func (s *Service) loadAllLocked(ctx context.Context, dataDir string, overrideReg
 	if err != nil {
 		return err
 	}
+	platform.SetNetworkProxy(cfg.NetworkProxy)
 	i18n.SetLanguage(cfg.Language)
 
 	reg := overrideReg
@@ -358,6 +359,23 @@ func (s *Service) SetThemeStyle(styleID string) error {
 		return err
 	}
 	s.lib.Config = s.cfg
+	return nil
+}
+
+func (s *Service) SetNetworkProxy(value string) error {
+	if value != "" && value != "off" && !platform.ValidProxyURL(value) {
+		return domain.ErrInvalidArgument
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg := s.cfg
+	cfg.NetworkProxy = value
+	if err := config.SaveTo(s.dataDir, cfg); err != nil {
+		return err
+	}
+	s.cfg = cfg
+	s.lib.Config = cfg
+	platform.SetNetworkProxy(value)
 	return nil
 }
 

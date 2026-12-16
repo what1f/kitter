@@ -121,6 +121,9 @@ func RunCommandWithEnv(ctx context.Context, dir string, timeout time.Duration, e
 	if len(extraEnv) > 0 {
 		env = append(env, extraEnv...)
 	}
+	if name == "git" || name == "npx" || name == "claude" {
+		env = ProxyEnv(env)
+	}
 	cmd.Env = env
 
 	var stdout, stderr bytes.Buffer

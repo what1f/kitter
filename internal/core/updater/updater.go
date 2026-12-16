@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 // DefaultEndpoint is the default GitHub Releases API endpoint for Kitter.
@@ -78,10 +79,12 @@ type Client struct {
 
 // NewClient constructs a release updater Client.
 func NewClient(opts ...ClientOption) *Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = platform.NetworkProxy
 	c := &Client{
 		Endpoint: DefaultEndpoint,
 		HTTPClient: &http.Client{
-			Timeout: 20 * time.Second,
+			Transport: transport, Timeout: 20 * time.Second,
 		},
 		UserAgent: "Kitter-Updater",
 	}

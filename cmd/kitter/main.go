@@ -112,6 +112,7 @@ func run(rawArgs []string) (bool, error) {
 	}
 
 	if cfg, err := config.Load(); err == nil {
+		platform.SetNetworkProxy(cfg.NetworkProxy)
 		i18n.SetLanguage(cfg.Language)
 	} else {
 		i18n.SetLanguage(i18n.DetectSystemLanguage())

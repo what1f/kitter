@@ -207,6 +207,9 @@ func renderPreferencesSection(store *app.Store) {
 				kit.SegmentedFill(installModeSig, i18n.T("install.mode_symlink"), i18n.T("install.mode_copy"))
 			})
 		})
+		kit.Divider()
+		renderNetworkProxy(store)
+
 	})
 }
 

@@ -40,7 +40,7 @@ type HTTPResponse struct {
 }
 
 var defaultHTTPTransport = &http.Transport{
-	Proxy:                 http.ProxyFromEnvironment,
+	Proxy:                 NetworkProxy,
 	MaxIdleConns:          32,
 	IdleConnTimeout:       60 * time.Second,
 	TLSHandshakeTimeout:   15 * time.Second,

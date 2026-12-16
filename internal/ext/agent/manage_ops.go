@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 // UpdateFailure records a per-repository error encountered during update checks.
@@ -256,7 +257,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(platform.ProxyEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

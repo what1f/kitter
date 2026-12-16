@@ -240,6 +240,14 @@ func (s *SettingsStore) MoveAgent(id, targetID string, after bool) <-chan error 
 	})
 }
 
+func (s *SettingsStore) SetNetworkProxy(value string) error {
+	if err := s.root.svc.SetNetworkProxy(value); err != nil {
+		return err
+	}
+	s.root.syncFromCore()
+	return nil
+}
+
 // SetDefaultInstallMode updates and persists the default skill deployment mode (symlink or copy).
 func (s *SettingsStore) SetDefaultInstallMode(mode domain.InstallMode) error {
 	normalized := domain.NormalizeInstallMode(mode)
