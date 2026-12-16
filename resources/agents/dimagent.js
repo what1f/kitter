@@ -3,6 +3,7 @@ import { defineAgent, standard } from "kitter";
 export default defineAgent({
   apiVersion: 1,
   id: "dimagent",
+  aliases: ["dim_agent"],
   name: "DimAgent",
   icon: "builtin:dimagent",
   install: { project: ".agents/skills", global: "~/.agents/skills" },

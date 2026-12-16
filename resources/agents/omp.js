@@ -5,6 +5,16 @@ export default defineAgent({
   id: "omp",
   name: "omp",
   icon: "builtin:omp",
+  adoption: {
+    ignoreDirs: [
+      [".omp", "plugins"],
+      [".omp", "extensions"],
+      [".omp", "packages"],
+      [".omp", "agent", "plugins"],
+      [".omp", "agent", "extensions"],
+      [".omp", "agent", "packages"],
+    ],
+  },
   install: {
     project: ".omp/skills",
     global: (ctx) => ctx.path("skills", ctx.native.ompAgentDir()),

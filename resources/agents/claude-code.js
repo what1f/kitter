@@ -3,8 +3,16 @@ import { defineAgent, standard, catalog } from "kitter";
 export default defineAgent({
   apiVersion: 1,
   id: "claude-code",
+  aliases: ["claude", "claude_code"],
   name: "Claude Code",
   icon: "builtin:claude",
+  adoption: {
+    ignoreDirs: [
+      [".claude", "plugins"],
+      [".claude", "extensions"],
+      [".claude", "packages"],
+    ],
+  },
   skills: standard.skills({
     roots(ctx) {
       const roots = [];

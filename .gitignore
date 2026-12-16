@@ -1,4 +1,5 @@
-/target
+/dist
+/.artideck
 /.DS_Store
 /.agents
 .DS_Store

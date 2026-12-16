@@ -10,14 +10,14 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3f8997?style=flat-square" alt="Apache-2.0 许可证"></a>
   <a href="https://github.com/what1f/kitter/releases/latest"><img src="https://img.shields.io/github/v/release/what1f/kitter?label=release&color=3f8997&style=flat-square" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-15191a?style=flat-square" alt="macOS、Windows 和 Linux">
-  <img src="https://img.shields.io/badge/built_with-Rust%20%2B%20GPUI-b8aaa0?style=flat-square" alt="使用 Rust 与 GPUI 构建">
+  <img src="https://img.shields.io/badge/built_with-Go%20%2B%20MyGo-b8aaa0?style=flat-square" alt="使用 Go 与 MyGo 构建">
 </p>
 
 <p align="center"><strong>一套 Skill 仓库，让每个项目只获得自己需要的 Skill。</strong></p>
 
 Kitter 是一个原生构建的 Agent Skill 管理桌面应用与 CLI。它将分散在各处的 Skill 集中在一套仓库中，按项目精准安装所需组合，并统一更新维护。
 
-完全使用 Rust 与 [GPUI](https://www.gpui.rs/) 构建，没有 Electron 或 WebView 开销——启动瞬时、打包体积小巧、单进程原生低内存占用。
+使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建，没有 Electron 或 WebView 开销——启动瞬时、打包体积小巧、单进程原生低内存占用。
 
 <p align="center">
   <img src="./assets/readme/skill-workflow.png" width="100%" alt="Kitter 统一维护 Skill 仓库，按需链接到项目和用户全局">
@@ -39,15 +39,15 @@ Kitter 是一个原生构建的 Agent Skill 管理桌面应用与 CLI。它将�
 
 ## 体积与内存占用
 
-以下为 **v0.2.6** Release 产物与 Apple Silicon Mac 本机实测数据（多项目 Skill 仓库下运行 `kitter list` 与打开 `Kitter.app` 主窗口）：
+以下为 **v2.0.0** 构建产物与 Apple Silicon Mac 本机实测数据（多项目 Skill 仓库下运行 `kitter list` 与打开 `Kitter.app` 主窗口）：
 
 | 目标平台 / 形态 | 发行包 | 安装包体积 | 磁盘体积 / 实测内存 |
 | --- | --- | --- | --- |
-| **桌面端 · macOS (arm64)** | `Kitter-0.2.6-macos-arm64.dmg` | `11.7 MB` | `23 MB` 应用包 · `~197 MB` 物理内存（含 Metal GPU 显存缓冲，单进程无 WebView） |
-| **桌面端 · macOS (x86_64)** | `Kitter-0.2.6-macos-x86_64.dmg` | `12.6 MB` | — |
-| **桌面端 · Linux (x64)** | `Kitter-0.2.6-desktop-linux-x86_64.tar.gz` | `17.9 MB` | — |
-| **桌面端 · Windows (x64)** | `Kitter-0.2.6-desktop-windows-x86_64.exe` | `33.8 MB` | — |
-| **独立 CLI** | `Kitter-0.2.6-cli-*.tar.gz` / `.zip` | `3.4–4.0 MB` | `7.4 MB` 二进制（macOS arm64）· `~6.5 MB` 峰值内存（`kitter list` 耗时 `0.03s`） |
+| **桌面端 · macOS (arm64)** | `Kitter-2.0.0-macos-arm64.dmg` | `11.9 MB` | `26 MB` 应用包 · `~60 MB` 日常物理内存（启动峰值 `~163 MB`，单进程无 WebView） |
+| **桌面端 · macOS (x86_64)** | `Kitter-2.0.0-macos-x86_64.dmg` | `~12.8 MB` | — |
+| **桌面端 · Linux (x64)** | `Kitter-2.0.0-desktop-linux-x86_64.tar.gz` | `11.7 MB` | — |
+| **桌面端 · Windows (x64)** | `Kitter-2.0.0-desktop-windows-x86_64.exe` | `27.7 MB` | — |
+| **独立 CLI** | `Kitter-2.0.0-cli-*.tar.gz` / `.zip` | `6.0–6.6 MB` | `14.7 MB` 二进制（macOS arm64）· `~16.4 MB` 峰值内存（`kitter list` 耗时 `0.03s`） |
 
 ---
 
@@ -253,10 +253,10 @@ git clone https://github.com/what1f/kitter.git
 cd kitter
 
 # 运行桌面应用
-cargo run --release --locked --features desktop --bin kitter-desktop
+go run ./cmd/kitter-desktop
 
 # 构建独立 CLI
-cargo build --release --locked --bin kitter
+go build ./cmd/kitter
 ```
 
 </details>

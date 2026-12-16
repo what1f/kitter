@@ -1,0 +1,419 @@
+package library
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/what1f/kitter/internal/core/config"
+	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/ext/agent"
+	"github.com/what1f/kitter/internal/i18n"
+	"github.com/what1f/kitter/internal/platform"
+)
+
+// Import imports a skill from sourceDir into the central library as a self-contained
+// managed copy. Local folder imports are always copied with a SHA256 source_hash so
+// the central library stays self-contained for sync plugins.
+func (l *Library) Import(sourceDir string, record domain.SkillRecord) (domain.SkillRecord, error) {
+	if !isRegularFile(filepath.Join(sourceDir, "SKILL.md")) {
+		return domain.SkillRecord{}, fmt.Errorf("%s: %w", i18n.T("errors.skill_marker_missing"), domain.ErrInvalidArgument)
+	}
+	if err := ValidateName(record.Name); err != nil {
+		return domain.SkillRecord{}, err
+	}
+
+	if record.Origin.Type == domain.OriginLocal {
+		resolved, err := platform.ResolvePath(sourceDir)
+		if err != nil {
+			resolved = platform.NormalizePath(sourceDir)
+		}
+		record.Origin.Path = resolved
+		record.Origin.InstallMode = domain.LocalInstallCopy
+	}
+
+	identity := record.IdentityKey()
+	var existing *domain.SkillRecord
+	for _, rec := range l.registry.Skills {
+		if rec.IdentityKey() == identity {
+			cp := rec
+			existing = &cp
+			break
+		}
+	}
+
+	restoring := existing != nil
+	var storageName string
+	if existing != nil {
+		storageName = existing.EffectiveStorageName()
+	} else {
+		storageName = l.storageNameFor(record.Name, identity)
+	}
+	dest := filepath.Join(l.Config.LibraryDir, storageName)
+
+	if existing != nil {
+		if err := ensureRepairableDestination(dest); err != nil {
+			return domain.SkillRecord{}, err
+		}
+		existing.Origin = record.Origin
+		existing.Description = record.Description
+		existing.UpdateAvailable = false
+		if record.GroupID != nil {
+			existing.GroupID = record.GroupID
+		}
+		record = *existing
+	}
+
+	rules := l.TriggerRules()
+	var restoredOverride *domain.TriggerOverride
+
+	staging, err := os.MkdirTemp(l.Config.LibraryDir, ".kitter-import-*")
+	if err != nil {
+		return domain.SkillRecord{}, err
+	}
+	defer os.RemoveAll(staging)
+
+	staged := filepath.Join(staging, "skill")
+	if record.Origin.Type == domain.OriginLocal {
+		if err := platform.CopyDirRecursive(sourceDir, staged); err != nil {
+			return domain.SkillRecord{}, err
+		}
+		hash, err := platform.HashDirSHA256(staged)
+		if err != nil {
+			return domain.SkillRecord{}, err
+		}
+		record.Origin.InstallMode = domain.LocalInstallCopy
+		record.Origin.SourceHash = hash
+		record.UpdateAvailable = false
+	} else {
+		if err := CopySkillTree(sourceDir, staged); err != nil {
+			return domain.SkillRecord{}, err
+		}
+	}
+
+	if restoring {
+		if prev, ok := l.registry.TriggerOverrides[storageName]; ok {
+			baseSrc, err := ReadTriggerSource(staged, rules)
+			if err != nil {
+				return domain.SkillRecord{}, err
+			}
+			rendered, err := RenderTriggerSource(baseSrc, prev.Mode, rules)
+			if err != nil {
+				return domain.SkillRecord{}, err
+			}
+			if err := WriteTriggerSource(staged, rendered, rules); err != nil {
+				return domain.SkillRecord{}, err
+			}
+			restoredOverride = &domain.TriggerOverride{Mode: prev.Mode, Source: baseSrc}
+		}
+	}
+
+	if err := os.Rename(staged, dest); err != nil {
+		return domain.SkillRecord{}, err
+	}
+
+	record.StorageName = storageName
+	if restoring || record.LastOperatedAt == 0 {
+		record.LastOperatedAt = operationStamp()
+	}
+	if record.GroupID != nil && !groupIDExists(l.registry.Groups, *record.GroupID) {
+		record.GroupID = nil
+	}
+
+	before := l.registry.clone()
+	if restoredOverride != nil {
+		l.registry.TriggerOverrides[storageName] = *restoredOverride
+	} else if !restoring {
+		delete(l.registry.TriggerOverrides, storageName)
+	}
+	l.registry.Skills[storageName] = record
+
+	// Keep source records in sync.
+	src := record.Origin.Source()
+	skey := src.Key()
+	srec := l.registry.Sources[skey]
+	srec.Source = src
+	srec.DiscoveredSkills = dedupSorted(append(srec.DiscoveredSkills, record.Name))
+	srec.AddedSkills = dedupSorted(append(srec.AddedSkills, record.Name))
+	l.registry.Sources[skey] = srec
+
+	if err := l.Save(); err != nil {
+		l.registry = before
+		_ = removeSkillEntry(dest)
+		return domain.SkillRecord{}, err
+	}
+	return record, nil
+}
+
+// Replace replaces the on-disk contents of a copied/remote skill while
+// preserving custom description, re-applying any active trigger override, and
+// touching affected projects.
+func (l *Library) Replace(ctx context.Context, sourceDir string, record domain.SkillRecord) error {
+	return l.ReplaceByStorage(ctx, sourceDir, record.EffectiveStorageName(), record)
+}
+
+// ReplaceByStorage atomically swaps storageName's contents with sourceDir.
+func (l *Library) ReplaceByStorage(ctx context.Context, sourceDir, storageName string, record domain.SkillRecord) error {
+	if prev, ok := l.registry.Skills[storageName]; ok {
+		record.CustomDescription = prev.CustomDescription
+	}
+	if l.IsLinkedSource(storageName) {
+		return fmt.Errorf("%s: %w", i18n.T("errors.linked_update_required"), domain.ErrInvalidArgument)
+	}
+	dest, err := l.SkillPathByStorage(storageName)
+	if err != nil {
+		return err
+	}
+
+	affected := l.findAffectedProjects(ctx, dest)
+	backup := dest + ".kitter-backup"
+	_ = os.RemoveAll(backup)
+	if err := os.Rename(dest, backup); err != nil {
+		return err
+	}
+
+	prevRegistry := l.registry.clone()
+	prevConfig := l.Config
+	rules := l.TriggerRules()
+
+	applyErr := func() error {
+		if record.Origin.Type == domain.OriginLocal {
+			record.Origin.InstallMode = domain.LocalInstallCopy
+			if err := platform.CopyDirRecursive(sourceDir, dest); err != nil {
+				return err
+			}
+			hash, err := platform.HashDirSHA256(dest)
+			if err != nil {
+				return err
+			}
+			record.Origin.SourceHash = hash
+		} else {
+			if err := CopySkillTree(sourceDir, dest); err != nil {
+				return err
+			}
+		}
+
+		if ov, ok := l.registry.TriggerOverrides[storageName]; ok {
+			baseSrc, err := ReadTriggerSource(dest, rules)
+			if err != nil {
+				return err
+			}
+			rendered, err := RenderTriggerSource(baseSrc, ov.Mode, rules)
+			if err != nil {
+				return err
+			}
+			if err := WriteTriggerSource(dest, rendered, rules); err != nil {
+				return err
+			}
+			ov.Source = baseSrc
+			l.registry.TriggerOverrides[storageName] = ov
+		}
+
+		record.StorageName = storageName
+		record.LastOperatedAt = operationStamp()
+		l.registry.Skills[storageName] = record
+		for _, proj := range affected {
+			config.TouchProject(&l.Config, proj)
+		}
+		return l.Save()
+	}()
+
+	if applyErr != nil {
+		_ = os.RemoveAll(dest)
+		_ = os.Rename(backup, dest)
+		l.registry = prevRegistry
+		l.Config = prevConfig
+		return applyErr
+	}
+	_ = os.RemoveAll(backup)
+	return nil
+}
+
+// RemovalRecord resolves selector (storage_name or unique display name) for removal.
+func (l *Library) RemovalRecord(selector string) (domain.SkillRecord, error) {
+	if rec, ok := l.registry.Skills[selector]; ok {
+		if rec.StorageName == "" {
+			rec.StorageName = selector
+		}
+		return rec, nil
+	}
+	var matches []domain.SkillRecord
+	for storage, rec := range l.registry.Skills {
+		if rec.Name == selector {
+			if rec.StorageName == "" {
+				rec.StorageName = storage
+			}
+			matches = append(matches, rec)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		return l.Record(selector)
+	default:
+		return domain.SkillRecord{}, fmt.Errorf("%s: %w", i18n.T("errors.skill_id_required"), domain.ErrInvalidArgument)
+	}
+}
+
+// Remove deletes a skill selected by storage name or display name from the
+// library and cleans up managed links in all known projects and global home.
+func (l *Library) Remove(ctx context.Context, selector string, extraProjects ...string) error {
+	rec, err := l.RemovalRecord(selector)
+	if err != nil {
+		return err
+	}
+	return l.RemoveByStorage(ctx, rec.EffectiveStorageName(), extraProjects...)
+}
+
+// RemoveByStorage deletes storageName from the library and removes all managed
+// links pointing to it across recent projects, extraProjects, and user home.
+func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extraProjects ...string) error {
+	rec, err := l.RecordByStorage(storageName)
+	if err != nil {
+		return err
+	}
+	if rec.Origin.IsBuiltin() {
+		return fmt.Errorf("%s: %w", i18n.T("errors.builtin_delete_protected"), domain.ErrInvalidArgument)
+	}
+	if err := ValidateName(storageName); err != nil {
+		return err
+	}
+
+	skillPath := filepath.Join(l.Config.LibraryDir, storageName)
+	affected := l.findAffectedProjects(ctx, skillPath)
+	home, _ := platform.UserHome()
+
+	if l.agentReg != nil {
+		roots := make([]string, 0, len(l.Config.RecentProjects)+len(extraProjects)+1)
+		roots = append(roots, l.Config.RecentProjects...)
+		roots = append(roots, extraProjects...)
+		if home != "" {
+			roots = append(roots, home)
+		}
+		normSkill := platform.NormalizePath(skillPath)
+		for _, proj := range roots {
+			removeManagedLinksForSource(ctx, l.agentReg, proj, home, rec.Name, normSkill)
+		}
+	}
+
+	if adopted, ok := l.registry.AdoptedSources[storageName]; ok {
+		for _, ref := range adopted.References {
+			if ref.Kind != domain.ReferenceLink {
+				continue
+			}
+			isLink, _ := platform.IsDirLink(ref.Path)
+			if !isLink {
+				continue
+			}
+			if resolved, err := platform.ResolvePath(ref.Path); err == nil && platform.SamePath(resolved, adopted.Source) {
+				_ = platform.RemoveDirLink(ref.Path)
+			}
+		}
+	}
+
+	if err := removeSkillEntry(skillPath); err != nil {
+		return err
+	}
+
+	srcKey := rec.Origin.Source().Key()
+	delete(l.registry.RemoteSkillSources, rec.IdentityKey())
+	delete(l.registry.Skills, storageName)
+	delete(l.registry.AdoptedSources, storageName)
+	delete(l.registry.TriggerOverrides, storageName)
+	if srec, ok := l.registry.Sources[srcKey]; ok {
+		filtered := make([]string, 0, len(srec.AddedSkills))
+		for _, name := range srec.AddedSkills {
+			if name != rec.Name {
+				filtered = append(filtered, name)
+			}
+		}
+		srec.AddedSkills = filtered
+		l.registry.Sources[srcKey] = srec
+	}
+	for _, proj := range affected {
+		config.TouchProject(&l.Config, proj)
+	}
+	return l.Save()
+}
+
+func (l *Library) storageNameFor(name, identity string) string {
+	direct := filepath.Join(l.Config.LibraryDir, name)
+	if _, err := os.Lstat(direct); errors.Is(err, os.ErrNotExist) {
+		if _, exists := l.registry.Skills[name]; !exists {
+			return name
+		}
+	}
+	base := fmt.Sprintf("%s--%s", name, shortHash32(identity))
+	candidate := base
+	for idx := 2; ; idx++ {
+		_, statErr := os.Lstat(filepath.Join(l.Config.LibraryDir, candidate))
+		_, exists := l.registry.Skills[candidate]
+		if errors.Is(statErr, os.ErrNotExist) && !exists {
+			return candidate
+		}
+		candidate = fmt.Sprintf("%s-%d", base, idx)
+	}
+}
+
+func (l *Library) findAffectedProjects(ctx context.Context, skillPath string) []string {
+	if l.agentReg == nil || len(l.Config.RecentProjects) == 0 {
+		return nil
+	}
+	normSkill := platform.NormalizePath(skillPath)
+	home, _ := platform.UserHome()
+	var affected []string
+	for _, proj := range l.Config.RecentProjects {
+		sources := installedSourcesInDir(ctx, l.agentReg, proj, home)
+		if sources[normSkill] {
+			affected = append(affected, proj)
+		}
+	}
+	return affected
+}
+
+func removeManagedLinksForSource(ctx context.Context, reg *agent.Registry, projectDir, homeDir, name, normSource string) {
+	if reg == nil || projectDir == "" || normSource == "" {
+		return
+	}
+	for _, root := range collectInstallDirs(ctx, reg, projectDir, homeDir) {
+		link := filepath.Join(root, name)
+		isLink, err := platform.IsDirLink(link)
+		if err != nil || !isLink {
+			continue
+		}
+		if resolved, err := platform.ResolvePath(link); err == nil && platform.SamePath(resolved, normSource) {
+			_ = platform.RemoveDirLink(link)
+		}
+	}
+}
+
+func ensureRepairableDestination(dest string) error {
+	info, err := os.Lstat(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	isLink, _ := platform.IsDirLink(dest)
+	if info.IsDir() && !isLink {
+		entries, readErr := os.ReadDir(dest)
+		if readErr == nil && len(entries) == 0 {
+			return os.Remove(dest)
+		}
+	}
+	return fmt.Errorf("%s: %w", i18n.T("errors.location_occupied", "path", dest), domain.ErrAlreadyExists)
+}
+
+func removeSkillEntry(path string) error {
+	if isLink, err := platform.IsDirLink(path); err == nil && isLink {
+		return platform.RemoveDirLink(path)
+	}
+	if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
