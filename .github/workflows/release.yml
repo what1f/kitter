@@ -30,7 +30,21 @@ jobs:
           go-version-file: go.mod
       - uses: astral-sh/setup-uv@v6
       - name: Install just
-        run: brew install just
+        shell: bash
+        env:
+          JUST_VERSION: 1.59.0
+        run: |
+          # Homebrew has no bottles for Intel macOS, so `brew install just`
+          # builds llvm/rust from source and blows past the 6h job limit.
+          case "$KITTER_ARCH" in
+            arm64) just_arch=aarch64 ;;
+            x86_64) just_arch=x86_64 ;;
+            *) echo "unsupported arch: $KITTER_ARCH"; exit 1 ;;
+          esac
+          url="https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${just_arch}-apple-darwin.tar.gz"
+          curl -fsSL "$url" | tar -xz -C "$RUNNER_TEMP" just
+          sudo install -m 0755 "$RUNNER_TEMP/just" /usr/local/bin/just
+          just --version
       - name: Verify tag matches mygo.json version
         shell: bash
         run: |
