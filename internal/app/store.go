@@ -54,11 +54,13 @@ type OpenOption func(*openOptions)
 
 type openOptions struct {
 	updaterClient  *updater.Client
+	appUpdater     AppUpdater
 	currentVersion string
 	homeDir        string
 	defaultDataDir string
 	dispatcher     func(func())
 	dirOpener      func(string) error
+	localeSync     func(domain.Language)
 }
 
 // WithUpdaterClient overrides the GitHub Releases updater client.
@@ -89,6 +91,11 @@ func WithDispatcher(fn func(func())) OpenOption {
 // WithDirOpener overrides the OS directory opener invoked by SettingsStore.OpenThemesDir.
 func WithDirOpener(fn func(string) error) OpenOption {
 	return func(o *openOptions) { o.dirOpener = fn }
+}
+
+// WithLocaleSync notifies the desktop host whenever the user changes language.
+func WithLocaleSync(fn func(domain.Language)) OpenOption {
+	return func(o *openOptions) { o.localeSync = fn }
 }
 
 // Store is the root L5 application state container for the Kitter desktop app.
@@ -130,8 +137,10 @@ type Store struct {
 	effective      *effective.Engine
 	adoption       *adoption.Scanner
 	updater        *updater.Client
+	appUpdater     AppUpdater
 	currentVersion string
 	dirOpener      func(string) error
+	localeSync     func(domain.Language)
 
 	// UI thread dispatch and background task lifecycle.
 	postMu     sync.Mutex
@@ -223,8 +232,10 @@ func Open(dataDir string, opts ...OpenOption) (*Store, error) {
 		defaultDataDir: defaultDataDir,
 		homeDir:        homeDir,
 		updater:        updaterClient,
+		appUpdater:     cfgOpts.appUpdater,
 		currentVersion: cfgOpts.currentVersion,
 		dirOpener:      dirOpener,
+		localeSync:     cfgOpts.localeSync,
 		dispatcher:     cfgOpts.dispatcher,
 	}
 	s.syncFromCore()

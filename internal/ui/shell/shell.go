@@ -86,7 +86,14 @@ func renderSidebar(store *app.Store, navSel *ui.Signal[string]) {
 				kit.SidebarItem(string(app.PagePresets), ds.IconLayers, i18n.T("presets.title"))
 			}, func() {
 				renderSidebarSync(store)
-				kit.SidebarItem(string(app.PageSettings), ds.IconSettings, i18n.T("common.settings"))
+				kit.SidebarItem(string(app.PageSettings), ds.IconSettings, i18n.T("common.settings"), func() {
+					ui.Show(func() bool {
+						st := store.Settings.UpdateStatus.Get()
+						return st == app.UpdateStatusAvailable || st == app.UpdateStatusReadyToRestart
+					}, func() {
+						kit.StatusDot(kit.ToneAccent, 6)
+					})
+				})
 			})
 		})
 	})

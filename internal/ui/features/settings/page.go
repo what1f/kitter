@@ -329,6 +329,16 @@ func renderAboutSection(store *app.Store) {
 				switch status {
 				case app.UpdateStatusChecking:
 					kit.Button(i18n.T("settings.update_checking"), nil, kit.WithDisabled(true))
+				case app.UpdateStatusDownloading:
+					ui.DynamicOn(store.Settings.UpdateProgress.Get, func(pct int) {
+						kit.Button(i18n.T("settings.update_downloading", map[string]any{"percent": pct}), nil, kit.WithDisabled(true))
+					})
+				case app.UpdateStatusInstalling:
+					kit.Button(i18n.T("settings.update_installing"), nil, kit.WithDisabled(true))
+				case app.UpdateStatusReadyToRestart:
+					kit.PrimaryButton(i18n.T("settings.update_restart"), func() {
+						store.Settings.RelaunchApp()
+					})
 				case app.UpdateStatusUpToDate:
 					kit.MutedText(i18n.T("settings.update_latest"))
 				case app.UpdateStatusAvailable:
@@ -338,6 +348,14 @@ func renderAboutSection(store *app.Store) {
 						tag = rel.TagName
 					}
 					kit.PrimaryButton(i18n.T("settings.update_install", map[string]any{"version": tag}), func() {
+						if store.Settings.CanInstallAppUpdate() {
+							go func() {
+								if err := <-store.Settings.InstallAppUpdate(); err != nil {
+									store.Post(func() { kit.NotifyError(i18n.T("errors.app_update_download_failed"), "") })
+								}
+							}()
+							return
+						}
 						if rel != nil && rel.HTMLURL != "" {
 							_ = store.OpenPath(rel.HTMLURL)
 						}
@@ -346,7 +364,7 @@ func renderAboutSection(store *app.Store) {
 					kit.Button(i18n.T("settings.update_check"), func() {
 						go func() {
 							if err := <-store.Settings.CheckAppUpdate(); err != nil {
-								store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+								store.Post(func() { kit.NotifyError(i18n.T("errors.app_update_check_failed"), "") })
 							}
 						}()
 					})

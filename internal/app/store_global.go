@@ -116,6 +116,12 @@ func (s *Store) SetLanguage(lang domain.Language) error {
 	s.mu.Unlock()
 
 	i18n.SetLanguage(lang)
+	s.mu.RLock()
+	syncFn := s.localeSync
+	s.mu.RUnlock()
+	if syncFn != nil {
+		syncFn(lang)
+	}
 	s.Post(func() {
 		s.Language.Set(lang)
 		s.LocaleVersion.Update(func(v int) int { return v + 1 })

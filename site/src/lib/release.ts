@@ -23,10 +23,10 @@ export function buildFallbackRelease(version = FALLBACK_VERSION): ReleaseInfo {
     tag,
     htmlUrl: `${REPO}/releases/tag/${tag}`,
     assets: {
-      'macos-arm64': `${REPO}/releases/download/${tag}/Kitter-${clean}-macos-arm64.dmg`,
-      'macos-x86_64': `${REPO}/releases/download/${tag}/Kitter-${clean}-macos-x86_64.dmg`,
-      'windows-x86_64': `${REPO}/releases/download/${tag}/Kitter-${clean}-desktop-windows-x86_64.exe`,
-      'linux-x86_64': `${REPO}/releases/download/${tag}/Kitter-${clean}-desktop-linux-x86_64.tar.gz`,
+      'macos-arm64': `${REPO}/releases/download/${tag}/kitter-${clean}-arm64.dmg`,
+      'macos-x86_64': `${REPO}/releases/download/${tag}/kitter-${clean}-amd64.dmg`,
+      'windows-x86_64': `${REPO}/releases/download/${tag}/kitter-setup-${clean}-amd64.exe`,
+      'linux-x86_64': `${REPO}/releases/download/${tag}/kitter-${clean}-linux-amd64.tar.gz`,
     },
     cliAssets: {
       'cli-macos-arm64': `${REPO}/releases/download/${tag}/Kitter-${clean}-cli-macos-arm64.tar.gz`,
@@ -39,10 +39,10 @@ export function buildFallbackRelease(version = FALLBACK_VERSION): ReleaseInfo {
 }
 
 const DESKTOP_PATTERNS: [AssetKey, RegExp][] = [
-  ['macos-arm64', /^Kitter-.*-macos-arm64\.dmg$/],
-  ['macos-x86_64', /^Kitter-.*-macos-x86_64\.dmg$/],
-  ['windows-x86_64', /^Kitter-.*-desktop-windows-x86_64\.exe$/],
-  ['linux-x86_64', /^Kitter-.*-desktop-linux-x86_64\.tar\.gz$/],
+  ['macos-arm64', /^(?:kitter-.*-arm64|Kitter-.*-macos-arm64)\.dmg$/],
+  ['macos-x86_64', /^(?:kitter-.*-amd64|Kitter-.*-macos-x86_64)\.dmg$/],
+  ['windows-x86_64', /^(?:kitter-setup-.*-amd64|Kitter-.*-desktop-windows-x86_64)\.exe$/],
+  ['linux-x86_64', /^(?:kitter-.*-linux-amd64|Kitter-.*-desktop-linux-x86_64)\.tar\.gz$/],
 ];
 
 const CLI_PATTERNS: [CliKey, RegExp][] = [

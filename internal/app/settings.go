@@ -32,11 +32,14 @@ type AgentListItem struct {
 type AppUpdateStatus string
 
 const (
-	UpdateStatusIdle      AppUpdateStatus = "idle"
-	UpdateStatusChecking  AppUpdateStatus = "checking"
-	UpdateStatusUpToDate  AppUpdateStatus = "up_to_date"
-	UpdateStatusAvailable AppUpdateStatus = "available"
-	UpdateStatusError     AppUpdateStatus = "error"
+	UpdateStatusIdle           AppUpdateStatus = "idle"
+	UpdateStatusChecking       AppUpdateStatus = "checking"
+	UpdateStatusUpToDate       AppUpdateStatus = "up_to_date"
+	UpdateStatusAvailable      AppUpdateStatus = "available"
+	UpdateStatusDownloading    AppUpdateStatus = "downloading"
+	UpdateStatusInstalling     AppUpdateStatus = "installing"
+	UpdateStatusReadyToRestart AppUpdateStatus = "ready_to_restart"
+	UpdateStatusError          AppUpdateStatus = "error"
 )
 
 // SettingsStore manages agent plugins, themes, data directory migration, and app update checks.
@@ -53,14 +56,16 @@ type SettingsStore struct {
 	MovingDataDir         *ui.Signal[bool]
 	ThemesDir             *ui.Signal[string]
 	UpdateStatus          *ui.Signal[AppUpdateStatus]
+	UpdateProgress        *ui.Signal[int]
 	LatestRelease         *ui.Signal[*updater.Release]
 	ReleaseNotes          *ui.Signal[string]
 	UpdateError           *ui.Signal[string]
 	CurrentVersion        *ui.Signal[string]
 	LastError             *ui.Signal[string]
 
-	mu           sync.Mutex
-	agentUpdates map[string]bool
+	mu            sync.Mutex
+	agentUpdates  map[string]bool
+	pendingUpdate *NativeUpdate
 }
 
 func newSettingsStore(root *Store) *SettingsStore {
@@ -76,6 +81,7 @@ func newSettingsStore(root *Store) *SettingsStore {
 		MovingDataDir:         ui.NewSignal(false),
 		ThemesDir:             ui.NewSignal(theme.ThemesDir(root.dataDir)),
 		UpdateStatus:          ui.NewSignal(UpdateStatusIdle),
+		UpdateProgress:        ui.NewSignal(0),
 		LatestRelease:         ui.NewSignalFunc[*updater.Release](nil, nil),
 		ReleaseNotes:          ui.NewSignal(""),
 		UpdateError:           ui.NewSignal(""),
@@ -309,44 +315,6 @@ func (s *SettingsStore) MoveDataDir(target string) <-chan error {
 			s.reportError(err)
 			return err
 		}
-		return nil
-	})
-}
-
-// CheckAppUpdate queries the configured updater endpoint for a newer Kitter release.
-func (s *SettingsStore) CheckAppUpdate() <-chan error {
-	return s.root.runAsync(func() error {
-		s.root.Post(func() {
-			s.UpdateStatus.Set(UpdateStatusChecking)
-			s.UpdateError.Set("")
-		})
-
-		s.root.mu.RLock()
-		client := s.root.updater
-		currentVer := s.root.currentVersion
-		s.root.mu.RUnlock()
-
-		rel, err := client.CheckLatest(context.Background())
-		if err != nil {
-			msg := err.Error()
-			s.root.Post(func() {
-				s.UpdateStatus.Set(UpdateStatusError)
-				s.UpdateError.Set(msg)
-			})
-			return err
-		}
-
-		status := UpdateStatusUpToDate
-		if currentVer == "" || updater.HasUpdate(currentVer, rel) {
-			status = UpdateStatusAvailable
-		}
-		notes := rel.Notes
-		s.root.Post(func() {
-			s.LatestRelease.Set(rel)
-			s.ReleaseNotes.Set(notes)
-			s.UpdateStatus.Set(status)
-			s.UpdateError.Set("")
-		})
 		return nil
 	})
 }
