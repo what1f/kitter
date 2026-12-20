@@ -3,6 +3,7 @@ import { defineSync } from "kitter-sync";
 const INDEX_FILE = "index.json";
 const SNAPSHOTS_DIR = "snapshots";
 const MAX_SNAPSHOTS = 30;
+const MAX_INDEX_WRITE_ATTEMPTS = 5;
 const HTTP_TIMEOUT_MS = 60000;
 const TRANSFER_TIMEOUT_MS = 180000;
 const PROPFIND_BODY =
@@ -553,7 +554,7 @@ function readRemoteIndex(ctx, cfg) {
   const resp = davRequest(ctx, cfg, {
     method: "GET",
     url,
-    headers: { Accept: "application/json" },
+    headers: { Accept: "application/json", "Cache-Control": "no-cache" },
   });
   if (resp.status === 404) {
     return { exists: false, index: { schema: 1, latest: "", updated_at: 0, snapshots: [] } };
@@ -570,6 +571,7 @@ function readRemoteIndex(ctx, cfg) {
   const snapshots = Array.isArray(parsed.snapshots) ? parsed.snapshots : [];
   return {
     exists: true,
+    etag: (resp.headers && resp.headers.etag) || "",
     index: {
       schema: Number(parsed.schema || 1),
       latest: String(parsed.latest || ""),
@@ -579,17 +581,29 @@ function readRemoteIndex(ctx, cfg) {
   };
 }
 
-function writeRemoteIndex(ctx, cfg, index) {
+function indexWriteCondition(remote) {
+  if (!remote.exists) return { "If-None-Match": "*" };
+  const etag = remote.etag.trim();
+  // If-Match uses strong comparison. Without a strong validator there is no safe overwrite.
+  if (!/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag)) {
+    throw new Error("WebDAV server must provide a strong ETag for index.json to save snapshots safely");
+  }
+  return { "If-Match": etag };
+}
+
+function writeRemoteIndex(ctx, cfg, index, condition) {
   const url = joinRemoteURL(cfg.serverUrl, remoteRelPath(cfg, INDEX_FILE), false);
   const resp = davRequest(ctx, cfg, {
     method: "PUT",
     url,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: { "Content-Type": "application/json; charset=utf-8", ...condition },
     body: JSON.stringify(index, null, 2) + "\n",
   });
+  if (resp.status === 412) return false;
   if (resp.status < 200 || resp.status >= 300) {
     throw new Error(formatHttpError("Write WebDAV sync index", resp.status, resp.body));
   }
+  return true;
 }
 
 function makeSnapshotID() {
@@ -762,6 +776,9 @@ export default defineSync({
 
     ensureRemoteDirs(ctx, cfg, remoteRootSegments(cfg, [SNAPSHOTS_DIR]));
 
+    let remote = readRemoteIndex(ctx, cfg);
+    let condition = indexWriteCondition(remote);
+
     const contentHash = ctx.fs.hashDir(bundleDir);
     const device = (meta && meta.deviceName) || ctx.deviceName || "Kitter";
     const message = (meta && meta.message) || `sync from ${device}`;
@@ -789,8 +806,6 @@ export default defineSync({
       }
     }
 
-    // Re-read index right before updating so concurrent devices do not lose snapshot history.
-    const { index } = readRemoteIndex(ctx, cfg);
     const nowSec = Math.floor(Date.now() / 1000);
     const entry = {
       id: snapId,
@@ -800,16 +815,25 @@ export default defineSync({
       device_name: device,
       created_at: nowSec,
     };
-    const nextList = [entry, ...index.snapshots.filter((s) => s && s.id !== snapId)];
-    const kept = nextList.slice(0, MAX_SNAPSHOTS);
-    const pruned = nextList.slice(MAX_SNAPSHOTS);
-
-    writeRemoteIndex(ctx, cfg, {
-      schema: 1,
-      latest: snapId,
-      updated_at: nowSec,
-      snapshots: kept,
-    });
+    // Upload once. On a conflict, merge against the new index, not the stale one.
+    let pruned;
+    for (let attempt = 0; attempt < MAX_INDEX_WRITE_ATTEMPTS; attempt++) {
+      if (attempt > 0) {
+        remote = readRemoteIndex(ctx, cfg);
+        condition = indexWriteCondition(remote);
+      }
+      const nextList = [entry, ...remote.index.snapshots.filter((s) => s && s.id !== snapId)];
+      if (writeRemoteIndex(ctx, cfg, {
+        schema: 1,
+        latest: snapId,
+        updated_at: Math.floor(Date.now() / 1000),
+        snapshots: nextList.slice(0, MAX_SNAPSHOTS),
+      }, condition)) {
+        pruned = nextList.slice(MAX_SNAPSHOTS);
+        break;
+      }
+    }
+    if (!pruned) throw new Error("WebDAV sync index kept changing; try syncing again");
 
     for (const old of pruned) {
       if (!old) continue;
