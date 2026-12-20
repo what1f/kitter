@@ -60,6 +60,8 @@ func TestSkillsBatchMultiSelectAndActions(t *testing.T) {
 		t.Fatalf("AddProject failed: %v", err)
 	}
 
+	// The range assertions below use alphabetical endpoints, not import times.
+	store.Skills.SetSortMode(app.SkillSortName)
 	tt, _, _ := mountDesktopShell(t, store)
 
 	// 1. Cmd+A selects all visible skills and opens the batch bar + multi-skill detail pane.
