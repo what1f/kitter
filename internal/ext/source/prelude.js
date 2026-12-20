@@ -183,6 +183,9 @@ function makeCtx(hostInfo) {
       extractZip(archivePath, destDir) {
         return __cap.extractZip(archivePath, destDir);
       },
+      createZip(srcDir, archivePath) {
+        return __cap.createZip(srcDir, archivePath);
+      },
     },
     fs: {
       readText: __cap.fsReadText,

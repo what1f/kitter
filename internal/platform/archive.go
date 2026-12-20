@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
@@ -144,4 +146,166 @@ func extractArchiveFile(f *zip.File, target string, remaining int64) (int64, err
 		return 0, fmt.Errorf("archive decompressed size exceeds limit at %s: %w", f.Name, domain.ErrInvalidArgument)
 	}
 	return n, nil
+}
+
+// CreateZipSafe packages srcDir into a ZIP archive at archivePath using forward-slash
+// entry names for cross-platform compatibility, rejecting symlinks and enforcing entry
+// count and total uncompressed byte limits.
+func CreateZipSafe(srcDir, archivePath string, maxBytes int64) error {
+	if strings.TrimSpace(srcDir) == "" || strings.TrimSpace(archivePath) == "" {
+		return fmt.Errorf("srcDir and archivePath are required: %w", domain.ErrInvalidArgument)
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultArchiveMaxBytes
+	}
+
+	absSrc, err := filepath.Abs(srcDir)
+	if err != nil {
+		return fmt.Errorf("resolve source dir: %w", err)
+	}
+	realSrc, err := ResolvePath(absSrc)
+	if err != nil {
+		return fmt.Errorf("canonicalize source dir: %w", err)
+	}
+	info, err := os.Stat(realSrc)
+	if err != nil {
+		return fmt.Errorf("stat source dir %s: %w", srcDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("source path %s is not a directory: %w", srcDir, domain.ErrInvalidArgument)
+	}
+
+	absArchive, err := filepath.Abs(archivePath)
+	if err != nil {
+		return fmt.Errorf("resolve archive path: %w", err)
+	}
+	parentDir := filepath.Dir(absArchive)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return fmt.Errorf("create archive parent dir: %w", err)
+	}
+	realParent, err := ResolvePath(parentDir)
+	if err != nil {
+		realParent = parentDir
+	}
+	realArchive := filepath.Join(realParent, filepath.Base(absArchive))
+
+	tmp, err := os.CreateTemp(parentDir, ".kitter-zip-*")
+	if err != nil {
+		return fmt.Errorf("create temp archive: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	zw := zip.NewWriter(tmp)
+	var entries int
+	var totalBytes int64
+
+	walkErr := filepath.WalkDir(realSrc, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == realSrc {
+			return nil
+		}
+		if p == realArchive || p == tmpPath {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		rel, err := filepath.Rel(realSrc, p)
+		if err != nil {
+			return err
+		}
+		zipName := filepath.ToSlash(rel)
+		if zipName == "." || zipName == "" || strings.HasPrefix(zipName, "../") {
+			return fmt.Errorf("invalid relative path %q: %w", rel, domain.ErrInvalidArgument)
+		}
+
+		entries++
+		if entries > maxArchiveEntries {
+			return fmt.Errorf("archive exceeds max entry count (%d): %w", maxArchiveEntries, domain.ErrInvalidArgument)
+		}
+
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		hdr, err := zip.FileInfoHeader(fi)
+		if err != nil {
+			return err
+		}
+		hdr.Modified = fi.ModTime().UTC()
+		if d.IsDir() {
+			hdr.Name = strings.TrimSuffix(zipName, "/") + "/"
+			hdr.Method = zip.Store
+			_, err = zw.CreateHeader(hdr)
+			return err
+		}
+		if !fi.Mode().IsRegular() {
+			return nil
+		}
+
+		hdr.Name = zipName
+		hdr.Method = zip.Deflate
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			return err
+		}
+
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		remaining := maxBytes - totalBytes
+		n, copyErr := io.Copy(w, io.LimitReader(f, remaining+1))
+		closeErr := f.Close()
+		if copyErr != nil {
+			return fmt.Errorf("pack %s: %w", zipName, copyErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close %s: %w", zipName, closeErr)
+		}
+		totalBytes += n
+		if totalBytes > maxBytes {
+			return fmt.Errorf("archive uncompressed size exceeds limit (%d bytes): %w", maxBytes, domain.ErrInvalidArgument)
+		}
+		return nil
+	})
+	closeZipErr := zw.Close()
+	syncErr := tmp.Sync()
+	closeFileErr := tmp.Close()
+
+	if walkErr != nil {
+		return walkErr
+	}
+	if closeZipErr != nil {
+		return fmt.Errorf("finalize archive: %w", closeZipErr)
+	}
+	if syncErr != nil {
+		return fmt.Errorf("sync archive: %w", syncErr)
+	}
+	if closeFileErr != nil {
+		return fmt.Errorf("close archive: %w", closeFileErr)
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(tmpPath, 0o644)
+	}
+	if err := os.Rename(tmpPath, absArchive); err != nil {
+		return fmt.Errorf("replace archive %s: %w", absArchive, err)
+	}
+	cleanup = false
+	return nil
 }

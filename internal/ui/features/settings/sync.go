@@ -357,8 +357,8 @@ func renderSyncBackendRow(store *app.Store, st *settingsState, p domain.SyncPlug
 		kit.IconTile(pluginIconName(p.Icon), 32)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			kit.Text(p.Name).Style(s.SingleLine(true), s.FontWeight(s.Medium))
-			if p.Description != "" {
-				kit.MutedText(p.Description).Style(s.SingleLine(true))
+			if desc := domain.LocalizedText(p.Description, p.DescriptionI18n, i18n.LocaleFor(i18n.CurrentLanguage())); desc != "" {
+				kit.MutedText(desc).Style(s.SingleLine(true))
 			}
 		})
 		if p.Builtin {

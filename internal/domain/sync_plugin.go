@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 // SyncConfigFieldKind controls how a Sync plugin's config field is rendered.
 type SyncConfigFieldKind string
 
@@ -13,14 +15,16 @@ const (
 
 // SyncConfigField declares one configuration input rendered by the host UI.
 type SyncConfigField struct {
-	Key         string              `json:"key"`
-	Label       string              `json:"label"`
-	Placeholder string              `json:"placeholder,omitempty"`
-	Kind        SyncConfigFieldKind `json:"kind"`
-	Required    bool                `json:"required,omitempty"`
-	Secret      bool                `json:"secret,omitempty"`
-	Default     string              `json:"default,omitempty"`
-	Options     []string            `json:"options,omitempty"`
+	Key             string              `json:"key"`
+	Label           string              `json:"label"`
+	LabelI18n       map[string]string   `json:"label_i18n,omitempty"`
+	Placeholder     string              `json:"placeholder,omitempty"`
+	PlaceholderI18n map[string]string   `json:"placeholder_i18n,omitempty"`
+	Kind            SyncConfigFieldKind `json:"kind"`
+	Required        bool                `json:"required,omitempty"`
+	Secret          bool                `json:"secret,omitempty"`
+	Default         string              `json:"default,omitempty"`
+	Options         []string            `json:"options,omitempty"`
 }
 
 // SyncAuthMode describes how a Sync plugin establishes a connection.
@@ -37,6 +41,7 @@ type SyncPluginDescriptor struct {
 	ID               string            `json:"id"`
 	Name             string            `json:"name"`
 	Description      string            `json:"description,omitempty"`
+	DescriptionI18n  map[string]string `json:"description_i18n,omitempty"`
 	Icon             string            `json:"icon,omitempty"`
 	AuthMode         SyncAuthMode      `json:"auth_mode"`
 	SupportsVersions bool              `json:"supports_versions"`
@@ -44,6 +49,31 @@ type SyncPluginDescriptor struct {
 	Builtin          bool              `json:"builtin"`
 	Path             string            `json:"path,omitempty"`
 	Origin           *PluginOrigin     `json:"origin,omitempty"`
+}
+
+// LocalizedText resolves a locale-specific string from i18nMap, falling back to base/fallback.
+func LocalizedText(fallback string, i18nMap map[string]string, locale string) string {
+	if len(i18nMap) > 0 {
+		loc := strings.TrimSpace(locale)
+		if loc != "" {
+			for k, v := range i18nMap {
+				if strings.EqualFold(k, loc) && strings.TrimSpace(v) != "" {
+					return v
+				}
+			}
+			if base, _, ok := strings.Cut(loc, "-"); ok && base != "" {
+				for k, v := range i18nMap {
+					if strings.EqualFold(k, base) && strings.TrimSpace(v) != "" {
+						return v
+					}
+				}
+			}
+		}
+		if v := strings.TrimSpace(i18nMap["en"]); v != "" && strings.TrimSpace(fallback) == "" {
+			return v
+		}
+	}
+	return fallback
 }
 
 // SyncState represents the current health of the active Sync provider.

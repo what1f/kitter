@@ -14,11 +14,6 @@ import (
 	"github.com/what1f/kitter/resources"
 )
 
-// BuiltinOrder defines the default order of built-in Sync plugins.
-var BuiltinOrder = []string{
-	"git-sync",
-}
-
 // PluginDir returns the user sync plugin directory under dataDir.
 func PluginDir(dataDir string) string {
 	return filepath.Join(dataDir, "sync")
@@ -34,44 +29,27 @@ func SettingsPath(dataDir string) string {
 	return filepath.Join(dataDir, "sync.json")
 }
 
-// BuiltinPlugins reads all embedded resources/sync/*.js in canonical order.
+// BuiltinPlugins discovers all embedded resources/sync/*.js plugins dynamically.
 func BuiltinPlugins() ([]PluginSource, error) {
-	out := make([]PluginSource, 0, len(BuiltinOrder))
-	seen := make(map[string]bool, len(BuiltinOrder))
-
-	for _, id := range BuiltinOrder {
-		raw, err := fs.ReadFile(resources.FS, "sync/"+id+".js")
+	entries, err := fs.ReadDir(resources.FS, "sync")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded builtin sync plugins: %w", err)
+	}
+	out := make([]PluginSource, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".js") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".js")
+		raw, err := fs.ReadFile(resources.FS, "sync/"+entry.Name())
 		if err != nil {
 			return nil, fmt.Errorf("read embedded builtin sync %q: %w", id, err)
 		}
-		seen[id] = true
 		out = append(out, PluginSource{
 			ID:   id,
 			Name: "builtin:sync/" + id + ".js",
 			Code: string(raw),
 		})
-	}
-
-	entries, err := fs.ReadDir(resources.FS, "sync")
-	if err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".js") {
-				continue
-			}
-			id := strings.TrimSuffix(entry.Name(), ".js")
-			if seen[id] {
-				continue
-			}
-			raw, err := fs.ReadFile(resources.FS, "sync/"+entry.Name())
-			if err != nil {
-				return nil, fmt.Errorf("read embedded builtin sync %q: %w", id, err)
-			}
-			out = append(out, PluginSource{
-				ID:   id,
-				Name: "builtin:sync/" + id + ".js",
-				Code: string(raw),
-			})
-		}
 	}
 	return out, nil
 }

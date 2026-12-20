@@ -34,6 +34,7 @@ export const gitRun = c.gitRun;
 export const execRun = c.execRun;
 export const execFind = c.execFind;
 export const extractZip = c.extractZip;
+export const createZip = c.createZip;
 export const fsReadText = c.fsReadText;
 export const fsWriteText = c.fsWriteText;
 export const fsListDir = c.fsListDir;
