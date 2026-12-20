@@ -183,7 +183,7 @@ jobs:
           archive="dist/Kitter-${app_version}-cli-windows-${{ matrix.cli_arch }}.zip"
           mkdir -p "$package_dir"
           cp dist/kitter.exe LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
-          (cd "$package_dir" && zip -r "../../$(basename "$archive")" .)
+          (cd "$package_dir" && zip -r "../$(basename "$archive")" .)
           gh release upload "$GITHUB_REF_NAME" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
 
   linux-x86-64:
