@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.1.1 — 2026-12-21
+
+- Fixed concurrent WebDAV sync pushes that could leave a successful snapshot missing from version history (#59).
+- WebDAV version-history updates now require strong ETags and conditional writes. If an existing index lacks a strong ETag, the push stops rather than risking overwriting another device's history.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.1.0...v2.1.1)
+
 ## v2.1.0 — 2026-12-21
 
 - Added a built-in WebDAV Sync plugin (`webdav-sync`) with cross-platform support (macOS, Windows, Linux; CLI and Desktop), atomic ZIP snapshots with version history and rollback, UTF-8 Basic and Digest (MD5 / SHA-256) authentication, optional self-signed TLS support, and secret-isolated credential handling across Nextcloud, Nutstore, Synology, OpenList, Caddy, and Nginx.

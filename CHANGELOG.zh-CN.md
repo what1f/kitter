@@ -1,5 +1,12 @@
 # 更新日志
 
+## v2.1.1 — 2026-12-21
+
+- 修复多台设备同时推送 WebDAV 时，部分成功上传的快照可能从版本历史中消失的问题（#59）。
+- 更新 WebDAV 版本历史需要强 ETag 和条件写入支持。已有索引未提供强 ETag 时会停止推送，避免覆盖其他设备写入的记录。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.1.0...v2.1.1)
+
 ## v2.1.0 — 2026-12-21
 
 - 新增内置 WebDAV 同步插件（`webdav-sync`），完整支持 macOS、Windows、Linux 以及 CLI 与桌面端：基于原子化 ZIP 快照与版本历史回滚，支持 UTF-8 Basic 与 Digest（MD5 / SHA-256）认证、自签名 TLS 开关与凭据安全隔离，兼容坚果云、Nextcloud、群晖、OpenList、Caddy 与 Nginx 等主流服务。
