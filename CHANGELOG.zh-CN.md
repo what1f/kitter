@@ -1,5 +1,15 @@
 # 更新日志
 
+## v2.1.0 — 2026-12-21
+
+- 新增内置 WebDAV 同步插件（`webdav-sync`），完整支持 macOS、Windows、Linux 以及 CLI 与桌面端：基于原子化 ZIP 快照与版本历史回滚，支持 UTF-8 Basic 与 Digest（MD5 / SHA-256）认证、自签名 TLS 开关与凭据安全隔离，兼容坚果云、Nextcloud、群晖、OpenList、Caddy 与 Nginx 等主流服务。
+- 为插件运行时新增通用二进制 I/O 原语（`ctx.archive.createZip`、`ctx.http.fetch` 流式 `bodyFile` / `saveTo`），并支持 Sync 插件动态自动发现与自声明多语言配置表单。
+- 恢复桌面端技能页与项目页的多选与批量操作能力（#53）。
+- 将桌面端打包迁移至 `mygo build`，并新增桌面端内联自动更新能力。
+- 修复 Windows 壳层、标题栏与多语言问题及 v2 桌面端 UI 回归（#57、#58）。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.0.1...v2.1.0)
+
 ## v2.0.1 — 2026-12-16
 
 - 为 Source 与 Sync 插件新增本地命令执行能力（`ctx.exec.run` 与 `ctx.exec.which`），支持在拉取和检查更新 Skill 时调用本地 CLI 工具（如 `npx`、`uvx`、`gh` 或自定义命令），支持工作目录约束、环境变量、`stdin`、超时与输出上限控制，并在插件加载与匹配阶段默认禁用 I/O。

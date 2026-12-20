@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.1.0 — 2026-12-21
+
+- Added a built-in WebDAV Sync plugin (`webdav-sync`) with cross-platform support (macOS, Windows, Linux; CLI and Desktop), atomic ZIP snapshots with version history and rollback, UTF-8 Basic and Digest (MD5 / SHA-256) authentication, optional self-signed TLS support, and secret-isolated credential handling across Nextcloud, Nutstore, Synology, OpenList, Caddy, and Nginx.
+- Added generic binary plugin I/O primitives (`ctx.archive.createZip`, streaming `bodyFile` / `saveTo` in `ctx.http.fetch`) and plugin-declared localized config schemas with dynamic built-in sync plugin discovery.
+- Restored multi-select and batch operations on the Skills and Projects pages in the desktop app (#53).
+- Migrated desktop packaging to `mygo build` and added inline desktop auto-update support.
+- Fixed Windows shell, titlebar, and i18n issues along with v2 desktop UI regressions (#57, #58).
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.0.1...v2.1.0)
+
 ## v2.0.1 — 2026-12-16
 
 - Added local command execution (`ctx.exec.run` and `ctx.exec.which`) to Source and Sync plugins so plugins can invoke local CLIs (such as `npx`, `uvx`, `gh`, or custom tools) when fetching and updating skills, with scoped working directories, stdin/env/timeout support, bounded output capture, and I/O guards during evaluation/matching.

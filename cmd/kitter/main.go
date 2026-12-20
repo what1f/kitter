@@ -19,8 +19,8 @@ import (
 )
 
 // Version is the CLI semantic version; override at link time via:
-// go build -ldflags "-X main.Version=2.0.1" ./cmd/kitter
-var Version = "2.0.1"
+// go build -ldflags "-X main.Version=2.1.0" ./cmd/kitter
+var Version = "2.1.0"
 
 // appCtx holds the thin CLI context delegating all business operations to the unified core.Service.
 type appCtx struct {
