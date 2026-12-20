@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -21,7 +20,7 @@ type agentDragPayload struct {
 
 func renderAgentsSection(store *app.Store, st *settingsState) {
 	renderSectionTitle(i18n.T("settings.agents"), false, func() {
-		kit.IconButton(ds.IconFolder, i18n.T("common.show_in_folder"), func() {
+		kit.IconButton(ds.IconFolder, i18n.ShowInFileManagerLabel(), func() {
 			if _, err := store.Settings.OpenAgentsDir(); err != nil {
 				kit.NotifyError(i18n.T("errors.generic"), err.Error())
 			}
@@ -143,7 +142,7 @@ func renderAgentRow(store *app.Store, st *settingsState, item app.AgentListItem,
 							st.removeOpen.Set(true)
 						})
 					} else {
-						kit.MenuAction(i18n.T("common.show_in_folder"), ds.IconFolder, false, func() {
+						kit.MenuAction(i18n.ShowInFileManagerLabel(), ds.IconFolder, false, func() {
 							closeMenu()
 							_, _ = store.Settings.OpenAgentsDir()
 						})
@@ -242,8 +241,7 @@ func renderRemoveAgentDialog(store *app.Store, st *settingsState) {
 		id := st.removeAgentID.Peek()
 		name := st.removeName.Peek()
 		kit.ConfirmDialog(st.removeOpen, kit.ConfirmDialogOptions{
-			Title:        fmt.Sprintf("Remove %s?", name),
-			Message:      i18n.T("presets.uninstall_hint"),
+			Title:        i18n.T("agent_manage.remove_confirm", "name", name),
 			ConfirmLabel: i18n.T("common.remove"),
 			CancelLabel:  i18n.T("common.cancel"),
 			Danger:       true,

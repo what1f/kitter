@@ -117,7 +117,6 @@ func Page(store *app.Store) ui.Element {
 			renderAddPresetSkillsDialog(store, st)
 			renderInstallPresetDialog(store, st)
 			renderDeleteConfirmDialog(store, st)
-			renderConflictsDialog(store)
 		})
 	})
 }

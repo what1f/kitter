@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 // UpdateFailure records a per-repository error encountered during update checks.
@@ -252,22 +252,15 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	if dir != "" {
-		cmd.Dir = dir
-	}
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
+	res, err := platform.RunGit(ctx, dir, args...)
+	if err != nil {
+		msg := res.StderrString()
 		if msg == "" {
 			msg = err.Error()
 		}
 		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return res.StdoutString(), nil
 }
 
 func isDirPath(p string) bool {

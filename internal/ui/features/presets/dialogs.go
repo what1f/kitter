@@ -191,6 +191,17 @@ func renderAddPresetSkillsDialog(store *app.Store, st *presetsState) {
 func renderInstallPresetDialog(store *app.Store, st *presetsState) {
 	targetProj := ui.NewSignal(app.GlobalProjectPath)
 	useUniversal := ui.NewSignal(true)
+	selectedAgents := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
+	installing := ui.NewSignal(false)
+
+	ui.Watch(st.installOpen.Get, func(open, _ bool) {
+		if open {
+			targetProj.Set(app.GlobalProjectPath)
+			useUniversal.Set(true)
+			selectedAgents.Set(map[string]bool{})
+			installing.Set(false)
+		}
+	})
 
 	ui.DynamicOn(st.installOpen.Get, func(open bool) {
 		if !open {
@@ -200,25 +211,34 @@ func renderInstallPresetDialog(store *app.Store, st *presetsState) {
 		if pr == nil {
 			return
 		}
-		kit.DialogSized(st.installOpen, 520, fmt.Sprintf("Install %s", pr.Name), func() {
+		presetID := pr.ID
+		title := fmt.Sprintf("%s %s", i18n.T("common.install"), pr.Name)
+
+		kit.DialogSized(st.installOpen, 560, title, func() {
 			kit.Field(i18n.T("install.install_to"), func() {
 				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
-					entries := store.Projects.Projects.Peek()
-					opts := []string{app.GlobalProjectPath}
-					names := map[string]string{app.GlobalProjectPath: i18n.T("common.global")}
-					for _, e := range entries {
-						if e.IsGlobal {
-							continue
-						}
-						opts = append(opts, e.Path)
-						names[e.Path] = e.Name
-					}
 					ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-						kit.SelectNamed(targetProj, opts, func(v string) string {
-							if n, ok := names[v]; ok {
-								return n
+						ui.DynamicOn(targetProj.Get, func(cur string) {
+							entries := store.Projects.Projects.Peek()
+							opts := []string{app.GlobalProjectPath}
+							names := map[string]string{app.GlobalProjectPath: i18n.T("common.global")}
+							for _, e := range entries {
+								if e.IsGlobal {
+									continue
+								}
+								opts = append(opts, e.Path)
+								names[e.Path] = e.Name
 							}
-							return filepath.Base(v)
+							if cur != "" && names[cur] == "" {
+								opts = append(opts, cur)
+								names[cur] = filepath.Base(cur)
+							}
+							kit.SelectNamed(targetProj, opts, func(v string) string {
+								if n, ok := names[v]; ok {
+									return n
+								}
+								return filepath.Base(v)
+							})
 						})
 					})
 					kit.IconButton(ds.IconFolder, i18n.T("common.choose"), func() {
@@ -232,21 +252,84 @@ func renderInstallPresetDialog(store *app.Store, st *presetsState) {
 					}, kit.WithVariant(kit.ButtonSecondary), kit.WithSize(kit.SizeMD))
 				})
 			})
-			kit.Checkbox(useUniversal, i18n.T("install.universal"))
+
+			kit.Field(i18n.T("install.install_location"), func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280)).Children(func() {
+					ui.DynamicOn(targetProj.Get, func(proj string) {
+						isGlobal := proj == "" || proj == app.GlobalProjectPath
+						targetOpts := store.InstallTargetOptions(isGlobal)
+						var uniPath string
+						var universalAgents []kit.InstallTargetItem
+						var specificOpts []kit.InstallTargetItem
+						for _, cp := range targetOpts {
+							item := kit.InstallTargetItem{
+								Target:       cp.Target,
+								Name:         cp.Name,
+								Icon:         cp.Icon,
+								RelativePath: cp.RelativePath,
+							}
+							if cp.Target.IsUniversal() {
+								uniPath = abbreviateHome(cp.RelativePath, store.HomeDir())
+							} else {
+								if cp.SupportsUniversal {
+									universalAgents = append(universalAgents, item)
+								}
+								specificOpts = append(specificOpts, item)
+							}
+						}
+
+						ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+							if uniPath != "" {
+								kit.UniversalTargetCard(uniPath, universalAgents, useUniversal)
+							}
+							if len(specificOpts) > 0 {
+								kit.AgentSpecificTargetCard(specificOpts, selectedAgents)
+							}
+						})
+					})
+				})
+			})
 		}, func() {
 			kit.GhostButton(i18n.T("common.cancel"), func() { st.installOpen.Set(false) })
 			kit.PrimaryButton(i18n.T("common.install"), func() {
+				var targets []domain.InstallTarget
+				if useUniversal.Peek() {
+					targets = append(targets, domain.UniversalTarget)
+				}
+				for aid, on := range selectedAgents.Peek() {
+					if on {
+						targets = append(targets, domain.InstallTarget(aid))
+					}
+				}
+				if len(targets) == 0 {
+					return
+				}
 				proj := targetProj.Peek()
 				if proj == app.GlobalProjectPath {
 					proj = ""
 				}
-				st.installOpen.Set(false)
+				installing.Set(true)
 				go func() {
-					if err := <-store.Presets.Install(pr.ID, proj, []domain.InstallTarget{domain.UniversalTarget}); err != nil {
-						store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
-					}
+					_ = <-store.Presets.Install(presetID, proj, targets)
+					store.Post(func() {
+						installing.Set(false)
+						st.installOpen.Set(false)
+					})
 				}()
-			})
+			}, kit.WithDisabledFunc(func() bool {
+				if installing.Get() {
+					return true
+				}
+				if useUniversal.Get() {
+					return false
+				}
+				for _, on := range selectedAgents.Get() {
+					if on {
+						return false
+					}
+				}
+				return true
+			}))
 		})
 	})
 }
@@ -261,7 +344,7 @@ func renderDeleteConfirmDialog(store *app.Store, st *presetsState) {
 		lbl := st.deleteLabel.Peek()
 		presetID := store.Presets.SelectedID.Peek()
 		kit.ConfirmDialog(st.deleteOpen, kit.ConfirmDialogOptions{
-			Title:        fmt.Sprintf("Delete “%s”?", lbl),
+			Title:        i18n.T("install.delete_confirm", "name", lbl),
 			ConfirmLabel: i18n.T("common.delete"),
 			CancelLabel:  i18n.T("common.cancel"),
 			Danger:       true,
@@ -282,7 +365,9 @@ func renderDeleteConfirmDialog(store *app.Store, st *presetsState) {
 	})
 }
 
-func renderConflictsDialog(store *app.Store) {
+// RenderConflictsDialog mounts the global preset file-conflict resolution modal
+// so conflicts triggered from either the Presets page or the Projects page open cleanly.
+func RenderConflictsDialog(store *app.Store) {
 	openSig := ui.NewSignal(false)
 	ui.Watch(store.Presets.PendingConflicts.Get, func(pc, _ *app.PendingConflict) {
 		openSig.Set(pc != nil && len(pc.Paths) > 0)

@@ -154,7 +154,7 @@ func renderProjectsSidebar(store *app.Store, st *projectsState) {
 						kit.ContextMenu(row, func() []kit.ContextMenuItem {
 							return []kit.ContextMenuItem{
 								{
-									Label:   i18n.T("common.show_in_finder"),
+									Label:   i18n.ShowInFileManagerLabel(),
 									Icon:    ds.IconFolder,
 									OnClick: func() { _ = store.OpenPath(proj.Path) },
 								},

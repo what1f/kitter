@@ -170,7 +170,7 @@ func renderSourceRow(store *app.Store, st *settingsState, item domain.SourcePlug
 			if !item.Builtin {
 				captured := item
 				kit.EllipsisButton(i18n.T("agent_manage.more"), func(closeMenu func()) {
-					kit.MenuAction(i18n.T("common.show_in_folder"), ds.IconFolder, false, func() {
+					kit.MenuAction(i18n.ShowInFileManagerLabel(), ds.IconFolder, false, func() {
 						closeMenu()
 						if _, err := store.Sources.OpenDir(); err != nil {
 							kit.NotifyError(i18n.T("errors.generic"), err.Error())
@@ -288,9 +288,22 @@ func renderAddPluginDialog(
 				kit.TextInput(input, kit.WithPlaceholder(i18n.T("agent_manage.url_placeholder")), kit.WithOnSubmit(submit))
 				return
 			}
-			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).OnFileDrop(func(files []string) {
+				if len(files) > 0 && strings.TrimSpace(files[0]) != "" {
+					input.Set(files[0])
+					errSig.Set("")
+				}
+			}).Children(func() {
 				kit.Button(i18n.T("agent_manage.choose_file"), func() {
 					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: title})
+					if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+						return
+					}
+					input.Set(paths[0])
+					errSig.Set("")
+				}, kit.WithIcon(ds.IconFile))
+				kit.Button(i18n.T("common.local_folder"), func() {
+					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: title, Directory: true})
 					if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
 						return
 					}

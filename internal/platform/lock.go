@@ -179,7 +179,9 @@ func isPIDAlive(pid int) bool {
 		return false
 	}
 	if runtime.GOOS == "windows" {
-		out, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH").Output()
+		cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH")
+		configureCommand(cmd)
+		out, err := cmd.Output()
 		if err != nil {
 			return true
 		}

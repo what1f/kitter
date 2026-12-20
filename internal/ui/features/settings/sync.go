@@ -120,7 +120,7 @@ func syncCardRow(minH, padV, gap float32, fn func()) {
 
 func renderSyncSection(store *app.Store, st *settingsState) {
 	renderSectionTitle(i18n.T("settings.sync"), false, func() {
-		kit.IconButton(ds.IconFolder, i18n.T("common.show_in_folder"), func() {
+		kit.IconButton(ds.IconFolder, i18n.ShowInFileManagerLabel(), func() {
 			if _, err := store.Sync.OpenDir(); err != nil {
 				kit.NotifyError(i18n.T("errors.generic"), err.Error())
 			}
@@ -375,7 +375,7 @@ func renderSyncBackendRow(store *app.Store, st *settingsState, p domain.SyncPlug
 		}
 		if !p.Builtin {
 			kit.EllipsisButton(i18n.T("agent_manage.more"), func(closeMenu func()) {
-				kit.MenuAction(i18n.T("common.show_in_folder"), ds.IconFolder, false, func() { closeMenu(); _, _ = store.Sync.OpenDir() })
+				kit.MenuAction(i18n.ShowInFileManagerLabel(), ds.IconFolder, false, func() { closeMenu(); _, _ = store.Sync.OpenDir() })
 				kit.MenuAction(i18n.T("source_manage.reload"), ds.IconRotateCW, false, func() { closeMenu(); go func() { <-store.Sync.ReloadPlugins() }() })
 				kit.MenuSeparator()
 				kit.MenuAction(i18n.T("common.remove"), ds.IconTrash, true, func() {

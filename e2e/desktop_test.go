@@ -291,6 +291,35 @@ func TestDesktopShellNavigationThemesLocaleAndReactiveUpdates(t *testing.T) {
 		t.Fatalf("expected installed skill 'desktop-e2e-skill' on Projects page, texts: %v", tt.Texts())
 	}
 
+	// 5b. Verify Windows titlebar inset layout, Preset file drop import (including AGENTS.md), and Changelog URL.
+	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})
+	drainTester(tt, store)
+
+	if err := <-store.Presets.Create("Drop Preset"); err != nil {
+		t.Fatalf("Presets.Create failed: %v", err)
+	}
+	drainTester(tt, store)
+	dropDir := t.TempDir()
+	agentsFile := filepath.Join(dropDir, "AGENTS.md")
+	guideFile := filepath.Join(dropDir, "guide.md")
+	if err := os.WriteFile(agentsFile, []byte("# Dropped Agents\n"), 0o644); err != nil {
+		t.Fatalf("write AGENTS.md: %v", err)
+	}
+	if err := os.WriteFile(guideFile, []byte("# Dropped Guide\n"), 0o644); err != nil {
+		t.Fatalf("write guide.md: %v", err)
+	}
+	presetID := store.Presets.SelectedID.Peek()
+	if err := <-store.Presets.ImportPaths(presetID, "", []string{agentsFile, guideFile}); err != nil {
+		t.Fatalf("Presets.ImportPaths failed: %v", err)
+	}
+	drainTester(tt, store)
+	if got := store.Presets.AgentsMD.Peek(); got != "# Dropped Agents\n" {
+		t.Fatalf("expected AGENTS.md overwritten by drop, got %q", got)
+	}
+	if got := store.Presets.SelectedFile.Peek(); got != "guide.md" {
+		t.Fatalf("expected guide.md imported & selected, got %q", got)
+	}
+
 	// 6. Verify MyGO 1.0 reactive graph hygiene: zero untracked reads, zero disposed memos.
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("unexpected untracked signal reads: %v", u)

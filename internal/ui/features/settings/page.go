@@ -319,7 +319,10 @@ func renderAboutSection(store *app.Store) {
 		}
 		kit.SettingRow("Kitter", i18n.T("settings.version", map[string]any{"version": ver}), func() {
 			kit.GhostButton(i18n.T("settings.changelog"), func() {
-				url := "https://github.com/what1f/kitter/releases"
+				url := "https://kitter.shens.dev/changelog/"
+				if i18n.LocaleFor(i18n.CurrentLanguage()) == "zh-CN" {
+					url = "https://kitter.shens.dev/zh/changelog/"
+				}
 				_ = store.OpenPath(url)
 			})
 			ui.DynamicOn(store.Settings.UpdateStatus.Get, func(status app.AppUpdateStatus) {

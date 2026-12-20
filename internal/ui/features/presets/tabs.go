@@ -83,7 +83,25 @@ func renderPresetSkillsTab(store *app.Store, st *presetsState, presetID string) 
 func renderPresetInstructionsTab(store *app.Store, st *presetsState, presetID string) {
 	ui.Row().Style(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
 		// Left 220px file tree pane matching 25_presets_instructions_tab.png.
-		ui.Column().Style(s.Width(220), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+		ui.Column().Style(s.Width(220), s.Height(s.Fill), s.NoShrink(true)).OnFileDrop(func(files []string) {
+			if len(files) == 0 {
+				return
+			}
+			go func() {
+				if err := <-store.Presets.ImportPaths(presetID, "", files); err == nil {
+					store.Post(func() {
+						sel := store.Presets.SelectedFile.Peek()
+						if sel == "" {
+							st.selectedDoc.Set("AGENTS.md")
+							st.editorText.Set(store.Presets.AgentsMD.Peek())
+						} else {
+							st.selectedDoc.Set(sel)
+							st.editorText.Set(store.Presets.SelectedFileContent.Peek())
+						}
+					})
+				}
+			}()
+		}).Children(func() {
 			kit.ColumnPane(func() {
 				ui.Row().Style(
 					s.Direction(s.Horizontal),
@@ -147,6 +165,21 @@ func renderPresetInstructionsTab(store *app.Store, st *presetsState, presetID st
 										if dest != v.RelPath {
 											go func() { _ = <-store.Presets.MoveFile(presetID, v.RelPath, dest) }()
 										}
+									}).OnFileDrop(func(files []string) {
+										if len(files) == 0 {
+											return
+										}
+										targetDir := node.path
+										go func() {
+											if err := <-store.Presets.ImportPaths(presetID, targetDir, files); err == nil {
+												store.Post(func() {
+													if sel := store.Presets.SelectedFile.Peek(); sel != "" {
+														st.selectedDoc.Set(sel)
+														st.editorText.Set(store.Presets.SelectedFileContent.Peek())
+													}
+												})
+											}
+										}()
 									})
 									ui.Show(dropOver.Get, func() { kit.DropLine(true) })
 								} else {

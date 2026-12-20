@@ -43,6 +43,7 @@ adoption:
     other: "%{count} 处引用"
   references: "引用位置"
 cli:
+  added_summary: "已添加 %{added} 个技能，跳过 %{skipped} 个"
   update_available: "Kitter %{version} 已发布（当前 %{current}），运行 `kitter self-update` 安装"
   update_done: "已更新到 %{version}：%{path}"
   update_downloading: "正在下载… %{percent}%"
@@ -173,6 +174,7 @@ common:
   select_all: "全选"
   set_tags: "设置标签"
   settings: "设置"
+  show_in_explorer: "在文件资源管理器中显示"
   show_in_finder: "在访达中显示"
   show_in_folder: "在文件夹中显示"
   skill_count:
@@ -649,6 +651,7 @@ agent_manage:
   override_hint: "将替换同名的内置 Agent"
   path: "文件路径"
   open_directory: "打开 Agent 目录"
+  remove_confirm: "移除「%{name}」？"
 
 source_manage:
   add: "添加来源"

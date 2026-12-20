@@ -305,7 +305,7 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 				},
 			},
 			{
-				Label: i18n.T("common.show_in_finder"),
+				Label: i18n.ShowInFileManagerLabel(),
 				Icon:  ds.IconFolderOpen,
 				OnClick: func() {
 					if dir := store.Skills.SkillDir(storage); dir != "" {

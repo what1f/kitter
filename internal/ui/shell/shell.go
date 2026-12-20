@@ -68,6 +68,7 @@ func Root(store *app.Store) func() {
 				SecondMin: 600,
 			})
 
+			presets.RenderConflictsDialog(store)
 			kit.ToastHost()
 		})
 	}

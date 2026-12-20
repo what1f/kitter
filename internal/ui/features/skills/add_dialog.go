@@ -278,6 +278,10 @@ func renderFileSourceInput(store *app.Store, desc domain.SourcePluginDescriptor,
 		if paths, err := mygo.Dialog.Open(opts); err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
 			onPicked(paths[0])
 		}
+	}).OnFileDrop(func(files []string) {
+		if len(files) > 0 && strings.TrimSpace(files[0]) != "" {
+			onPicked(files[0])
+		}
 	})
 }
 
@@ -290,6 +294,10 @@ func renderDirSourceInput(store *app.Store, pickedPath *ui.Signal[string], onPic
 		opts := mygo.OpenDialogOptions{Title: i18n.T("add.choose_skill_folder"), Directory: true}
 		if paths, err := mygo.Dialog.Open(opts); err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
 			onPicked(paths[0])
+		}
+	}).OnFileDrop(func(files []string) {
+		if len(files) > 0 && strings.TrimSpace(files[0]) != "" {
+			onPicked(files[0])
 		}
 	})
 }
