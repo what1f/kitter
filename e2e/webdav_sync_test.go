@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/what1f/kitter/internal/domain"
 )
@@ -40,6 +42,10 @@ func newMockWebDAVServer(authMode, user, pass string) *mockWebDAVServer {
 		realm:    "KitterWebDAV",
 		nonce:    "9f8e7d6c5b4a3210",
 	}
+}
+
+func webDAVETag(data []byte) string {
+	return fmt.Sprintf(`"%x"`, sha256.Sum256(data))
 }
 
 func (s *mockWebDAVServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +104,15 @@ func (s *mockWebDAVServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_, existed := s.files[clean]
+		previous, existed := s.files[clean]
+		if match := r.Header.Get("If-Match"); match != "" && (!existed || match != webDAVETag(previous)) {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		if r.Header.Get("If-None-Match") == "*" && existed {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
 		s.files[clean] = data
 		if existed {
 			w.WriteHeader(http.StatusNoContent)
@@ -112,6 +126,7 @@ func (s *mockWebDAVServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		w.Header().Set("ETag", webDAVETag(data))
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 		w.WriteHeader(http.StatusOK)
 		if r.Method == "GET" {
@@ -356,5 +371,138 @@ func TestE2E_WebDAVSync_DigestAuthAndSelfSignedTLS(t *testing.T) {
 	dev.runJSON(&versions, "sync", "versions", "--json")
 	if len(versions) != 1 {
 		t.Fatalf("expected 1 snapshot after Digest TLS sync, got %+v", versions)
+	}
+}
+
+func TestE2E_WebDAVSync_ConcurrentSnapshots(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		withIndex bool
+	}{
+		{name: "create index"},
+		{name: "update index", withIndex: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dav := newMockWebDAVServer("", "", "")
+			devA, devB, reader := newIsolatedCLI(t), newIsolatedCLI(t), newIsolatedCLI(t)
+			const indexPath = "/dav/concurrent/index.json"
+			if tc.withIndex {
+				dav.files[indexPath] = []byte(`{"schema":1,"latest":"","snapshots":[]}`)
+			}
+
+			paused, release := make(chan struct{}), make(chan struct{})
+			var first atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// Pause A before the mock acquires its lock and checks the precondition.
+				if r.Method == http.MethodPut && r.URL.Path == indexPath && first.CompareAndSwap(false, true) {
+					close(paused)
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				dav.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+
+			for _, dev := range []*isolatedCLI{devA, devB, reader} {
+				dev.run("sync", "connect", "webdav-sync", "--set", "server_url="+srv.URL+"/dav",
+					"--set", "remote_path=concurrent")
+			}
+			for _, input := range []struct {
+				dev  *isolatedCLI
+				mark string
+			}{{devA, "checkpoint-a"}, {devB, "checkpoint-b"}} {
+				skill := filepath.Join(t.TempDir(), "race-skill")
+				if err := os.MkdirAll(skill, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				body := "---\nname: race-skill\ndescription: Concurrent snapshot fixture\n---\n\n# " + input.mark + "\n"
+				if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				input.dev.run("add", skill)
+			}
+
+			aDone := make(chan error, 1)
+			go func() {
+				stdout, stderr, err := devA.exec("sync", "snapshot", "checkpoint-a")
+				if err != nil {
+					err = fmt.Errorf("snapshot A: %w\n%s\n%s", err, stdout, stderr)
+				}
+				aDone <- err
+			}()
+			select {
+			case <-paused:
+			case err := <-aDone:
+				t.Fatalf("snapshot A exited before its index write: %v", err)
+			case <-time.After(20 * time.Second):
+				t.Fatal("timed out waiting for snapshot A's index write")
+			}
+			devB.run("sync", "snapshot", "checkpoint-b")
+			unblock()
+			select {
+			case err := <-aDone:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("timed out waiting for snapshot A to finish")
+			}
+
+			var versions []domain.SyncSnapshot
+			reader.runJSON(&versions, "sync", "versions", "--json")
+			if len(versions) != 2 {
+				t.Fatalf("expected both snapshots, got %+v", versions)
+			}
+			for _, mark := range []string{"checkpoint-a", "checkpoint-b"} {
+				var id string
+				for _, version := range versions {
+					if version.Message == mark {
+						id = version.ID
+					}
+				}
+				if id == "" {
+					t.Fatalf("snapshot %s missing from history: %+v", mark, versions)
+				}
+				reader.run("sync", "restore", id)
+				body, err := os.ReadFile(filepath.Join(reader.dataDir, "skills", "race-skill", "SKILL.md"))
+				if err != nil || !strings.Contains(string(body), "# "+mark+"\n") {
+					t.Fatalf("restoring %s: got %q, error %v", mark, body, err)
+				}
+			}
+		})
+	}
+}
+
+func TestE2E_WebDAVSync_RejectsWeakIndexETag(t *testing.T) {
+	dav := newMockWebDAVServer("", "", "")
+	const indexPath = "/dav/weak-tag/index.json"
+	const seed = `{"schema":1,"latest":"","snapshots":[]}`
+	dav.files[indexPath] = []byte(seed)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == indexPath {
+			w.Header().Set("ETag", "W/"+webDAVETag([]byte(seed)))
+			_, _ = io.WriteString(w, seed)
+			return
+		}
+		dav.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	dev := newIsolatedCLI(t)
+	dev.run("sync", "connect", "webdav-sync", "--set", "server_url="+srv.URL+"/dav",
+		"--set", "remote_path=weak-tag")
+	stdout, stderr, err := dev.exec("sync", "snapshot", "must not overwrite")
+	if err == nil || !strings.Contains(stdout+stderr, "strong ETag") {
+		t.Fatalf("expected a strong ETag error, got %v: %s%s", err, stdout, stderr)
+	}
+	dav.mu.Lock()
+	defer dav.mu.Unlock()
+	if len(dav.files) != 1 || string(dav.files[indexPath]) != seed {
+		t.Fatalf("unsupported validator must leave the index untouched and upload no ZIP; got %d files", len(dav.files))
 	}
 }
