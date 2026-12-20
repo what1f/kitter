@@ -23,22 +23,28 @@ type projectsState struct {
 	ctxExpanded   *ui.Signal[bool]
 	expandedPlugs *ui.Signal[map[string]bool]
 
-	removeProjOpen *ui.Signal[bool]
-	removeProjPath *ui.Signal[string]
-	removeProjName *ui.Signal[string]
+	removeProjOpen   *ui.Signal[bool]
+	removeProjPath   *ui.Signal[string]
+	removeProjName   *ui.Signal[string]
+	selection        *projectSelection
+	batchRemoveOpen  *ui.Signal[bool]
+	batchRemoveItems *ui.Signal[[]aggregatedProjectSkill]
 }
 
 func newProjectsState() *projectsState {
 	return &projectsState{
-		splitWidth:     ui.NewSignal[float32](280),
-		searchQuery:    ui.NewSignal(""),
-		activeTab:      ui.NewSignal(0),
-		selectedAgent:  ui.NewSignal(""),
-		ctxExpanded:    ui.NewSignal(false),
-		expandedPlugs:  ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil),
-		removeProjOpen: ui.NewSignal(false),
-		removeProjPath: ui.NewSignal(""),
-		removeProjName: ui.NewSignal(""),
+		splitWidth:       ui.NewSignal[float32](280),
+		searchQuery:      ui.NewSignal(""),
+		activeTab:        ui.NewSignal(0),
+		selectedAgent:    ui.NewSignal(""),
+		ctxExpanded:      ui.NewSignal(false),
+		expandedPlugs:    ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil),
+		removeProjOpen:   ui.NewSignal(false),
+		removeProjPath:   ui.NewSignal(""),
+		removeProjName:   ui.NewSignal(""),
+		selection:        newProjectSelection(),
+		batchRemoveOpen:  ui.NewSignal(false),
+		batchRemoveItems: ui.NewSignalFunc[[]aggregatedProjectSkill](nil, nil),
 	}
 }
 
@@ -51,6 +57,13 @@ func Page(store *app.Store) ui.Element {
 	if len(store.Projects.EffectiveEstimates.Peek()) == 0 && !store.Projects.Scanning.Peek() {
 		go func() { _ = <-store.Projects.RefreshEffective() }()
 	}
+
+	ui.Watch(store.Projects.SelectedProject.Get, func(_, _ string) {
+		st.selection.clear()
+	})
+	ui.Watch(st.selectedAgent.Get, func(_, _ string) {
+		st.selection.clear()
+	})
 
 	return ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.DynamicOn(store.LocaleVersion.Get, func(_ int) {
@@ -65,6 +78,7 @@ func Page(store *app.Store) ui.Element {
 			})
 
 			renderRemoveProjectDialog(store, st)
+			renderBatchRemoveDialog(store, st)
 		})
 	})
 }

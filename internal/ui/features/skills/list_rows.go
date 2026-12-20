@@ -210,7 +210,7 @@ func skillGroupHeaderRow(store *app.Store, state *pageState, grp domain.SkillGro
 	})
 }
 
-func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, indented bool) {
+func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, indented bool, visibleOrder *ui.Memo[[]string]) {
 	storage := it.Record.EffectiveStorageName()
 	name := it.Record.Name
 	builtin := it.Record.Origin.IsBuiltin()
@@ -238,13 +238,55 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 		row = kit.ListRow(kit.ListRowOptions{
 			Height: 48,
 			Selected: func() bool {
+				if state.selection.multiple.Get() {
+					return state.selection.contains(storage)
+				}
 				return store.Skills.SelectedStorage.Get() == storage
 			},
 			OnClick: func() {
-				store.Skills.Select(storage)
+				mods := ui.Current().Modifiers()
+				vis := visibleOrder.Peek()
+				cur := store.Skills.SelectedStorage.Peek()
+				switch {
+				case mods&ui.Shift != 0:
+					if primary := state.selection.selectRange(storage, vis, cur); primary != "" {
+						store.Skills.Select(primary)
+					}
+				case mods&ui.Cmd != 0:
+					if primary := state.selection.toggle(storage, vis, cur); primary != "" {
+						store.Skills.Select(primary)
+					}
+				default:
+					state.selection.selectOne(storage)
+					store.Skills.Select(storage)
+				}
 			},
 			Content: func() {
-				kit.IconToned(icon, kit.ToneNeutral, 16)
+				ui.Show(
+					state.selection.multiple.Get,
+					func() {
+						kit.SelectionCheck(
+							func() bool { return state.selection.contains(storage) },
+							func() {
+								vis := visibleOrder.Peek()
+								cur := store.Skills.SelectedStorage.Peek()
+								var primary string
+								if ui.Current().Modifiers()&ui.Shift != 0 {
+									primary = state.selection.selectRange(storage, vis, cur)
+								} else {
+									primary = state.selection.toggle(storage, vis, cur)
+								}
+								if primary != "" {
+									store.Skills.Select(primary)
+								}
+							},
+							"",
+						)
+					},
+					func() {
+						kit.IconToned(icon, kit.ToneNeutral, 16)
+					},
+				)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(7), s.MinWidth(0)).Children(func() {
 						kit.MonoLabel(name).Style(s.SingleLine(true))
@@ -290,6 +332,68 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 	}
 
 	kit.ContextMenu(row, func() []kit.ContextMenuItem {
+		state.selection.selectForContext(storage)
+		selectedKeys := state.selection.selectedIn(visibleOrder.Peek(), false)
+		if state.selection.multiple.Peek() && len(selectedKeys) > 1 {
+			summaries := selectedSkillSummaries(store, selectedKeys, false)
+			var movable, deletable, updatable []string
+			for _, sm := range summaries {
+				st := sm.Record.EffectiveStorageName()
+				if !sm.Record.Origin.IsBuiltin() {
+					movable = append(movable, st)
+					deletable = append(deletable, st)
+				}
+				if sm.Record.UpdateAvailable {
+					updatable = append(updatable, st)
+				}
+			}
+			items := []kit.ContextMenuItem{
+				{
+					Label:   i18n.T("skills.install_selection_count", "count", len(selectedKeys)),
+					Icon:    ds.IconDownload,
+					OnClick: func() { state.openBatchInstall(selectedKeys) },
+				},
+				{
+					Label:    i18n.T("skills.update"),
+					Icon:     ds.IconRotateCW,
+					Disabled: len(updatable) == 0,
+					OnClick: func() {
+						targets := append([]string(nil), updatable...)
+						ch := store.Skills.UpdateAll(targets...)
+						go func() {
+							if err := <-ch; err == nil {
+								store.Notify(app.ToastSuccess, i18n.T("updates.skill_updated"), "")
+							}
+						}()
+					},
+				},
+				{
+					Label:   i18n.T("skills.set_tags", "count", len(selectedKeys)),
+					Icon:    ds.IconHash,
+					OnClick: func() { state.openBatchAssignTags(selectedKeys) },
+				},
+			}
+			if len(movable) > 0 {
+				items = append(items, kit.ContextMenuItem{
+					Label:   i18n.T("skills.move_skills_to_group", "count", len(movable)),
+					Icon:    ds.IconFolder,
+					OnClick: func() { state.openBatchMoveGroup(movable) },
+				})
+			}
+			if len(deletable) > 0 {
+				items = append(items,
+					kit.ContextMenuItem{Separator: true},
+					kit.ContextMenuItem{
+						Label:   i18n.T("skills.delete_skills", "count", len(deletable)),
+						Icon:    ds.IconTrash,
+						Danger:  true,
+						OnClick: func() { state.openBatchDelete(deletable) },
+					},
+				)
+			}
+			return items
+		}
+
 		items := []kit.ContextMenuItem{
 			{
 				Label:   i18n.T("skills.install_skill"),

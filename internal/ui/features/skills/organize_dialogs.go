@@ -273,19 +273,42 @@ func moveGroupDialog(store *app.Store, state *pageState) {
 		if !open {
 			return
 		}
-		storage := state.moveGroupStorage.Peek()
+		storages := append([]string(nil), state.moveGroupStorages.Peek()...)
+		if len(storages) == 0 {
+			if st := state.moveGroupStorage.Peek(); st != "" {
+				storages = []string{st}
+			}
+		}
+		isBatch := len(storages) > 1
 		name := state.moveGroupName.Peek()
 		groups := store.Skills.Groups.Peek()
+		title := i18n.T("common.move_to_group")
+		subtitle := name
+		if isBatch {
+			title = i18n.T("skills.move_skills_to_group", "count", len(storages))
+			subtitle = i18n.TN("skills.selection_count", len(storages))
+		}
+		moveTo := func(gid *string) {
+			state.moveGroupOpen.Set(false)
+			if isBatch {
+				ch := store.Skills.BatchMoveToGroup(storages, gid)
+				go func() {
+					res := <-ch
+					if res.Failed > 0 && res.FirstErr != nil {
+						store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), res.FirstErr.Error()) })
+					}
+				}()
+				return
+			}
+			go func() { _ = <-store.Skills.MoveToGroup(storages[0], gid) }()
+		}
 
-		kit.DialogSized(state.moveGroupOpen, 420, i18n.T("common.move_to_group"), func() {
-			kit.MonoMuted(name)
+		kit.DialogSized(state.moveGroupOpen, 420, title, func() {
+			kit.MonoMuted(subtitle)
 			kit.FlushCard(func() {
 				kit.ListRow(kit.ListRowOptions{
-					Height: 40,
-					OnClick: func() {
-						state.moveGroupOpen.Set(false)
-						go func() { _ = <-store.Skills.MoveToGroup(storage, nil) }()
-					},
+					Height:  40,
+					OnClick: func() { moveTo(nil) },
 					Content: func() {
 						kit.Text(i18n.T("organize.no_group")).Style(s.Grow(1))
 					},
@@ -294,11 +317,8 @@ func moveGroupDialog(store *app.Store, state *pageState) {
 					gid := g.ID
 					kit.Divider()
 					kit.ListRow(kit.ListRowOptions{
-						Height: 40,
-						OnClick: func() {
-							state.moveGroupOpen.Set(false)
-							go func() { _ = <-store.Skills.MoveToGroup(storage, &gid) }()
-						},
+						Height:  40,
+						OnClick: func() { moveTo(&gid) },
 						Content: func() {
 							kit.Icon(ds.IconFolder, 14)
 							kit.MonoLabel(g.Name).Style(s.Grow(1), s.SingleLine(true))
@@ -315,30 +335,60 @@ func assignTagsDialog(store *app.Store, state *pageState) {
 		if !open {
 			return
 		}
-		storage := state.assignTagsStorage.Peek()
+		storages := append([]string(nil), state.assignTagsStorages.Peek()...)
+		if len(storages) == 0 {
+			if st := state.assignTagsStorage.Peek(); st != "" {
+				storages = []string{st}
+			}
+		}
+		isBatch := len(storages) > 1
 		name := state.assignTagsName.Peek()
+		title := i18n.T("common.set_tags")
+		subtitle := name
+		if isBatch {
+			title = i18n.T("skills.set_tags", "count", len(storages))
+			subtitle = i18n.TN("skills.selection_count", len(storages))
+		}
 
-		kit.DialogSized(state.assignTagsOpen, 420, i18n.T("common.set_tags"), func() {
-			kit.MonoMuted(name)
+		kit.DialogSized(state.assignTagsOpen, 420, title, func() {
+			kit.MonoMuted(subtitle)
 			ui.Dynamic(func() {
 				allTags := store.Skills.Tags.Get()
-				assigned := map[domain.TagID]bool{}
-				for _, tid := range store.Skills.TagAssignments.Get()[storage] {
-					assigned[tid] = true
+				assignments := store.Skills.TagAssignments.Get()
+				tagCounts := make(map[domain.TagID]int, len(allTags))
+				for _, st := range storages {
+					for _, tid := range assignments[st] {
+						tagCounts[tid]++
+					}
 				}
 				kit.FlushCard(func() {
 					for i, t := range allTags {
 						tid := t.ID
-						has := assigned[tid]
+						cnt := tagCounts[tid]
+						allHave := cnt > 0 && cnt == len(storages)
+						someHave := cnt > 0 && cnt < len(storages)
 						kit.ListRow(kit.ListRowOptions{
 							Height: 38,
 							OnClick: func() {
-								go func() { _ = <-store.Skills.ToggleTag(storage, tid) }()
+								if isBatch {
+									if allHave {
+										ch := store.Skills.BatchAssignTags(storages, nil, []domain.TagID{tid})
+										go func() { _ = <-ch }()
+									} else {
+										ch := store.Skills.BatchAssignTags(storages, []domain.TagID{tid}, nil)
+										go func() { _ = <-ch }()
+									}
+									return
+								}
+								ch := store.Skills.ToggleTag(storages[0], tid)
+								go func() { _ = <-ch }()
 							},
 							Content: func() {
 								kit.MonoLabel("#" + formatTagPath(t, allTags)).Style(s.Grow(1), s.SingleLine(true))
-								if has {
+								if allHave {
 									kit.Icon(ds.IconCheck, 14)
+								} else if someHave {
+									kit.StatusDot(kit.ToneNeutral, 5)
 								}
 							},
 						})

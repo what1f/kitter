@@ -37,6 +37,7 @@ func Page(store *app.Store) ui.Element {
 			installSkillDialog(store, state)
 			copyConflictDialog(store, state)
 			organizeDialogs(store, state)
+			batchDeleteSkillsDialog(store, state)
 		})
 	})
 }
@@ -74,6 +75,34 @@ func skillsListPane(store *app.Store, state *pageState) {
 			strings.TrimSpace(store.Skills.SearchQuery.Get()) != "",
 		)
 	}, nil)
+
+	visibleOrder := ui.NewMemoFunc(func() []string {
+		return visibleSkillStorages(treeItems.Get())
+	}, nil)
+
+	ui.Watch(
+		func() string { return strings.Join(visibleOrder.Get(), "\x00") },
+		func(_, _ string) {
+			state.selection.reconcile(visibleOrder.Peek(), store.Skills.SelectedStorage.Peek())
+		},
+	)
+
+	ui.Shortcut(ui.Cmd, ui.KeyA, func() {
+		vis := visibleOrder.Peek()
+		if len(vis) == 0 {
+			return
+		}
+		primary := state.selection.selectAll(vis, store.Skills.SelectedStorage.Peek())
+		if primary != "" {
+			store.Skills.Select(primary)
+		}
+	})
+
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if state.selection.multiple.Peek() {
+			state.selection.clear(store.Skills.SelectedStorage.Peek())
+		}
+	})
 
 	triggerCheckUpdates := func() {
 		if store.Skills.CheckingUpdates.Peek() || store.Skills.Updating.Peek() {
@@ -126,6 +155,17 @@ func skillsListPane(store *app.Store, state *pageState) {
 					})
 				})
 				kit.MenuSeparator()
+				kit.MenuAction(i18n.T("common.select_all"), ds.IconCheck, false, func() {
+					closeMenu()
+					vis := visibleOrder.Peek()
+					if len(vis) == 0 {
+						return
+					}
+					primary := state.selection.selectAll(vis, store.Skills.SelectedStorage.Peek())
+					if primary != "" {
+						store.Skills.Select(primary)
+					}
+				})
 				kit.MenuAction(i18n.T("common.manage_groups"), ds.IconFolder, false, func() {
 					closeMenu()
 					state.groupsOpen.Set(true)
@@ -176,6 +216,7 @@ func skillsListPane(store *app.Store, state *pageState) {
 		})
 
 		skillsProgressStrip(store)
+		skillsBatchActionBar(store, state, visibleOrder)
 
 		// Virtualized collapsible tree list or empty state.
 		ui.Show(
@@ -189,7 +230,7 @@ func skillsListPane(store *app.Store, state *pageState) {
 							skillGroupHeaderRow(store, state, item.group, item.count, item.hasUpdate)
 							return
 						}
-						skillListRow(store, state, item.skill, item.indented)
+						skillListRow(store, state, item.skill, item.indented, visibleOrder)
 					},
 				).EstimatedRowHeight(50).Style(s.Padding(0, 8, 8, 8))
 			},

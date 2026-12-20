@@ -43,9 +43,18 @@ func installSkillDialog(store *app.Store, state *pageState) {
 		if !open {
 			return
 		}
-		storage := state.installStorage.Peek()
+		storages := append([]string(nil), state.installStorages.Peek()...)
+		if len(storages) == 0 {
+			if st := state.installStorage.Peek(); st != "" {
+				storages = []string{st}
+			}
+		}
+		isBatch := len(storages) > 1
 		name := state.installSkillName.Peek()
 		title := fmt.Sprintf("%s %s", i18n.T("common.install"), name)
+		if isBatch {
+			title = i18n.T("skills.install_selection_count", "count", len(storages))
+		}
 
 		kit.DialogSized(state.installOpen, 600, title, func() {
 			// Install to: Global / recent projects + browse folder button
@@ -159,15 +168,23 @@ func installSkillDialog(store *app.Store, state *pageState) {
 					mode = domain.InstallModeCopy
 				}
 				installing.Set(true)
+				runInstall := func(force bool) <-chan error {
+					if isBatch {
+						return store.Skills.BatchInstallWithMode(storages, proj, targets, mode, force)
+					}
+					return store.Skills.InstallWithMode(storages[0], proj, targets, mode, force)
+				}
+				installCh := runInstall(false)
 				go func() {
-					err := <-store.Skills.InstallWithMode(storage, proj, targets, mode, false)
+					err := <-installCh
 					store.Post(func() {
 						installing.Set(false)
 						if err != nil {
 							if handleLocalModConflict(err, state, func() <-chan error {
 								ch := make(chan error, 1)
+								retryCh := runInstall(true)
 								go func() {
-									retryErr := <-store.Skills.InstallWithMode(storage, proj, targets, mode, true)
+									retryErr := <-retryCh
 									if retryErr == nil {
 										store.Post(func() { state.installOpen.Set(false) })
 									}
