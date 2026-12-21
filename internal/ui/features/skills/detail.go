@@ -180,11 +180,11 @@ func renderSkillDetailHeader(
 				Editing:     editingDesc,
 				EditDraft:   descDraft,
 				OnSave: func(next string) {
-					go func() {
+					store.Go(func() {
 						if err := <-store.Skills.SetCustomDescription(storage, next); err != nil {
 							store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
 						}
-					}()
+					})
 				},
 			})
 

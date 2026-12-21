@@ -336,6 +336,19 @@ func (s *Store) Post(fn func()) {
 	fn()
 }
 
+// Go runs fn on a background goroutine tracked by WaitIdle and Close.
+// Use this in UI handlers awaiting async Store operations before calling Post.
+func (s *Store) Go(fn func()) {
+	if fn == nil {
+		return
+	}
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		fn()
+	}()
+}
+
 // WaitIdle blocks until all background goroutines launched by this Store have completed.
 func (s *Store) WaitIdle() {
 	s.bgWG.Wait()

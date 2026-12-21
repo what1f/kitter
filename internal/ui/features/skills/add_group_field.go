@@ -42,7 +42,7 @@ func renderAddGroupField(
 					}
 					newGroupErr.Set("")
 					ch := store.Skills.CreateGroup(name)
-					go func() {
+					store.Go(func() {
 						err := <-ch
 						store.Post(func() {
 							if err != nil {
@@ -53,7 +53,7 @@ func renderAddGroupField(
 							creatingGroup.Set(false)
 							newGroupDraft.Set("")
 						})
-					}()
+					})
 				}
 				cancelCreate := func() {
 					creatingGroup.Set(false)

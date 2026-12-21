@@ -399,7 +399,7 @@ func batchDeleteSkillsDialog(store *app.Store, state *pageState) {
 			kit.GhostButton(i18n.T("common.cancel"), func() { state.batchDeleteOpen.Set(false) })
 			kit.DangerButton(i18n.T("common.delete"), func() {
 				ch := store.Skills.BatchRemove(storages)
-				go func() {
+				store.Go(func() {
 					res := <-ch
 					store.Post(func() {
 						state.batchDeleteOpen.Set(false)
@@ -411,7 +411,7 @@ func batchDeleteSkillsDialog(store *app.Store, state *pageState) {
 							)
 						}
 					})
-				}()
+				})
 			})
 		})
 	})

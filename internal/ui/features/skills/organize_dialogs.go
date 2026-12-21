@@ -292,12 +292,12 @@ func moveGroupDialog(store *app.Store, state *pageState) {
 			state.moveGroupOpen.Set(false)
 			if isBatch {
 				ch := store.Skills.BatchMoveToGroup(storages, gid)
-				go func() {
+				store.Go(func() {
 					res := <-ch
 					if res.Failed > 0 && res.FirstErr != nil {
 						store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), res.FirstErr.Error()) })
 					}
-				}()
+				})
 				return
 			}
 			go func() { _ = <-store.Skills.MoveToGroup(storages[0], gid) }()

@@ -225,7 +225,7 @@ func renderBatchRemoveDialog(store *app.Store, st *projectsState) {
 					})
 				}
 				ch := store.Projects.BatchUninstallSkills(removals)
-				go func() {
+				store.Go(func() {
 					res := <-ch
 					store.Post(func() {
 						st.batchRemoveOpen.Set(false)
@@ -239,7 +239,7 @@ func renderBatchRemoveDialog(store *app.Store, st *projectsState) {
 							kit.NotifyError(i18n.TN("install.removal_partial", res.Succeeded, "failed", res.Failed), "")
 						}
 					})
-				}()
+				})
 			})
 		})
 	})
