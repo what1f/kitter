@@ -3,7 +3,7 @@
 ## v2.1.1 — 2026-12-21
 
 - Fixed concurrent WebDAV sync pushes that could leave a successful snapshot missing from version history (#59).
-- WebDAV version-history updates now require strong ETags and conditional writes. If an existing index lacks a strong ETag, the push stops rather than risking overwriting another device's history.
+- WebDAV version-history updates now require strong ETags and conditional writes. Kitter checks the server with a temporary file before uploading and refuses to push if it ignores those conditions (as stock Nginx DAV does). Existing backups remain readable.
 
 [Full changelog](https://github.com/what1f/kitter/compare/v2.1.0...v2.1.1)
 
