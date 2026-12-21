@@ -581,11 +581,15 @@ function readRemoteIndex(ctx, cfg) {
   };
 }
 
+function isStrongETag(etag) {
+  return /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
+}
+
 function indexWriteCondition(remote) {
   if (!remote.exists) return { "If-None-Match": "*" };
   const etag = remote.etag.trim();
   // If-Match uses strong comparison. Without a strong validator there is no safe overwrite.
-  if (!/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag)) {
+  if (!isStrongETag(etag)) {
     throw new Error("WebDAV server must provide a strong ETag for index.json to save snapshots safely");
   }
   return { "If-Match": etag };
@@ -604,6 +608,63 @@ function writeRemoteIndex(ctx, cfg, index, condition) {
     throw new Error(formatHttpError("Write WebDAV sync index", resp.status, resp.body));
   }
   return true;
+}
+
+function verifyConditionalWrites(ctx, cfg) {
+  // Use a disposable sibling of index.json. Never test an overwrite on the real index.
+  const name = "kitter-write-check-" + makeSnapshotID() + "-" + makeSnapshotID() + ".json";
+  const url = joinRemoteURL(cfg.serverUrl, remoteRelPath(cfg, name), false);
+  const original = '{"probe":1}\n';
+  const updated = '{"probe":"updated"}\n';
+  const overwrite = '{"probe":"must be rejected"}\n';
+  const prefix = "WebDAV server cannot safely save snapshots";
+  const put = (body, condition) => davRequest(ctx, cfg, {
+    method: "PUT", url,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...condition },
+    body,
+  });
+  const get = () => davRequest(ctx, cfg, {
+    method: "GET", url,
+    headers: { Accept: "application/json", "Cache-Control": "no-cache" },
+  });
+  const ok = (resp) => resp.status >= 200 && resp.status < 300;
+  const createOnly = { "If-None-Match": "*" };
+
+  const created = put(original, createOnly);
+  if (!ok(created)) {
+    throw new Error(formatHttpError(prefix + " (create write-check file)", created.status, created.body));
+  }
+  try {
+    const duplicate = put(overwrite, createOnly);
+    if (duplicate.status !== 412) {
+      throw new Error(prefix + ": If-None-Match must reject an existing file (expected HTTP 412, got " + duplicate.status + ")");
+    }
+    const initial = get();
+    const etag = ((initial.headers && initial.headers.etag) || "").trim();
+    if (!ok(initial) || initial.body !== original || !isStrongETag(etag)) {
+      throw new Error(prefix + ": the write-check file must retain its contents and return a strong ETag");
+    }
+    const match = { "If-Match": etag };
+    const changed = put(updated, match);
+    if (!ok(changed)) {
+      throw new Error(formatHttpError(prefix + " (write with current If-Match)", changed.status, changed.body));
+    }
+    const stale = put(overwrite, match);
+    if (stale.status !== 412) {
+      throw new Error(prefix + ": If-Match must reject a stale ETag (expected HTTP 412, got " + stale.status + ")");
+    }
+    const current = get();
+    const currentETag = ((current.headers && current.headers.etag) || "").trim();
+    if (!ok(current) || current.body !== updated || !isStrongETag(currentETag) || currentETag === etag) {
+      throw new Error(prefix + ": rejecting a stale write must leave the newer contents and ETag intact");
+    }
+  } finally {
+    try {
+      davRequest(ctx, cfg, { method: "DELETE", url });
+    } catch (_) {
+      // Best effort on a disposable file; never mask the verification result.
+    }
+  }
 }
 
 function makeSnapshotID() {
@@ -660,8 +721,8 @@ export default defineSync({
   id: "webdav-sync",
   name: "WebDAV",
   description: {
-    en: "Sync and version your skill library via any WebDAV server (Nextcloud, Nutstore, Synology, OpenList, etc.).",
-    "zh-CN": "通过任意 WebDAV 服务（坚果云、Nextcloud、群晖、OpenList 等）跨设备同步与备份技能库。",
+    en: "Sync and version your skill library via a WebDAV server that supports conditional writes.",
+    "zh-CN": "通过支持条件写入的 WebDAV 服务跨设备同步与备份技能库。",
   },
   icon: "cloud",
   authMode: "config",
@@ -778,6 +839,7 @@ export default defineSync({
 
     let remote = readRemoteIndex(ctx, cfg);
     let condition = indexWriteCondition(remote);
+    verifyConditionalWrites(ctx, cfg);
 
     const contentHash = ctx.fs.hashDir(bundleDir);
     const device = (meta && meta.deviceName) || ctx.deviceName || "Kitter";

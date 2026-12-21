@@ -506,3 +506,46 @@ func TestE2E_WebDAVSync_RejectsWeakIndexETag(t *testing.T) {
 		t.Fatalf("unsupported validator must leave the index untouched and upload no ZIP; got %d files", len(dav.files))
 	}
 }
+
+func TestE2E_WebDAVSync_RejectsIgnoredWriteConditions(t *testing.T) {
+	for _, header := range []string{"If-None-Match", "If-Match"} {
+		t.Run(header, func(t *testing.T) {
+			dav := newMockWebDAVServer("", "", "")
+			const indexPath = "/dav/ignored-condition/index.json"
+			const seed = `{"schema":1,"latest":"existing","snapshots":[{"id":"existing","message":"keep this"}]}`
+			dav.files[indexPath] = []byte(seed)
+			var snapshotPuts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPut {
+					if !strings.HasPrefix(path.Base(r.URL.Path), "kitter-write-check-") {
+						snapshotPuts.Add(1)
+					}
+					// The server sends a strong ETag on GET but ignores this write condition.
+					r.Header.Del(header)
+				}
+				dav.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+
+			dev := newIsolatedCLI(t)
+			dev.run("sync", "connect", "webdav-sync", "--set", "server_url="+srv.URL+"/dav",
+				"--set", "remote_path=ignored-condition")
+			stdout, stderr, err := dev.exec("sync", "snapshot", "must not overwrite")
+			output := stdout + stderr
+			if err == nil || !strings.Contains(output, "cannot safely save snapshots") || !strings.Contains(output, header) {
+				t.Fatalf("expected an error naming the ignored %s, got %v: %s", header, err, output)
+			}
+
+			var versions []domain.SyncSnapshot
+			dev.runJSON(&versions, "sync", "versions", "--json")
+			if len(versions) != 1 || versions[0].ID != "existing" {
+				t.Fatalf("expected existing history to stay readable, got %+v", versions)
+			}
+			dav.mu.Lock()
+			defer dav.mu.Unlock()
+			if snapshotPuts.Load() != 0 || len(dav.files) != 1 || string(dav.files[indexPath]) != seed {
+				t.Fatalf("expected no index/ZIP writes and cleanup of the probe, got %d writes and %d files", snapshotPuts.Load(), len(dav.files))
+			}
+		})
+	}
+}
