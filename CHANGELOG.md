@@ -1,9 +1,14 @@
 # Changelog
 
-## v2.1.1 — 2026-12-21
+## v2.1.1 — 2026-12-22
 
 - Fixed concurrent WebDAV sync pushes that could leave a successful snapshot missing from version history (#59).
 - WebDAV version-history updates now require strong ETags and conditional writes. Kitter checks the server with a temporary file before uploading and refuses to push if it ignores those conditions (as stock Nginx DAV does). Existing backups remain readable.
+- Fixed skill list installation counting so source directories inside projects (e.g. `skills/<name>`) are no longer miscounted as installations, and unified `ListSummaries` and `project.InstalledSourcesWithManifest` to recognize only managed symlinks and manifest-tracked copy deployments with a valid `SKILL.md`.
+- Restored the interactive Group selector dropdown with inline new-group creation in the desktop Add Skill dialog.
+- Fixed the Projects effective skills list so every row consistently displays the skill icon, reveals the multi-select checkbox in the left margin on hover or selection, and uses flush square full-width hover/selected fills aligned with row dividers.
+- Restored native text selection and copy across skill descriptions, skill content previews, detail headers, file bars, installation paths, and settings paths.
+- Restored click-to-edit on skill descriptions (with Escape to cancel and blur / Cmd+Enter to save) while removing the separate edit button and keeping drag-to-select clean.
 
 [Full changelog](https://github.com/what1f/kitter/compare/v2.1.0...v2.1.1)
 
