@@ -81,12 +81,12 @@ func FileBar[V ui.StringValue](path V) ui.Element {
 			)
 		}),
 	).Children(func() {
-		MonoSecondary(path).BaseStyle(s.SingleLine(true))
+		MonoSecondary(path).BaseStyle(s.SingleLine(true)).Selectable()
 	})
 }
 
 // SelectTriggerButton renders a dropdown trigger matching Select (MaterialField, text left + 14px chevron-down right).
-func SelectTriggerButton(label string, onClick func()) ui.Element {
+func SelectTriggerButton[V ui.StringValue](label V, onClick func()) ui.Element {
 	skin := ActiveSkin()
 	btn := ui.ButtonBase().Label(label).OnClick(onClick)
 	ds.ApplySurfaceWith(btn, skin, ds.MaterialField, ds.SurfaceOptions{
@@ -183,9 +183,9 @@ func DetailHeader(opts DetailHeaderOptions) ui.Element {
 		IconTile(opts.Icon, 40)
 		ui.Column().BaseStyle(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
-				MonoTitle(opts.Title).BaseStyle(s.SingleLine(true))
+				MonoTitle(opts.Title).BaseStyle(s.SingleLine(true)).Selectable()
 				if opts.Version != "" {
-					MonoMuted(opts.Version).BaseStyle(s.MaxWidth(140), s.SingleLine(true))
+					MonoMuted(opts.Version).BaseStyle(s.MaxWidth(140), s.SingleLine(true)).Selectable()
 				}
 				if opts.Badge != nil {
 					opts.Badge()
@@ -203,30 +203,36 @@ func DetailHeader(opts DetailHeaderOptions) ui.Element {
 
 func renderDetailSubtitle(skin *ui.Signal[*ds.ResolvedSkin], opts DetailHeaderOptions) {
 	if opts.OnSubtitleClick != nil {
-		btn := ui.ButtonBase().Label(opts.Subtitle).OnClick(opts.OnSubtitleClick).BaseStyle(
+		var box ui.Element
+		box = ui.Box().BaseStyle(
 			s.Cursor(s.CursorPointer),
-			s.SingleLine(true),
-		).Style(s.Dynamic(func() s.Attr {
-			sk := resolveSkin(skin.Get())
-			attrs := []s.Attr{
-				s.FontSize(sk.Text.SM),
-				s.TextColor(sk.Colors.Muted),
-				s.Hover(s.TextColor(sk.Colors.Secondary)),
+			s.MinWidth(0),
+		).Children(func() {
+			ui.Text(opts.Subtitle).BaseStyle(s.SingleLine(true)).Style(s.Dynamic(func() s.Attr {
+				sk := resolveSkin(skin.Get())
+				attrs := []s.Attr{
+					s.FontSize(sk.Text.SM),
+					s.TextColor(sk.Colors.Muted),
+					s.Hover(s.TextColor(sk.Colors.Secondary)),
+				}
+				if opts.SubtitleMono {
+					attrs = append(attrs, s.Font(sk.Font.Mono))
+				}
+				return s.Of(attrs...)
+			}))
+		}).Selectable()
+		box.OnClick(func() {
+			if len(box.SelectedTexts()) > 0 {
+				return
 			}
-			if opts.SubtitleMono {
-				attrs = append(attrs, s.Font(sk.Font.Mono))
-			}
-			return s.Of(attrs...)
-		}))
-		btn.Children(func() {
-			ui.Text(opts.Subtitle).BaseStyle(s.SingleLine(true))
+			opts.OnSubtitleClick()
 		})
 		return
 	}
 	if opts.SubtitleMono {
-		MonoMuted(opts.Subtitle).BaseStyle(s.SingleLine(true))
+		MonoMuted(opts.Subtitle).BaseStyle(s.SingleLine(true)).Selectable()
 	} else {
-		MutedText(opts.Subtitle).BaseStyle(s.SingleLine(true))
+		MutedText(opts.Subtitle).BaseStyle(s.SingleLine(true)).Selectable()
 	}
 }
 
@@ -243,86 +249,121 @@ type DescriptionBlockOptions struct {
 }
 
 // DescriptionClampBlock renders a 700px-max 14px (line-height 1.5) description with
-// 3-line clamp + 18px bottom linear-gradient fade overlay + text-left More/Less chevron + inline edit.
+// 3-line clamp + 18px bottom linear-gradient fade overlay + text-left More/Less chevron.
+// Clicking the description enters inline editing (Escape cancels, blur/Cmd+Enter saves),
+// while dragging selects text cleanly without triggering edit mode.
 func DescriptionClampBlock(opts DescriptionBlockOptions) ui.Element {
 	skin := ActiveSkin()
 	text := strings.TrimSpace(opts.Text)
 	canExpand := len([]rune(text)) > 145 || strings.Count(text, "\n") >= 2
+	editable := opts.Editing != nil && opts.EditDraft != nil && opts.OnSave != nil
 
 	return ui.Column().BaseStyle(s.Width(s.Fill), s.MaxWidth(700), s.Gap(4)).Children(func() {
 		ui.Dynamic(func() {
-			editing := opts.Editing != nil && opts.Editing.Get()
-			if editing && opts.EditDraft != nil {
-				TextArea(opts.EditDraft, WithLines(2, 6), WithPlaceholder(opts.Placeholder))
-				ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Gap(6), s.Justify(s.End)).Children(func() {
-					GhostButton("Cancel", func() { opts.Editing.Set(false) }, WithSize(SizeSM))
-					PrimaryButton("Save", func() {
+			editing := editable && opts.Editing.Get()
+			if editing {
+				canceled := false
+				committed := false
+				commit := func() {
+					if canceled || committed || !opts.Editing.Peek() {
+						return
+					}
+					committed = true
+					opts.Editing.Set(false)
+					next := strings.TrimSpace(opts.EditDraft.Peek())
+					if next != text && opts.OnSave != nil {
+						opts.OnSave(next)
+					}
+				}
+				ta := TextArea(opts.EditDraft, WithLines(2, 6), WithPlaceholder(opts.Placeholder), WithOnSubmit(commit))
+				ta.Style(s.Width(s.Fill))
+				ta.AutoFocus()
+				ta.OnKey(func(ev ui.KeyEvent) bool {
+					if ev.Key == ui.KeyEscape {
+						canceled = true
 						opts.Editing.Set(false)
-						if opts.OnSave != nil {
-							opts.OnSave(opts.EditDraft.Peek())
-						}
-					}, WithSize(SizeSM))
+						return true
+					}
+					return false
 				})
+				ta.OnFocusLeave(commit)
+				ta.OnPressOutside(commit)
 				return
 			}
 
 			isExpanded := opts.Expanded != nil && opts.Expanded.Get()
 			clamp := canExpand && !isExpanded
 
-			descRow := ui.Row().Group().BaseStyle(s.Direction(s.Horizontal), s.Width(s.Fill), s.Align(s.Start), s.Gap(6))
-			descRow.Children(func() {
-				wrap := ui.Box().BaseStyle(s.Grow(1), s.MinWidth(0), s.Position(s.Relative))
-				if clamp {
-					wrap.Style(s.MaxHeight(63), s.Overflow(s.Clip))
-				}
-				if opts.Editing != nil && opts.EditDraft != nil && opts.OnSave != nil {
-					wrap.OnClick(func() {
-						if text == "" {
-							opts.EditDraft.Set("")
-							opts.Editing.Set(true)
-						}
-					})
-				}
-				wrap.Children(func() {
-					display := text
-					if display == "" {
-						display = opts.Placeholder
-					}
-					ui.Text(display).Style(s.Dynamic(func() s.Attr {
+			wrap := ui.Box().BaseStyle(s.Width(s.Fill), s.MinWidth(0), s.Position(s.Relative))
+			if editable {
+				wrap.BaseStyle(
+					s.Cursor(s.CursorText),
+					ds.TransitionHover(),
+				).Style(
+					s.Margin(0, -6, 0, -6),
+					s.Padding(2, 6),
+					s.Dynamic(func() s.Attr {
 						sk := resolveSkin(skin.Get())
-						col := sk.Colors.Secondary
-						if text == "" {
-							col = sk.Colors.Muted
-						}
-						return s.Of(s.FontSize(sk.Text.MD), s.LineHeight(1.5), s.TextColor(col))
-					}))
-					if clamp {
-						// 18px bottom linear gradient fade from transparent to Base (kit::clamp_fade).
-						ui.Box().BaseStyle(
-							s.Position(s.Absolute),
-							s.Left(0),
-							s.Right(0),
-							s.Bottom(0),
-						).Style(
-							s.Height(18),
-							s.Dynamic(func() s.Attr {
-								sk := resolveSkin(skin.Get())
-								return ui.GradientFill(ui.LinearGradient{
-									From:  sk.Colors.Base.Alpha(0),
-									To:    sk.Colors.Base,
-									Angle: 180,
-								})
-							}),
+						return s.Of(
+							s.Radius(sk.Shape.RadiusSM),
+							s.Hover(s.Background(sk.Colors.Hover)),
 						)
+					}),
+				)
+			}
+			if clamp {
+				maxH := float32(63)
+				if editable {
+					maxH = 67
+				}
+				wrap.Style(s.MaxHeight(maxH), s.Overflow(s.Clip))
+			}
+
+			wrap.Children(func() {
+				display := text
+				if display == "" {
+					display = opts.Placeholder
+				}
+				ui.Text(display).Style(s.Dynamic(func() s.Attr {
+					sk := resolveSkin(skin.Get())
+					col := sk.Colors.Secondary
+					if text == "" {
+						col = sk.Colors.Muted
 					}
-				})
-				if opts.Editing != nil && opts.EditDraft != nil && opts.OnSave != nil {
-					IconButton(ds.IconPencil, "Edit description", func() {
-						opts.EditDraft.Set(text)
-						opts.Editing.Set(true)
-					}, WithSize(SizeSM)).Style(s.Opacity(0), s.GroupHover(s.Opacity(1)))
+					return s.Of(s.FontSize(sk.Text.MD), s.LineHeight(1.5), s.TextColor(col))
+				}))
+				if clamp {
+					// 18px bottom linear gradient fade from transparent to Base (kit::clamp_fade).
+					ui.Box().BaseStyle(
+						s.Position(s.Absolute),
+						s.Left(0),
+						s.Right(0),
+						s.Bottom(0),
+					).Style(
+						s.Height(18),
+						s.Dynamic(func() s.Attr {
+							sk := resolveSkin(skin.Get())
+							return ui.GradientFill(ui.LinearGradient{
+								From:  sk.Colors.Base.Alpha(0),
+								To:    sk.Colors.Base,
+								Angle: 180,
+							})
+						}),
+					).PassThrough(true)
 				}
 			})
+			if text != "" {
+				wrap.Selectable()
+			}
+			if editable {
+				wrap.OnClick(func() {
+					if text != "" && len(wrap.SelectedTexts()) > 0 {
+						return
+					}
+					opts.EditDraft.Set(text)
+					opts.Editing.Set(true)
+				})
+			}
 
 			if canExpand && opts.Expanded != nil {
 				lbl := opts.MoreLabel

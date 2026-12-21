@@ -288,7 +288,7 @@ func renderSkillInstallsTab(store *app.Store, state *pageState) {
 							s.Gap(12),
 						).Children(func() {
 							kit.IconToned(icon, kit.ToneNeutral, 16)
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Selectable().Children(func() {
 								kit.MonoText(title).Style(s.SingleLine(true))
 								kit.MonoMuted(sub).Style(s.SingleLine(true))
 							})

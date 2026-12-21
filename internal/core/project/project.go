@@ -298,7 +298,15 @@ func InstalledSourcesWithManifest(ctx context.Context, reg *agent.Registry, proj
 			continue
 		}
 		for _, entry := range entries {
-			if resolved, err := platform.ResolvePath(filepath.Join(root, entry.Name())); err == nil {
+			full := filepath.Join(root, entry.Name())
+			isLink, err := platform.IsDirLink(full)
+			if err != nil || !isLink {
+				continue
+			}
+			if fi, err := os.Stat(filepath.Join(full, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			if resolved, err := platform.ResolvePath(full); err == nil {
 				sources[platform.NormalizePath(resolved)] = true
 			}
 		}
@@ -307,6 +315,12 @@ func InstalledSourcesWithManifest(ctx context.Context, reg *agent.Registry, proj
 		if manifest, err := LoadManifest(resolvedManifest); err == nil {
 			for _, rec := range FindDeploymentsByProject(manifest, projectDir) {
 				if rec.Mode != domain.InstallModeCopy || rec.SkillStorage == "" {
+					continue
+				}
+				if !seenRoots[platform.NormalizePath(filepath.Dir(rec.Path))] {
+					continue
+				}
+				if isLink, _ := platform.IsDirLink(rec.Path); isLink {
 					continue
 				}
 				if fi, err := os.Stat(filepath.Join(rec.Path, "SKILL.md")); err == nil && fi.Mode().IsRegular() {

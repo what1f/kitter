@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
-	"github.com/what1f/kitter/internal/ext/agent"
 	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/platform"
 )
@@ -319,7 +318,7 @@ func (l *Library) SetCustomDescriptionByStorage(storageName, description string)
 	}
 	rec := skill.Record
 	trimmed := strings.TrimSpace(description)
-	if trimmed == "" {
+	if trimmed == "" || trimmed == strings.TrimSpace(skill.OriginalDescription) {
 		rec.CustomDescription = nil
 	} else {
 		rec.CustomDescription = &trimmed
@@ -356,73 +355,6 @@ func (l *Library) SetUpdateAvailableByStorage(storageName string, available bool
 	rec.UpdateAvailable = available
 	l.registry.Skills[storageName] = rec
 	return l.Save()
-}
-
-func (l *Library) collectProjectInstalledSources(ctx context.Context) []map[string]bool {
-	if l.agentReg == nil || len(l.Config.RecentProjects) == 0 {
-		return nil
-	}
-	home, _ := platform.UserHome()
-	out := make([]map[string]bool, 0, len(l.Config.RecentProjects))
-	for _, project := range l.Config.RecentProjects {
-		if home != "" && platform.SamePath(project, home) {
-			continue
-		}
-		out = append(out, installedSourcesInDir(ctx, l.agentReg, project, home))
-	}
-	return out
-}
-
-func installedSourcesInDir(ctx context.Context, reg *agent.Registry, projectDir, homeDir string) map[string]bool {
-	roots := collectInstallDirs(ctx, reg, projectDir, homeDir)
-	sources := make(map[string]bool)
-	for _, root := range roots {
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			full := filepath.Join(root, entry.Name())
-			if resolved, err := platform.ResolvePath(full); err == nil {
-				sources[platform.NormalizePath(resolved)] = true
-			}
-		}
-	}
-	return sources
-}
-
-func collectInstallDirs(ctx context.Context, reg *agent.Registry, projectDir, homeDir string) []string {
-	isGlobal := homeDir != "" && platform.SamePath(projectDir, homeDir)
-	seen := make(map[string]bool)
-	var dirs []string
-	add := func(dir string) {
-		if dir == "" {
-			return
-		}
-		norm := platform.NormalizePath(dir)
-		if !seen[norm] {
-			seen[norm] = true
-			dirs = append(dirs, dir)
-		}
-	}
-
-	add(filepath.Join(projectDir, ".agents", "skills"))
-	if reg == nil {
-		return dirs
-	}
-	for _, def := range reg.Agents() {
-		var dir string
-		var ok bool
-		if isGlobal {
-			dir, ok, _ = reg.Executor().InstallGlobal(ctx, def, homeDir)
-		} else {
-			dir, ok, _ = reg.Executor().InstallProject(ctx, def, projectDir, homeDir)
-		}
-		if ok {
-			add(dir)
-		}
-	}
-	return dirs
 }
 
 func listSkillFiles(root string) ([]string, error) {

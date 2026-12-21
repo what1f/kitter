@@ -68,7 +68,7 @@ func renderProjectSkillsTab(store *app.Store, st *projectsState) {
 					return
 				}
 
-				ui.Column().Style(s.Width(s.Fill), s.Padding(6, 0, 28, 0)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, 28, 0)).Children(func() {
 					for _, r := range rows {
 						renderProjectSkillRow(store, st, r, removableKeysMemo)
 					}

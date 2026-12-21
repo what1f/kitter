@@ -286,7 +286,7 @@ func renderDataSection(store *app.Store, st *settingsState) {
 			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(320), s.Justify(s.End)).Children(func() {
 				kit.MonoSecondary(func() string {
 					return abbreviateHome(store.Settings.DataDir.Get(), store.HomeDir())
-				}).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1))
+				}).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Selectable()
 				kit.IconButton(ds.IconFolder, i18n.T("common.choose"), func() {
 					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 						Title:     i18n.T("settings.data_location"),

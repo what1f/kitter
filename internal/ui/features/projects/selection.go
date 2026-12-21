@@ -271,18 +271,22 @@ func renderProjectSkillRow(
 		}
 	}
 
-	kit.ListRow(kit.ListRowOptions{
-		Height:   60,
-		Selected: func() bool { return row.removable && selectedFn() },
-		OnClick:  onClick,
-		Content: func() {
+	kit.FlushRow(kit.FlushRowOptions{
+		Height:    60,
+		Selected:  func() bool { return row.removable && selectedFn() },
+		Clickable: func() bool { return st.selection.multiple.Get() },
+		OnClick:   onClick,
+		Children: func() {
 			if row.removable && row.storage != "" {
 				ui.Box().BaseStyle(
+					s.Position(s.Absolute),
+					s.Left(8),
+					s.Top(0),
+					s.Bottom(0),
 					s.Width(16),
-					s.Height(16),
 					s.Align(s.Center),
 					s.Justify(s.Center),
-					s.NoShrink(true),
+					ds.TransitionHover(),
 				).Style(s.Dynamic(func() s.Attr {
 					if st.selection.multiple.Get() || selectedFn() {
 						return s.Opacity(1)
@@ -297,9 +301,9 @@ func renderProjectSkillRow(
 						st.selection.toggle(row.key)
 					}, "")
 				})
-			} else {
-				kit.IconToned(ds.IconPackage, kit.ToneNeutral, 16)
 			}
+
+			kit.IconToned(ds.IconPackage, kit.ToneNeutral, 16)
 
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
@@ -334,6 +338,5 @@ func renderProjectSkillRow(
 				ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true))
 			}
 		},
-	}).Style(s.Padding(0, 32), s.Gap(12))
-	kit.Divider()
+	})
 }

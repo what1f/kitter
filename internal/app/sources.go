@@ -75,6 +75,24 @@ func (s *SourcesStore) ScanSource(ctx context.Context, sourceID, input string) (
 	return &SourceScanSession{store: s, sess: sess}, nil
 }
 
+// ScanSourceAsync runs ScanSource on the Store's tracked background worker and posts
+// the result to the UI thread via onDone.
+func (s *SourcesStore) ScanSourceAsync(
+	ctx context.Context,
+	sourceID, input string,
+	onDone func(*SourceScanSession, error),
+) {
+	s.root.runAsync(func() error {
+		sess, err := s.ScanSource(ctx, sourceID, input)
+		s.root.Post(func() {
+			if onDone != nil {
+				onDone(sess, err)
+			}
+		})
+		return nil
+	})
+}
+
 // Result returns the underlying SourceFetchResult, or nil if closed/empty.
 func (ss *SourceScanSession) Result() *domain.SourceFetchResult {
 	if ss == nil || ss.sess == nil {
