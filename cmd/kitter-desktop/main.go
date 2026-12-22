@@ -16,7 +16,7 @@ import (
 	"github.com/what1f/kitter/internal/ui/shell"
 )
 
-var appVersion = "2.1.1"
+var appVersion = "2.1.2"
 
 func resolvedAppVersion() string {
 	if v := strings.TrimSpace(mygo.App.Version()); v != "" && v != "0.0.0" {

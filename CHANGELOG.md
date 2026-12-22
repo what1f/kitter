@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.1.2 — 2026-12-23
+
+- Improved desktop app stability when closing during skill and project management operations.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.1.1...v2.1.2)
+
 ## v2.1.1 — 2026-12-22
 
 - Fixed concurrent WebDAV sync pushes that could leave a successful snapshot missing from version history (#59).

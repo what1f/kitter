@@ -1,7 +1,7 @@
 {
   "name": "Kitter",
   "identifier": "dev.shens.kitter",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "copyright": "Copyright © 2026 Kitter Contributors",
   "icon": "assets/macos/app-icon.png",
   "main": "./cmd/kitter-desktop",
