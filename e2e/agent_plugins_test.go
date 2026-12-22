@@ -24,8 +24,8 @@ func TestAgentPluginsBuiltinLoadAndExtensions(t *testing.T) {
 	if diags := reg.Diagnostics(); len(diags) != 0 {
 		t.Fatalf("expected 0 diagnostics for built-in plugins, got %+v", diags)
 	}
-	if got := len(reg.Agents()); got != 15 {
-		t.Fatalf("expected 15 built-in agents, got %d", got)
+	if got := len(reg.Agents()); got != 16 {
+		t.Fatalf("expected 16 built-in agents, got %d", got)
 	}
 
 	// Verify orthogonal ScanOptions normalization from prelude.js sugar.
@@ -176,7 +176,7 @@ func TestAgentPluginsHooksExecution(t *testing.T) {
 		},
 	}
 
-	// Run skills.roots across ALL 15 built-in agents in both project and global modes.
+	// Run skills.roots across ALL 16 built-in agents in both project and global modes.
 	for _, def := range reg.Agents() {
 		roots, diag := exec.SkillsRoots(ctx, def, host)
 		if diag != nil {
@@ -201,6 +201,13 @@ func TestAgentPluginsHooksExecution(t *testing.T) {
 	}
 	if p, ok, diag := exec.InstructionsGlobal(ctx, omp, home); diag != nil || !ok || !strings.HasSuffix(p, filepath.Join(".omp", "agent", "AGENTS.md")) {
 		t.Fatalf("omp InstructionsGlobal = (%q, %v, %+v)", p, ok, diag)
+	}
+	rovo, _ := reg.Agent("rovodev")
+	if p, ok, diag := exec.InstallProject(ctx, rovo, repo, home); diag != nil || !ok || p != filepath.Join(repo, ".rovodev", "skills") {
+		t.Fatalf("rovodev InstallProject = (%q, %v, %+v)", p, ok, diag)
+	}
+	if p, ok, diag := exec.InstallGlobal(ctx, rovo, home); diag != nil || !ok || p != filepath.Join(home, ".rovodev", "skills") {
+		t.Fatalf("rovodev InstallGlobal = (%q, %v, %+v)", p, ok, diag)
 	}
 	hermes, _ := reg.Agent("hermes")
 	if _, ok, diag := exec.InstallProject(ctx, hermes, repo, home); diag != nil || ok {
@@ -265,9 +272,9 @@ func TestAgentPluginsHooksExecution(t *testing.T) {
 		t.Fatalf("cursor XML catalog = (%+v, %+v)", xCat, diag)
 	}
 
-	// Module cache must hold exactly the 15 compiled built-in modules (no recompilation leak).
-	if got := exec.Engine().CacheSize(); got != 15 {
-		t.Fatalf("expected 15 cached compiled modules, got %d", got)
+	// Module cache must hold exactly the 16 compiled built-in modules (no recompilation leak).
+	if got := exec.Engine().CacheSize(); got != 16 {
+		t.Fatalf("expected 16 cached compiled modules, got %d", got)
 	}
 }
 

@@ -54,10 +54,10 @@ func TestAppStoreFullLifecycle(t *testing.T) {
 	}
 	defer store.Close()
 
-	// 1. Verify initial bootstrap: 15 built-in agents, 3 built-in themes, built-in $kitter skill.
+	// 1. Verify initial bootstrap: 16 built-in agents, 3 built-in themes, built-in $kitter skill.
 	agents := store.Settings.Agents.Peek()
-	if len(agents) != 15 {
-		t.Fatalf("expected 15 built-in agents, got %d", len(agents))
+	if len(agents) != 16 {
+		t.Fatalf("expected 16 built-in agents, got %d", len(agents))
 	}
 	if diags := store.Settings.AgentDiagnostics.Peek(); len(diags) != 0 {
 		t.Fatalf("expected 0 agent diagnostics, got %+v", diags)

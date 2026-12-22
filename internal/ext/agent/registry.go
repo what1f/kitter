@@ -34,6 +34,7 @@ var BuiltinOrder = []string{
 	"antigravity",
 	"copilot",
 	"trae",
+	"rovodev",
 }
 
 // PluginOriginKind classifies where an agent definition was loaded from.

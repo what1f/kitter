@@ -68,7 +68,7 @@ Kitter 原生适配不同 Agent 各自独特的 Skill 发现目录、配置规�
 
 | 类别 | 支持的 Agent / 工具 |
 | --- | --- |
-| **原生内置支持** | **Claude Code** · **Cursor** · **Codex** · **OpenCode** · **GitHub Copilot** · **Antigravity** · **Grok** · **Pi** · **Oh My Pi (omp)** · **DimAgent** · **OpenClaw** · **Hermes** · **Droid** · **Amp** · **Trae** |
+| **原生内置支持** | **Claude Code** · **Cursor** · **Codex** · **OpenCode** · **GitHub Copilot** · **Antigravity** · **Grok** · **Pi** · **Oh My Pi (omp)** · **DimAgent** · **OpenClaw** · **Hermes** · **Droid** · **Amp** · **Trae** · **[Rovo Dev CLI](https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/)** |
 | **通用共享目录** | `.agents/skills`（符合跨 Agent 通用规范的工具集） |
 | **自定义扩展** | 支持编写轻量 JavaScript 插件接入任意团队自研或新兴 Agent |
 

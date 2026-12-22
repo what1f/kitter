@@ -68,7 +68,7 @@ Kitter respects each agent's discovery rules, target directories, frontmatter sc
 
 | Category | Agents / Platforms |
 | --- | --- |
-| **Built-in Support** | **Claude Code** · **Cursor** · **Codex** · **OpenCode** · **GitHub Copilot** · **Antigravity** · **Grok** · **Pi** · **Oh My Pi (omp)** · **DimAgent** · **OpenClaw** · **Hermes** · **Droid** · **Amp** · **Trae** |
+| **Built-in Support** | **Claude Code** · **Cursor** · **Codex** · **OpenCode** · **GitHub Copilot** · **Antigravity** · **Grok** · **Pi** · **Oh My Pi (omp)** · **DimAgent** · **OpenClaw** · **Hermes** · **Droid** · **Amp** · **Trae** · **[Rovo Dev CLI](https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/)** |
 | **Universal Target** | `.agents/skills` (standard multi-agent shared directory) |
 | **Custom Plugins** | Extendable to any in-house or emerging agent via lightweight JavaScript plugins |
 

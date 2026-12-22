@@ -101,7 +101,11 @@ func TestCoreEngineEffectivePipeline(t *testing.T) {
 	eng := effective.New(reg)
 	envLookup := func(string) (string, bool) { return "", false }
 
-	// Evaluate all 15 built-in plugins in parallel (also exercises -race).
+	// 6. Rovo Dev's own project and user skill folders.
+	writeSkillFixture(t, filepath.Join(project, ".rovodev", "skills", "rovo-project"), "rovo-project", "Project skill", "")
+	writeSkillFixture(t, filepath.Join(home, ".rovodev", "skills", "rovo-user"), "rovo-user", "User skill", "")
+
+	// Evaluate all 16 built-in plugins in parallel (also exercises -race).
 	res, err := eng.Evaluate(ctx, effective.EvalOptions{
 		HomeDir:    home,
 		ProjectDir: project,
@@ -114,10 +118,10 @@ func TestCoreEngineEffectivePipeline(t *testing.T) {
 		t.Fatalf("Evaluate(ViewAll): %v", err)
 	}
 	if len(res.Diagnostics) != 0 {
-		t.Fatalf("expected 0 diagnostics across 15 builtin plugins, got %+v", res.Diagnostics)
+		t.Fatalf("expected 0 diagnostics across 16 builtin plugins, got %+v", res.Diagnostics)
 	}
-	if len(res.Estimates) != 15 {
-		t.Fatalf("expected 15 agent estimates, got %d", len(res.Estimates))
+	if len(res.Estimates) != 16 {
+		t.Fatalf("expected 16 agent estimates, got %d", len(res.Estimates))
 	}
 
 	byID := make(map[domain.AgentID]domain.AgentContextEstimate, len(res.Estimates))
@@ -129,6 +133,23 @@ func TestCoreEngineEffectivePipeline(t *testing.T) {
 		}
 		if est.EstimatedTokens != effective.ApproxTokenCount(cat) {
 			t.Fatalf("%s: EstimatedTokens=%d, want %d", est.AgentID, est.EstimatedTokens, effective.ApproxTokenCount(cat))
+		}
+	}
+
+	// Rovo Dev gives user skills priority over project skills with the same name.
+	rovo := byID["rovodev"].Skills
+	for _, name := range []string{"rovo-project", "rovo-user", "managed-skill", "shared-skill"} {
+		var count int
+		for _, sk := range rovo {
+			if sk.Name == name {
+				count++
+				if name == "shared-skill" && sk.Scope != domain.ScopeUser {
+					t.Errorf("Rovo Dev shared-skill scope = %q, want user", sk.Scope)
+				}
+			}
+		}
+		if count != 1 {
+			t.Errorf("Rovo Dev %s count = %d, want 1", name, count)
 		}
 	}
 
