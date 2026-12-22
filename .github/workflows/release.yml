@@ -2,45 +2,90 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
 
 permissions:
   contents: write
 
+concurrency:
+  group: >-
+    ${{ (github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'release: v')) && 'kitter-release' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   draft-release:
     name: Create draft GitHub Release
+    # Only explicit release commits on main, or a manually pushed version tag.
+    if: >-
+      github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'release: v')
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify tag matches mygo.json version
+      - name: Validate release and ensure tag exists
+        id: prepare
         shell: bash
         run: |
-          app_version="$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' mygo.json | head -n 1)"
-          test "$GITHUB_REF_NAME" = "v${app_version}"
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          awk -v tag="$GITHUB_REF_NAME" '
+          version="$(jq -er '.version | strings | select(length > 0)' mygo.json)"
+          tag="v${version}"
+          if [ "$GITHUB_REF_TYPE" = "branch" ]; then
+            test "$GITHUB_REF_NAME" = main
+            test "$(git log -1 --format=%s)" = "release: $tag"
+          else
+            test "$GITHUB_REF_TYPE" = tag
+            test "$GITHUB_REF_NAME" = "$tag"
+          fi
+          git check-ref-format "refs/tags/$tag"
+
+          awk -v tag="$tag" '
             /^## / { if (found) exit; found = ($2 == tag); next }
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          test -s "$RUNNER_TEMP/release-notes.md"
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" \
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
+
+          # Reuse a tag only if it already points at this exact commit (safe retry).
+          if git ls-remote --exit-code --refs origin "refs/tags/$tag" > /dev/null; then
+            git fetch --no-tags origin "refs/tags/$tag"
+            if [ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$(git rev-parse HEAD)" ]; then
+              echo "::error::Tag $tag already points to a different commit"
+              exit 1
+            fi
+          else
+            result=$?
+            test "$result" -eq 2
+            test "$GITHUB_REF_TYPE" = branch
+            git push origin "HEAD:refs/tags/$tag"
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.prepare.outputs.tag }}
+        shell: bash
+        run: |
+          if is_draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$is_draft" != true ]; then
+              echo "::error::Release $RELEASE_TAG is already published"
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --draft \
               --verify-tag \
               --notes-file "$RUNNER_TEMP/release-notes.md" \
-              --title "Kitter $GITHUB_REF_NAME"
+              --title "Kitter $RELEASE_TAG"
           fi
 
   macos:
     name: macOS ${{ matrix.goarch }}
     needs: draft-release
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -115,7 +160,7 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
           go tool mygo build \
             -platform "darwin/${{ matrix.goarch }}" \
             -version "$app_version" \
@@ -126,7 +171,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
           mkdir -p dist
           go build -ldflags "-s -w -X main.Version=${app_version}" -o dist/kitter ./cmd/kitter
           if [ -n "${KITTER_SIGN_IDENTITY:-}" ]; then
@@ -137,11 +182,13 @@ jobs:
           mkdir -p "$package_dir"
           cp dist/kitter LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
           tar -czf "$archive" -C "$package_dir" .
-          gh release upload "$GITHUB_REF_NAME" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
 
   windows:
     name: Windows ${{ matrix.goarch }}
     needs: draft-release
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -165,7 +212,7 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
           go tool mygo build \
             -platform "windows/${{ matrix.goarch }}" \
             -version "$app_version" \
@@ -176,7 +223,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
           mkdir -p dist
           GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -X main.Version=${app_version}" -o dist/kitter.exe ./cmd/kitter
           package_dir="dist/kitter-cli-windows-${{ matrix.cli_arch }}"
@@ -184,11 +231,13 @@ jobs:
           mkdir -p "$package_dir"
           cp dist/kitter.exe LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
           (cd "$package_dir" && zip -r "../$(basename "$archive")" .)
-          gh release upload "$GITHUB_REF_NAME" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
 
   linux-x86-64:
     name: Linux x86_64
     needs: draft-release
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
     runs-on: ubuntu-latest
 
     steps:
@@ -202,7 +251,7 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
           go tool mygo build \
             -platform "linux/amd64" \
             -version "$app_version" \
@@ -212,7 +261,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
           mkdir -p dist
           go build -ldflags "-s -w -X main.Version=${app_version}" -o dist/kitter ./cmd/kitter
           package_dir="dist/kitter-cli-linux-x86_64"
@@ -220,11 +269,13 @@ jobs:
           mkdir -p "$package_dir"
           cp dist/kitter LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
           tar -czf "$archive" -C "$package_dir" .
-          gh release upload "$GITHUB_REF_NAME" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
 
   publish:
     name: Publish GitHub Release
-    needs: [macos, windows, linux-x86-64]
+    needs: [draft-release, macos, windows, linux-x86-64]
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
     runs-on: ubuntu-latest
 
     steps:
@@ -233,6 +284,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh release edit "$GITHUB_REF_NAME" \
+          gh release edit "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --draft=false
