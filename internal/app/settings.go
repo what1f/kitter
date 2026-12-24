@@ -50,6 +50,7 @@ type SettingsStore struct {
 	AgentDiagnostics      *ui.Signal[[]domain.PluginDiagnostic]
 	AgentUpdating         *ui.Signal[bool]
 	DefaultInstallMode    *ui.Signal[domain.InstallMode]
+	NetworkProxy          *ui.Signal[string]
 	DataDir               *ui.Signal[string]
 	LibraryDir            *ui.Signal[string]
 	LibraryFallbackActive *ui.Signal[string]
@@ -75,6 +76,7 @@ func newSettingsStore(root *Store) *SettingsStore {
 		AgentDiagnostics:      ui.NewSignalFunc[[]domain.PluginDiagnostic](nil, nil),
 		AgentUpdating:         ui.NewSignal(false),
 		DefaultInstallMode:    ui.NewSignal(domain.NormalizeInstallMode(root.cfg.DefaultInstallMode)),
+		NetworkProxy:          ui.NewSignal(root.cfg.NetworkProxy),
 		DataDir:               ui.NewSignal(root.dataDir),
 		LibraryDir:            ui.NewSignal(""),
 		LibraryFallbackActive: ui.NewSignal(""),
@@ -137,6 +139,7 @@ func (s *SettingsStore) Refresh() error {
 		s.Agents.Set(items)
 		s.AgentDiagnostics.Set(diags)
 		s.DefaultInstallMode.Set(domain.NormalizeInstallMode(cfg.DefaultInstallMode))
+		s.NetworkProxy.Set(cfg.NetworkProxy)
 		s.DataDir.Set(dataDir)
 		s.LibraryDir.Set(libDir)
 		s.LibraryFallbackActive.Set(cfg.LibraryFallbackActive)
@@ -251,6 +254,9 @@ func (s *SettingsStore) SetNetworkProxy(value string) error {
 		return err
 	}
 	s.root.syncFromCore()
+	s.root.Post(func() {
+		s.NetworkProxy.Set(value)
+	})
 	return nil
 }
 

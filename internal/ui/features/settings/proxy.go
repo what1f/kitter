@@ -1,26 +1,40 @@
 package settings
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/what1f/kitter/internal/app"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/ui/kit"
-	"strings"
 )
 
-func renderNetworkProxy(store *app.Store) {
-	value := store.Config().NetworkProxy
-	mode := "manual"
-	if value == "" {
-		mode = "system"
-	} else if value == "off" {
-		mode = "off"
-		value = ""
+func proxySettingParts(value string) (mode, address string) {
+	switch value {
+	case "":
+		return "system", ""
+	case "off":
+		return "off", ""
+	default:
+		return "manual", value
 	}
+}
+
+func renderNetworkProxy(store *app.Store) {
+	mode, proxyAddress := proxySettingParts(store.Settings.NetworkProxy.Peek())
 	selected := ui.NewSignal(mode)
-	address := ui.NewSignal(value)
+	address := ui.NewSignal(proxyAddress)
+	ui.Watch(func() string { return store.Settings.NetworkProxy.Get() }, func(v, _ string) {
+		mode, addr := proxySettingParts(v)
+		if selected.Peek() != mode {
+			selected.Set(mode)
+		}
+		if address.Peek() != addr {
+			address.Set(addr)
+		}
+	})
 	save := func() {
 		v := ""
 		switch selected.Peek() {

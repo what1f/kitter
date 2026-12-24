@@ -151,7 +151,6 @@ func (s *Service) loadAllLocked(ctx context.Context, dataDir string, overrideReg
 	if err != nil {
 		return err
 	}
-	platform.SetNetworkProxy(cfg.NetworkProxy)
 	i18n.SetLanguage(cfg.Language)
 
 	reg := overrideReg
@@ -197,6 +196,7 @@ func (s *Service) loadAllLocked(ctx context.Context, dataDir string, overrideReg
 	}
 	presetStore.WithHomeDir(s.homeDir)
 
+	platform.SetNetworkProxy(cfg.NetworkProxy)
 	s.dataDir = dataDir
 	s.cfg = cfg
 	s.agents = reg
@@ -368,7 +368,10 @@ func (s *Service) SetNetworkProxy(value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cfg := s.cfg
+	cfg, err := config.LoadFrom(s.dataDir)
+	if err != nil {
+		return err
+	}
 	cfg.NetworkProxy = value
 	if err := config.SaveTo(s.dataDir, cfg); err != nil {
 		return err

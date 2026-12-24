@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/what1f/kitter/internal/app"
@@ -67,6 +68,7 @@ func main() {
 		log.Fatalf("kitter-desktop: ensure temp dir: %v", err)
 	}
 	ds.EnsureBundledFonts()
+	platform.SetSystemHTTPProxy(netproxy.Proxy)
 	mygo.Updater.SetHTTPClient(platform.NewUpdateHTTPClient())
 
 	store, err := app.OpenDefault(

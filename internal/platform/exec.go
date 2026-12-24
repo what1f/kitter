@@ -85,11 +85,17 @@ func FindTool(name string) (string, bool) {
 
 // CommandOptions configures one subprocess execution.
 type CommandOptions struct {
-	Name           string
-	Args           []string
-	Dir            string
-	Timeout        time.Duration
-	ExtraEnv       []string
+	Name     string
+	Args     []string
+	Dir      string
+	Timeout  time.Duration
+	ExtraEnv []string
+
+	// ProxyOverride, when non-nil, replaces Kitter's manual proxy for git
+	// `-c http.proxy=...` injection. HTTP/HTTPS apply per URL scheme, and empty
+	// values disable that scheme (including suppressing Kitter's manual proxy).
+	ProxyOverride *GitProxyOverride
+
 	Stdin          []byte
 	MaxOutputBytes int64
 }
@@ -169,12 +175,16 @@ func RunCommandWithOptions(ctx context.Context, opts CommandOptions) (CommandRes
 	if binDir := filepath.Dir(executable); binDir != "" && binDir != "." {
 		env = prependPathEnv(env, binDir)
 	}
-	if opts.Name == "git" || opts.Name == "npx" || opts.Name == "claude" {
-		if p := activeProxy.Load(); p != nil {
-			env = append(env, p.env...)
-			if opts.Name == "git" && p.manual != "" {
-				cmd.Args = p.gitArgs(cmd.Args)
-			}
+	proxy := activeProxy.Load()
+	cmdBase := commandBasename(opts.Name)
+	if cmdBase == "git" || cmdBase == "npx" || cmdBase == "claude" {
+		if proxy != nil {
+			env = append(env, proxy.env...)
+		}
+	}
+	if cmdBase == "git" {
+		if cfg := gitProxyConfig(proxy, opts); cfg != nil {
+			cmd.Args = gitProxyArgs(cmd.Args, opts.Dir, cfg)
 		}
 	}
 	env = append(env, opts.ExtraEnv...)
@@ -229,6 +239,66 @@ func RunGit(ctx context.Context, dir string, args ...string) (CommandResult, err
 		"GCM_INTERACTIVE=Never",
 	}
 	return RunCommandWithEnv(ctx, dir, 0, gitEnv, "git", args...)
+}
+
+// commandBasename normalizes executable names (absolute paths and Windows
+// git.exe included) to the bare lowercase command name.
+func commandBasename(name string) string {
+	name = strings.ReplaceAll(strings.TrimSpace(name), `\`, "/")
+	if name == "" {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(filepath.Base(name)), ".exe")
+}
+
+type extraProxyConfig struct {
+	http, https       string
+	hasHTTP, hasHTTPS bool
+}
+
+// gitProxyConfig decides the per-scheme proxy override for git -c injection.
+// Explicit plugin/caller overrides win; in manual mode explicit ExtraEnv proxy
+// values override Kitter's manual proxy, while system/off modes keep respecting
+// user gitconfig unless the caller passed ProxyOverride explicitly.
+func gitProxyConfig(p *networkProxy, opts CommandOptions) *GitProxyOverride {
+	if opts.ProxyOverride != nil {
+		return &GitProxyOverride{
+			HTTP:  strings.TrimSpace(opts.ProxyOverride.HTTP),
+			HTTPS: strings.TrimSpace(opts.ProxyOverride.HTTPS),
+		}
+	}
+	if p == nil || p.manual == "" {
+		return nil
+	}
+	override := &GitProxyOverride{HTTP: p.manual, HTTPS: p.manual}
+	if envCfg, ok := extraEnvProxyConfig(opts.ExtraEnv); ok {
+		if envCfg.hasHTTP {
+			override.HTTP = envCfg.http
+		}
+		if envCfg.hasHTTPS {
+			override.HTTPS = envCfg.https
+		}
+	}
+	return override
+}
+
+// extraEnvProxyConfig reports explicit HTTP_PROXY/HTTPS_PROXY entries in
+// extraEnv, preserving explicit empty values as disabled schemes.
+func extraEnvProxyConfig(extraEnv []string) (extraProxyConfig, bool) {
+	var cfg extraProxyConfig
+	for _, entry := range extraEnv {
+		key, val, hasValue := strings.Cut(entry, "=")
+		if !hasValue {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "http_proxy":
+			cfg.http, cfg.hasHTTP = strings.TrimSpace(val), true
+		case "https_proxy":
+			cfg.https, cfg.hasHTTPS = strings.TrimSpace(val), true
+		}
+	}
+	return cfg, cfg.hasHTTP || cfg.hasHTTPS
 }
 
 func prependPathEnv(env []string, dir string) []string {

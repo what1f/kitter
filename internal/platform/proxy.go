@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,9 +20,37 @@ type networkProxy struct {
 	resolve func(*url.URL) (*url.URL, error)
 	env     []string
 	manual  string
+	system  bool
 }
 
 var activeProxy atomic.Pointer[networkProxy]
+
+var (
+	systemHTTPProxyMu sync.RWMutex
+	systemHTTPProxyFn func(*http.Request) (*url.URL, error)
+)
+
+// SetSystemHTTPProxy registers a native system proxy resolver (for example
+// mygo/netproxy.Proxy) used only when Kitter is in system-follow mode.
+func SetSystemHTTPProxy(fn func(*http.Request) (*url.URL, error)) {
+	systemHTTPProxyMu.Lock()
+	systemHTTPProxyFn = fn
+	systemHTTPProxyMu.Unlock()
+}
+
+func getSystemHTTPProxy() func(*http.Request) (*url.URL, error) {
+	systemHTTPProxyMu.RLock()
+	defer systemHTTPProxyMu.RUnlock()
+	return systemHTTPProxyFn
+}
+
+// readMacProxy is replaceable in tests to isolate them from the host's
+// macOS system proxy configuration.
+var readMacProxy = func() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy").Output()
+}
 
 func ValidProxyURL(value string) bool {
 	u, err := url.Parse(value)
@@ -37,7 +66,7 @@ func ValidProxyURL(value string) bool {
 
 func SetNetworkProxy(value string) {
 	cfg := httpproxy.FromEnvironment()
-	p := &networkProxy{}
+	p := &networkProxy{system: value == ""}
 	switch {
 	case value == "off":
 		cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy = "", "", "*"
@@ -45,9 +74,7 @@ func SetNetworkProxy(value string) {
 		cfg.HTTPProxy, cfg.HTTPSProxy = value, value
 		p.manual = value
 	case runtime.GOOS == "darwin" && (cfg.HTTPProxy == "" || cfg.HTTPSProxy == ""):
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy").Output(); err == nil {
+		if out, err := readMacProxy(); err == nil {
 			macProxy(cfg, string(out))
 		}
 	}
@@ -89,21 +116,28 @@ func macProxy(cfg *httpproxy.Config, text string) {
 			continue
 		}
 		if listDepth != 0 {
-			if v != "<local>" {
+			if v != "" && v != "<local>" {
 				bypass = append(bypass, strings.TrimPrefix(v, "*."))
 			}
 			continue
 		}
 		fields[k] = v
 	}
-	if fields["ProxyAutoConfigEnable"] == "1" || fields["ProxyAutoDiscoveryEnable"] == "1" {
-		return
-	}
+	// ProxyAutoDiscoveryEnable (WPAD) and ProxyAutoConfigEnable (PAC) can be
+	// reported alongside explicit static proxies. Neither can be evaluated
+	// here, so ignore them and still honor enabled static HTTP(S) proxies.
 	for scheme, dest := range map[string]*string{"HTTP": &cfg.HTTPProxy, "HTTPS": &cfg.HTTPSProxy} {
 		if *dest != "" || fields[scheme+"Enable"] != "1" {
 			continue
 		}
-		addr := "http://" + net.JoinHostPort(fields[scheme+"Proxy"], fields[scheme+"Port"])
+		host, port := fields[scheme+"Proxy"], fields[scheme+"Port"]
+		if host == "" || port == "" {
+			continue
+		}
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			continue
+		}
+		addr := "http://" + net.JoinHostPort(host, port)
 		if ValidProxyURL(addr) {
 			*dest = addr
 			if cfg.NoProxy == "" {
@@ -114,10 +148,21 @@ func macProxy(cfg *httpproxy.Config, text string) {
 }
 
 func NetworkProxy(req *http.Request) (*url.URL, error) {
-	if p := activeProxy.Load(); p != nil {
-		return p.resolve(req.URL)
+	p := activeProxy.Load()
+	if p == nil {
+		if fn := getSystemHTTPProxy(); fn != nil {
+			return fn(req)
+		}
+		return http.ProxyFromEnvironment(req)
 	}
-	return http.ProxyFromEnvironment(req)
+	if p.system {
+		if fn := getSystemHTTPProxy(); fn != nil {
+			if u, err := fn(req); u != nil || err != nil {
+				return u, err
+			}
+		}
+	}
+	return p.resolve(req.URL)
 }
 
 func ProxyEnv(env []string) []string {
@@ -125,21 +170,4 @@ func ProxyEnv(env []string) []string {
 		return append(env, p.env...)
 	}
 	return env
-}
-
-// Git 优先使用按 URL 配置的代理。仅对本次命令覆盖仓库地址，不写入用户配置。
-func (p *networkProxy) gitArgs(argv []string) []string {
-	args := []string{argv[0], "-c", "http.proxy=" + p.manual}
-	for _, arg := range argv[1:] {
-		if !strings.HasPrefix(arg, "https://") && !strings.HasPrefix(arg, "http://") {
-			continue
-		}
-		u, err := url.Parse(arg)
-		if err != nil || u.Host == "" {
-			continue
-		}
-		key := "http." + u.Scheme + "://" + u.Host + u.EscapedPath() + ".proxy"
-		args = append(args, "-c", key+"="+p.manual)
-	}
-	return append(args, argv[1:]...)
 }
