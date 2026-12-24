@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -601,6 +602,8 @@ func TestGitProxyConfig(t *testing.T) {
 		want *GitProxyOverride
 	}{
 		{"explicit override wins", manual, CommandOptions{ProxyOverride: &GitProxyOverride{HTTP: "http://plugin:1111", HTTPS: "http://plugin:1111"}}, &GitProxyOverride{HTTP: "http://plugin:1111", HTTPS: "http://plugin:1111"}},
+		{"inherit unspecified HTTP", manual, CommandOptions{ProxyOverride: &GitProxyOverride{HTTPS: "http://plugin:1111", InheritHTTP: true}}, &GitProxyOverride{HTTP: "http://kitter:7890", HTTPS: "http://plugin:1111"}},
+		{"inherit unspecified HTTPS", manual, CommandOptions{ProxyOverride: &GitProxyOverride{HTTP: "http://plugin:1111", InheritHTTPS: true}}, &GitProxyOverride{HTTP: "http://plugin:1111", HTTPS: "http://kitter:7890"}},
 		{"explicit empty suppresses manual", manual, CommandOptions{ProxyOverride: &GitProxyOverride{}}, &GitProxyOverride{}},
 		{"extra env overrides manual", manual, CommandOptions{ExtraEnv: []string{"HTTPS_PROXY=http://plugin:2222"}}, &GitProxyOverride{HTTP: "http://kitter:7890", HTTPS: "http://plugin:2222"}},
 		{"empty extra env disables http", manual, CommandOptions{ExtraEnv: []string{"HTTP_PROXY="}}, &GitProxyOverride{HTTP: "", HTTPS: "http://kitter:7890"}},
@@ -731,5 +734,59 @@ func TestParseGitConfigRemoteURLs(t *testing.T) {
 		"https://push.example.com/origin.git",
 	}) {
 		t.Fatalf("origin urls = %q", remotes.remotes[0].urls)
+	}
+}
+
+func TestManualGitProxyOverridesRewrittenAndUserURLs(t *testing.T) {
+	preserveActiveProxy(t)
+	isolateProxyEnv(t)
+	stubMacProxy(t, "")
+	dir := t.TempDir()
+	direct := newTrackedProxyServer(t, "direct")
+	manual := newTrackedProxyServer(t, "manual")
+	configured := newTrackedProxyServer(t, "configured")
+	rewritten := direct.URL + "/team/repo.git"
+	userURL := "http://alice@" + strings.TrimPrefix(direct.URL, "http://") + "/team/repo.git"
+	for _, tc := range []struct{ name, input, matchingURL, extra string }{
+		{"insteadOf", "https://example.invalid/team/repo.git", rewritten, "[url \"" + direct.URL + "/\"]\n insteadOf = https://example.invalid/\n"},
+		{"username", userURL, userURL, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Exercise include processing through Git rather than a custom parser.
+			included := filepath.Join(dir, "included")
+			config := "[http \"" + tc.matchingURL + "\"]\n proxy = " + configured.URL + "\n"
+			if err := os.WriteFile(included, []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			global := filepath.Join(dir, "gitconfig")
+			globalConfig := "[include]\n path = included\n" + tc.extra
+			if err := os.WriteFile(global, []byte(globalConfig), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_CONFIG_GLOBAL", global)
+			for _, mode := range []struct {
+				value string
+				want  *trackedProxyServer
+			}{
+				{"", configured}, {manual.URL, manual}, {"off", direct},
+			} {
+				for _, server := range []*trackedProxyServer{direct, manual, configured} {
+					server.reset()
+				}
+				SetNetworkProxy(mode.value)
+				_, _ = RunGit(t.Context(), dir, "ls-remote", tc.input)
+				for _, server := range []*trackedProxyServer{direct, manual, configured} {
+					if (server.hits.Load() > 0) != (server == mode.want) {
+						t.Fatalf("mode %q: %s hits = %d, expected %s only", mode.value, server.name, server.hits.Load(), mode.want.name)
+					}
+				}
+			}
+			for path, want := range map[string]string{included: config, global: globalConfig} {
+				got, err := os.ReadFile(path)
+				if err != nil || string(got) != want {
+					t.Fatalf("Git config modified: %s (%v)", path, err)
+				}
+			}
+		})
 	}
 }

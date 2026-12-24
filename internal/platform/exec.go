@@ -182,12 +182,13 @@ func RunCommandWithOptions(ctx context.Context, opts CommandOptions) (CommandRes
 			env = append(env, proxy.env...)
 		}
 	}
+	env = append(env, opts.ExtraEnv...)
 	if cmdBase == "git" {
-		if cfg := gitProxyConfig(proxy, opts); cfg != nil {
-			cmd.Args = gitProxyArgs(cmd.Args, opts.Dir, cfg)
+		if cfg := gitProxyConfig(proxy, opts); cfg != nil && (cfg.HTTP != "" || cfg.HTTPS != "") {
+			keys := gitConfiguredProxyKeys(ctx, executable, gitRepoDir(cmd.Args, opts.Dir), env)
+			cmd.Args = gitProxyArgs(cmd.Args, opts.Dir, cfg, keys...)
 		}
 	}
-	env = append(env, opts.ExtraEnv...)
 	cmd.Env = env
 
 	if len(opts.Stdin) > 0 {
@@ -262,10 +263,19 @@ type extraProxyConfig struct {
 // user gitconfig unless the caller passed ProxyOverride explicitly.
 func gitProxyConfig(p *networkProxy, opts CommandOptions) *GitProxyOverride {
 	if opts.ProxyOverride != nil {
-		return &GitProxyOverride{
+		override := &GitProxyOverride{
 			HTTP:  strings.TrimSpace(opts.ProxyOverride.HTTP),
 			HTTPS: strings.TrimSpace(opts.ProxyOverride.HTTPS),
 		}
+		if p != nil {
+			if opts.ProxyOverride.InheritHTTP {
+				override.HTTP = p.manual
+			}
+			if opts.ProxyOverride.InheritHTTPS {
+				override.HTTPS = p.manual
+			}
+		}
+		return override
 	}
 	if p == nil || p.manual == "" {
 		return nil

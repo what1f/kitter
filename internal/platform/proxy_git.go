@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"context"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -10,14 +12,17 @@ import (
 
 // GitProxyOverride carries per-scheme proxy values for git -c injection.
 // Empty HTTP/HTTPS values disable injection for that scheme; a non-nil value
-// also suppresses Kitter's global manual proxy fallback.
+// also suppresses Kitter's global manual proxy fallback unless InheritHTTP or
+// InheritHTTPS is set for a scheme the caller did not specify.
 type GitProxyOverride struct {
-	HTTP  string
-	HTTPS string
+	HTTP         string
+	HTTPS        string
+	InheritHTTP  bool
+	InheritHTTPS bool
 }
 
 // Git 优先使用按 URL/scheme 配置的代理。仅对本次命令覆盖仓库地址，不写入用户配置。
-func gitProxyArgs(argv []string, dir string, proxies *GitProxyOverride) []string {
+func gitProxyArgs(argv []string, dir string, proxies *GitProxyOverride, configuredKeys ...string) []string {
 	if len(argv) == 0 || proxies == nil {
 		return argv
 	}
@@ -43,6 +48,21 @@ func gitProxyArgs(argv []string, dir string, proxies *GitProxyOverride) []string
 	if httpProxy != "" && httpsProxy != "" && httpProxy == httpsProxy {
 		add("http.proxy", httpProxy)
 	}
+	// Git matches URL-specific settings ahead of http.proxy. Override the
+	// actual configured keys as well as the input URL, which may be rewritten
+	// by insteadOf or match a username-specific setting.
+	for _, key := range configuredKeys {
+		if strings.Contains(key, "=") {
+			continue
+		}
+		scheme := strings.ToLower(strings.TrimPrefix(key, "http."))
+		switch {
+		case strings.HasPrefix(scheme, "https://"):
+			add(key, httpsProxy)
+		case strings.HasPrefix(scheme, "http://"):
+			add(key, httpProxy)
+		}
+	}
 	addURL := func(raw string) {
 		key, scheme, ok := gitProxyConfigKey(raw)
 		if ok {
@@ -65,6 +85,20 @@ func gitProxyArgs(argv []string, dir string, proxies *GitProxyOverride) []string
 		return argv
 	}
 	return append(args, argv[1:]...)
+}
+
+// gitConfiguredProxyKeys reads just the existing URL-specific proxy keys
+// using Git's config parser so includes and username-qualified keys work.
+func gitConfiguredProxyKeys(ctx context.Context, executable, dir string, env []string) []string {
+	cmd := exec.CommandContext(ctx, executable, "config", "--includes", "--null", "--name-only", "--get-regexp", `^http\..*\.proxy$`)
+	cmd.Dir = dir
+	cmd.Env = env
+	configureCommand(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil // No matching config keys (or Git will report its own config error).
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 }
 
 func remoteGitProxy(remote gitRemoteConfig, httpProxy, httpsProxy string) string {

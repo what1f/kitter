@@ -270,6 +270,8 @@ func TestPluginGitProxyOverride(t *testing.T) {
 		{"explicit empty https keeps bridge for http", map[string]string{"HTTPS_PROXY": ""}, bridge, &platform.GitProxyOverride{HTTP: bridge}},
 		{"explicit empty http keeps bridge for https", map[string]string{"HTTP_PROXY": ""}, bridge, &platform.GitProxyOverride{HTTPS: bridge}},
 		{"explicit http keeps bridge for https", map[string]string{"HTTP_PROXY": "http://h:1"}, bridge, &platform.GitProxyOverride{HTTP: "http://h:1", HTTPS: bridge}},
+		{"HTTP only without bridge", map[string]string{"HTTP_PROXY": "http://h:1"}, "", &platform.GitProxyOverride{HTTP: "http://h:1", InheritHTTPS: true}},
+		{"HTTPS only without bridge", map[string]string{"HTTPS_PROXY": "http://s:2"}, "", &platform.GitProxyOverride{HTTPS: "http://s:2", InheritHTTP: true}},
 		{"different schemes", map[string]string{"HTTP_PROXY": "http://h:1", "HTTPS_PROXY": "http://s:2"}, bridge, &platform.GitProxyOverride{HTTP: "http://h:1", HTTPS: "http://s:2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -649,5 +651,46 @@ func runSetupGit(t *testing.T, dir string, args ...string) {
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestCapabilityGitProxyInheritsUnspecifiedScheme(t *testing.T) {
+	isolateTestProxyEnv(t)
+	t.Cleanup(func() { platform.SetNetworkProxy("off") })
+	dir := t.TempDir()
+	global := newTrackedTestServer(t, "global")
+	explicit := newTrackedTestServer(t, "explicit")
+	configured := newTrackedTestServer(t, "configured")
+	httpURL := "http://example.invalid/repo.git"
+	httpsURL := "https://example.invalid/repo.git"
+	config := "[http \"" + httpURL + "\"]\n proxy = " + configured.URL + "\n[http \"" + httpsURL + "\"]\n proxy = " + configured.URL + "\n"
+	file := filepath.Join(dir, "gitconfig")
+	if err := os.WriteFile(file, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", file)
+	platform.SetNetworkProxy(global.URL)
+	eng := newProxyTestEngine(t)
+	bridge := CapabilityBridge{PluginID: "proxy-test", StagingDir: dir, ReadRoots: []string{dir}, AllowIO: true}
+	for _, tc := range []struct {
+		input string
+		env   map[string]string
+	}{
+		{httpURL, map[string]string{"HTTPS_PROXY": explicit.URL}},
+		{httpsURL, map[string]string{"HTTP_PROXY": explicit.URL}},
+	} {
+		for _, action := range []string{"runGit", "runExec"} {
+			for _, srv := range []*trackedTestServer{global, explicit, configured} {
+				srv.hits.Store(0)
+			}
+			if action == "runGit" {
+				runProxyPluginAction(t, eng, bridge, action, []string{"ls-remote", tc.input}, dir, tc.env)
+			} else {
+				runProxyPluginAction(t, eng, bridge, action, map[string]any{"command": "git", "args": []string{"ls-remote", tc.input}, "cwd": dir, "env": tc.env})
+			}
+			if global.hits.Load() == 0 || configured.hits.Load() != 0 || explicit.hits.Load() != 0 {
+				t.Fatalf("%s %s: global=%d configured=%d explicit=%d", action, tc.input, global.hits.Load(), configured.hits.Load(), explicit.hits.Load())
+			}
+		}
 	}
 }

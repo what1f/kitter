@@ -190,7 +190,7 @@ func (p pluginProxy) gitOverride() *platform.GitProxyOverride {
 	if !okHTTP && !okHTTPS {
 		return nil
 	}
-	return &platform.GitProxyOverride{HTTP: httpVal, HTTPS: httpsVal}
+	return &platform.GitProxyOverride{HTTP: httpVal, HTTPS: httpsVal, InheritHTTP: !okHTTP, InheritHTTPS: !okHTTPS}
 }
 
 // overrides returns env entries that override Kitter's global proxy env.
