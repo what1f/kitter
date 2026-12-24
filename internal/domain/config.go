@@ -23,17 +23,18 @@ const DefaultThemeStyle = "standard"
 
 // AppConfig mirrors config.json for 100% compatibility with existing Kitter data dirs.
 type AppConfig struct {
-	Language                      Language          `json:"language"`
-	Theme                         ThemeMode         `json:"theme"`
-	ThemeStyle                    string            `json:"theme_style"`
-	DefaultInstallMode            InstallMode       `json:"default_install_mode,omitempty"`
-	LibraryDir                    string            `json:"library_dir"`
-	RecentProjects                []string          `json:"recent_projects"`
-	ProjectActivity               map[string]uint64 `json:"project_activity"`
-	CollapsedSkillGroups          []string          `json:"collapsed_skill_groups"`
-	CollapsedSkillGroupsInit      bool              `json:"collapsed_skill_groups_initialized"`
-	LibraryFallbackActive         string            `json:"-"`
-	LibraryFallbackStored         string            `json:"-"`
+	NetworkProxy             string            `json:"network_proxy,omitempty"`
+	Language                 Language          `json:"language"`
+	Theme                    ThemeMode         `json:"theme"`
+	ThemeStyle               string            `json:"theme_style"`
+	DefaultInstallMode       InstallMode       `json:"default_install_mode,omitempty"`
+	LibraryDir               string            `json:"library_dir"`
+	RecentProjects           []string          `json:"recent_projects"`
+	ProjectActivity          map[string]uint64 `json:"project_activity"`
+	CollapsedSkillGroups     []string          `json:"collapsed_skill_groups"`
+	CollapsedSkillGroupsInit bool              `json:"collapsed_skill_groups_initialized"`
+	LibraryFallbackActive    string            `json:"-"`
+	LibraryFallbackStored    string            `json:"-"`
 }
 
 // DefaultAppConfig returns a clean default configuration rooted at dataDir.

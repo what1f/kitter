@@ -53,11 +53,17 @@ type HTTPResponse struct {
 }
 
 var defaultHTTPTransport = &http.Transport{
-	Proxy:                 http.ProxyFromEnvironment,
+	Proxy:                 NetworkProxy,
 	MaxIdleConns:          32,
 	IdleConnTimeout:       60 * time.Second,
 	TLSHandshakeTimeout:   15 * time.Second,
 	ExpectContinueTimeout: 2 * time.Second,
+}
+
+func NewUpdateHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = NetworkProxy
+	return &http.Client{Transport: transport, Timeout: 20 * time.Second}
 }
 
 // DoHTTP performs a bounded HTTP request with timeout, response size cap, scheme validation,

@@ -68,6 +68,7 @@ func (s *Store) RefreshAll() error {
 		return err
 	}
 
+	platform.SetNetworkProxy(curCfg.NetworkProxy)
 	i18n.SetLanguage(curCfg.Language)
 	themes, _ := theme.List(dataDir)
 	resolved := theme.Resolve(dataDir, curCfg.ThemeStyle)

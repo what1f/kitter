@@ -152,19 +152,25 @@ func (h *capHandler) gitRun(r *moejs.Realm, args []moejs.Value) (moejs.Value, er
 	} else if h.bridge.StagingDir != "" {
 		cwd = h.bridge.StagingDir
 	}
-	extraEnv := []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never"}
+	var envMap map[string]string
 	if len(args) > 2 && !args[2].IsUndefined() && !args[2].IsNull() {
 		rawEnv, err := jsArgToJSON(r, args[2])
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		var envMap map[string]string
 		if err := json.Unmarshal(rawEnv, &envMap); err != nil {
 			return moejs.Undefined(), err
 		}
-		extraEnv = append(extraEnv, filterSafeGitEnv(envMap)...)
 	}
-	res, err := platform.RunCommandWithEnv(h.ctx, cwd, 0, extraEnv, "git", gitArgs...)
+	gitEnv, proxyOverride := buildGitEnv(envMap, h.bridge.ProxyURL)
+	extraEnv := append([]string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never"}, gitEnv...)
+	res, err := platform.RunCommandWithOptions(h.ctx, platform.CommandOptions{
+		Name:          "git",
+		Args:          gitArgs,
+		Dir:           cwd,
+		ExtraEnv:      extraEnv,
+		ProxyOverride: proxyOverride,
+	})
 	if err != nil {
 		var cmdErr *platform.CommandError
 		if errors.As(err, &cmdErr) && cmdErr.ExitCode >= 0 && h.ctx.Err() == nil {
@@ -314,19 +320,4 @@ func twoStringArgs(r *moejs.Realm, args []moejs.Value) (string, string, error) {
 		return "", "", err
 	}
 	return a.String(), b.String(), nil
-}
-
-func filterSafeGitEnv(env map[string]string) []string {
-	var out []string
-	for k, v := range env {
-		uk := strings.ToUpper(strings.TrimSpace(k))
-		if uk == "GIT_AUTHOR_NAME" || uk == "GIT_AUTHOR_EMAIL" ||
-			uk == "GIT_COMMITTER_NAME" || uk == "GIT_COMMITTER_EMAIL" ||
-			uk == "GIT_CONFIG_COUNT" || strings.HasPrefix(uk, "GIT_CONFIG_KEY_") ||
-			strings.HasPrefix(uk, "GIT_CONFIG_VALUE_") ||
-			uk == "HTTP_PROXY" || uk == "HTTPS_PROXY" || uk == "NO_PROXY" {
-			out = append(out, uk+"="+v)
-		}
-	}
-	return out
 }

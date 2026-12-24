@@ -196,6 +196,7 @@ func (s *Service) loadAllLocked(ctx context.Context, dataDir string, overrideReg
 	}
 	presetStore.WithHomeDir(s.homeDir)
 
+	platform.SetNetworkProxy(cfg.NetworkProxy)
 	s.dataDir = dataDir
 	s.cfg = cfg
 	s.agents = reg
@@ -358,6 +359,26 @@ func (s *Service) SetThemeStyle(styleID string) error {
 		return err
 	}
 	s.lib.Config = s.cfg
+	return nil
+}
+
+func (s *Service) SetNetworkProxy(value string) error {
+	if value != "" && value != "off" && !platform.ValidProxyURL(value) {
+		return domain.ErrInvalidArgument
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := config.LoadFrom(s.dataDir)
+	if err != nil {
+		return err
+	}
+	cfg.NetworkProxy = value
+	if err := config.SaveTo(s.dataDir, cfg); err != nil {
+		return err
+	}
+	s.cfg = cfg
+	s.lib.Config = cfg
+	platform.SetNetworkProxy(value)
 	return nil
 }
 
