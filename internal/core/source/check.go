@@ -240,6 +240,17 @@ func checkNonRemoteSkill(lib *library.Library, rec domain.SkillRecord) bool {
 	return currentHash != localHash
 }
 
+// HashLocalSkillWithTriggerOriginal hashes a library skill's original content
+// (restoring any active trigger override files) while excluding .git directories.
+func HashLocalSkillWithTriggerOriginal(lib *library.Library, storageName string) (string, error) {
+	return hashLocalSkillWithTriggerOriginal(lib, storageName)
+}
+
+// HashDirExcludingGit hashes a directory's contents while excluding .git directories.
+func HashDirExcludingGit(root string) (string, error) {
+	return hashDirExcludingGit(root)
+}
+
 func hashLocalSkillWithTriggerOriginal(lib *library.Library, storageName string) (string, error) {
 	root, err := lib.SkillPathByStorage(storageName)
 	if err != nil {
@@ -257,6 +268,9 @@ func hashDirExcludingGit(root string) (string, error) {
 }
 
 func hashDirWithOverrides(root string, orig *domain.TriggerSource, rules []domain.AgentTriggerRule) (string, error) {
+	if resolved, err := platform.ResolvePath(root); err == nil {
+		root = resolved
+	}
 	type fileItem struct {
 		rel  string
 		data []byte

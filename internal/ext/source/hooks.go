@@ -294,6 +294,9 @@ func buildUpdateReadRoots(pluginID, home string, origin domain.SkillOrigin, extr
 
 func expandLocalCandidate(raw, home string) string {
 	s := strings.TrimSpace(raw)
+	if base, _, ok := strings.Cut(s, "#"); ok {
+		s = strings.TrimSpace(base)
+	}
 	if s == "" || strings.Contains(s, "://") {
 		return ""
 	}

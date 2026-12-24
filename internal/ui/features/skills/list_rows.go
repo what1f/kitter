@@ -438,6 +438,13 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 				},
 			},
 		}
+		if domain.CanBindGitRepo(it.Record) {
+			items = append(items, kit.ContextMenuItem{
+				Label:   i18n.T("skills.bind_git_repo"),
+				Icon:    ds.IconGitBranch,
+				OnClick: func() { state.openBindGit(storage, name) },
+			})
+		}
 		if !builtin {
 			items = append(items,
 				kit.ContextMenuItem{

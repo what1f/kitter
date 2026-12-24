@@ -34,6 +34,7 @@ func Page(store *app.Store) ui.Element {
 			})
 
 			addSkillDialog(store, state)
+			bindGitDialog(store, state)
 			installSkillDialog(store, state)
 			copyConflictDialog(store, state)
 			organizeDialogs(store, state)

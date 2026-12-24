@@ -235,6 +235,21 @@ func (r SkillRecord) IdentityKey() string {
 	return r.Origin.IdentityKey(r.Name)
 }
 
+// CanBindGitRepo reports whether a skill's current source may be bound to an
+// upstream Git repository without losing its local installation state.
+func CanBindGitRepo(rec SkillRecord) bool {
+	switch rec.Origin.Type {
+	case OriginLocal, OriginUnknown:
+		return true
+	case OriginPlugin:
+		switch rec.Origin.SourceID {
+		case "local", "existing", "archive":
+			return true
+		}
+	}
+	return false
+}
+
 // SkillGroup represents a user-defined skill group.
 type SkillGroup struct {
 	ID        string `json:"id"`
