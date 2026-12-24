@@ -293,8 +293,25 @@ func (s *Service) replacePluginSkillLocked(ctx context.Context, storageName stri
 	}
 	latestRec.Origin.Revision = firstNonEmptyStr(matched.Revision, res.Revision, latestRec.Origin.Revision)
 	latestRec.Origin.WebURL = firstNonEmptyStr(res.WebURL, latestRec.Origin.WebURL)
+	if latestRec.Origin.Locator == "" {
+		latestRec.Origin.Locator = firstNonEmptyStr(matched.Locator, res.Locator)
+	}
 	if len(matched.Meta) > 0 {
-		latestRec.Origin.Meta = maps.Clone(matched.Meta)
+		nextMeta := maps.Clone(matched.Meta)
+		if oldRemote := latestRec.Origin.Meta["remote_skill_name"]; oldRemote != "" {
+			nextMeta["remote_skill_name"] = oldRemote
+		}
+		if nextMeta["repo_url"] == "" {
+			if repo := firstNonEmptyStr(latestRec.Origin.Meta["repo_url"], latestRec.Origin.Locator); repo != "" {
+				nextMeta["repo_url"] = repo
+			}
+		}
+		if nextMeta["ref"] == "" {
+			if ref := latestRec.Origin.Meta["ref"]; ref != "" {
+				nextMeta["ref"] = ref
+			}
+		}
+		latestRec.Origin.Meta = nextMeta
 	}
 	latestRec.Description = firstNonEmptyStr(matched.Description, latestRec.Description)
 	latestRec.UpdateAvailable = false
@@ -348,7 +365,7 @@ func relinkCandidatePaths(paths []string, refs map[string]domain.SkillReference,
 
 func buildSourceReadRoots(sourceID, homeDir, input string) []string {
 	var roots []string
-	if s := strings.TrimSpace(input); s != "" && !strings.Contains(s, "://") {
+	if s := strings.TrimSpace(stripGitInputFragment(input)); s != "" && !strings.Contains(s, "://") {
 		if s == "~" && homeDir != "" {
 			s = homeDir
 		} else if strings.HasPrefix(s, "~/") && homeDir != "" {
@@ -366,6 +383,11 @@ func buildSourceReadRoots(sourceID, homeDir, input string) []string {
 	return roots
 }
 
+func stripGitInputFragment(input string) string {
+	base, _, _ := strings.Cut(strings.TrimSpace(input), "#")
+	return strings.TrimSpace(base)
+}
+
 func resolveCandidateDir(stagingDir, dir string) string {
 	d := strings.TrimSpace(dir)
 	if d == "" {
@@ -378,14 +400,21 @@ func resolveCandidateDir(stagingDir, dir string) string {
 }
 
 func pluginRefetchInput(origin domain.SkillOrigin) string {
-	if origin.SourceID == "git" && origin.Meta["ref"] != "" {
-		repo := strings.TrimSuffix(firstNonEmptyStr(origin.Meta["repo_url"], origin.Locator), ".git")
-		if strings.HasPrefix(repo, "https://github.com/") || strings.HasPrefix(repo, "http://github.com/") {
-			base := repo + "/tree/" + origin.Meta["ref"]
-			if sub := strings.Trim(origin.Meta["subpath"], "/"); sub != "" {
-				return base + "/" + sub
+	if origin.SourceID == "git" {
+		repo := firstNonEmptyStr(origin.Meta["repo_url"], origin.Locator)
+		if repo != "" {
+			ref := strings.TrimSpace(origin.Meta["ref"])
+			sub := strings.Trim(strings.TrimSpace(origin.Meta["subpath"]), "/")
+			if ref != "" && isGitHubHTTPRepo(repo) && !strings.Contains(ref, "/") {
+				base := strings.TrimSuffix(strings.TrimRight(repo, "/"), ".git") + "/tree/" + ref
+				if sub != "" {
+					return base + "/" + sub
+				}
+				return base
 			}
-			return base
+			if ref != "" || sub != "" {
+				return encodeGitFragmentInput(repo, ref, sub, "")
+			}
 		}
 	}
 	return firstNonEmptyStr(origin.Locator, origin.Meta["source_root"], origin.Meta["source_dir"])
@@ -393,9 +422,17 @@ func pluginRefetchInput(origin domain.SkillOrigin) string {
 
 func matchRefetchedCandidate(candidates []domain.SourceCandidate, rec domain.SkillRecord) (domain.SourceCandidate, bool) {
 	wantSub, wantSrc := strings.Trim(rec.Origin.Meta["subpath"], "/"), rec.Origin.Meta["source_dir"]
+	wantRemote := strings.TrimSpace(rec.Origin.Meta["remote_skill_name"])
 	for _, c := range candidates {
 		if (wantSub != "" && strings.Trim(c.Subpath, "/") == wantSub) || (wantSrc != "" && c.Meta["source_dir"] == wantSrc) {
 			return c, true
+		}
+	}
+	if wantRemote != "" {
+		for _, c := range candidates {
+			if c.Name == wantRemote || strings.EqualFold(c.Name, wantRemote) {
+				return c, true
+			}
 		}
 	}
 	for _, c := range candidates {

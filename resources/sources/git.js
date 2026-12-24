@@ -32,8 +32,91 @@ function parseWellKnown(raw) {
   return null;
 }
 
-function parseInput(raw) {
-  const s = raw.trim();
+function parseFragmentParams(frag) {
+  const out = { ref: "", subpath: "", skillFilter: "" };
+  if (!frag) return out;
+  if (frag.includes("=")) {
+    for (const pair of frag.split("&")) {
+      if (!pair) continue;
+      const eq = pair.indexOf("=");
+      const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
+      const rawVal = eq >= 0 ? pair.slice(eq + 1) : "";
+      let key = rawKey;
+      let val = rawVal;
+      try {
+        key = decodeURIComponent(rawKey);
+      } catch (_) {}
+      try {
+        val = decodeURIComponent(rawVal);
+      } catch (_) {}
+      key = key.trim().toLowerCase();
+      if (key === "ref" || key === "branch") {
+        out.ref = val.trim();
+      } else if (key === "subpath" || key === "subdir" || key === "path") {
+        out.subpath = val.trim().replace(/^\/+|\/+$/g, "");
+      } else if (key === "skill" || key === "skill_name" || key === "remote_skill_name") {
+        out.skillFilter = val.trim();
+      }
+    }
+    return out;
+  }
+  const atIdx = frag.indexOf("@");
+  if (atIdx >= 0) {
+    out.ref = frag.slice(0, atIdx).trim();
+    out.skillFilter = frag.slice(atIdx + 1).trim();
+  } else {
+    out.ref = frag.trim();
+  }
+  return out;
+}
+
+function splitInputFragment(raw) {
+  const idx = raw.indexOf("#");
+  if (idx < 0) {
+    return { base: raw, frag: { ref: "", subpath: "", skillFilter: "" } };
+  }
+  return { base: raw.slice(0, idx), frag: parseFragmentParams(raw.slice(idx + 1)) };
+}
+
+function isLocalGitPath(s) {
+  return s === "~" || /^(?:\/|\.\/|\.\.\/|~\/|[A-Za-z]:[\\/])/.test(s);
+}
+
+function isSafeSubpath(p) {
+  if (!p) return true;
+  if (p.includes("\0") || p.includes("\\") || p.startsWith("/") || /^[A-Za-z]:/.test(p)) {
+    return false;
+  }
+  const parts = p.split("/");
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseInput(raw, opts) {
+  const allowLocalPath = Boolean(opts && opts.allowLocalPath);
+  const cleaned = String(raw || "").trim();
+  const { base, frag } = splitInputFragment(cleaned);
+  const s = base.trim();
+  if (!s || s.startsWith("-")) return null;
+  if (frag.ref && frag.ref.startsWith("-")) return null;
+  if (frag.subpath && !isSafeSubpath(frag.subpath)) return null;
+  const parsed = parseInputBase(s, allowLocalPath);
+  if (!parsed) return null;
+  if (parsed.kind === "git") {
+    if (frag.ref) parsed.ref = frag.ref;
+    if (frag.subpath) parsed.subpath = frag.subpath;
+    if (frag.skillFilter) parsed.skillFilter = frag.skillFilter;
+    if (parsed.ref && parsed.ref.startsWith("-")) return null;
+    if (parsed.subpath && !isSafeSubpath(parsed.subpath)) return null;
+  }
+  return parsed;
+}
+
+function parseInputBase(s, allowLocalPath) {
   const wk = parseWellKnown(s);
   if (wk) {
     return { kind: "wellknown", ...wk };
@@ -85,9 +168,13 @@ function parseInput(raw) {
     };
   }
 
-  if (/^(https?:\/\/|ssh:\/\/|git:\/\/|file:\/\/|git@)/i.test(s) || s.endsWith(".git")) {
+  if (
+    /^(https?:\/\/|ssh:\/\/|git:\/\/|file:\/\/|git@)/i.test(s) ||
+    s.endsWith(".git") ||
+    (allowLocalPath && isLocalGitPath(s))
+  ) {
     const clean = s.replace(/\/+$/, "");
-    const name = clean.split(/[/:]/).pop().replace(/\.git$/, "") || "repository";
+    const name = clean.split(/[/\\:]/).pop().replace(/\.git$/, "") || "repository";
     let webUrl = "";
     if (/^https?:\/\//i.test(clean)) {
       webUrl = clean.replace(/\.git$/, "");
@@ -225,11 +312,11 @@ export default defineSource({
   supportsUpdate: true,
 
   match(input) {
-    return parseInput(String(input || "")) !== null;
+    return parseInput(String(input || ""), { allowLocalPath: false }) !== null;
   },
 
   fetch(ctx, input) {
-    const parsed = parseInput(String(input || ""));
+    const parsed = parseInput(String(input || ""), { allowLocalPath: true });
     if (!parsed) {
       throw new Error(`Unsupported Git or skills.sh address: ${input}`);
     }
@@ -237,12 +324,28 @@ export default defineSource({
       return fetchWellKnown(ctx, parsed);
     }
 
+    if (parsed.repoUrl === "~" || parsed.repoUrl.startsWith("~/")) {
+      const home = String(ctx.home || "").replace(/\/+$/, "");
+      if (home) {
+        parsed.repoUrl = parsed.repoUrl === "~" ? home : home + parsed.repoUrl.slice(1);
+      }
+    }
+    if (!parsed.repoUrl || parsed.repoUrl.startsWith("-")) {
+      throw new Error(`Invalid Git repository address: ${parsed.repoUrl}`);
+    }
+    if (parsed.ref && parsed.ref.startsWith("-")) {
+      throw new Error(`Invalid Git ref: ${parsed.ref}`);
+    }
+    if (parsed.subpath && !isSafeSubpath(parsed.subpath)) {
+      throw new Error(`Invalid subpath: ${parsed.subpath}`);
+    }
+
     const repoDir = ctx.path.join(ctx.stagingDir, "repo");
     const cloneArgs = ["clone", "--depth", "1"];
     if (parsed.ref) {
       cloneArgs.push("--branch", parsed.ref);
     }
-    cloneArgs.push(parsed.repoUrl, repoDir);
+    cloneArgs.push("--", parsed.repoUrl, repoDir);
     const cloneRes = ctx.git.run(cloneArgs, ctx.stagingDir);
     if (!cloneRes.ok) {
       throw new Error(`git clone failed: ${(cloneRes.stderr || cloneRes.stdout).trim()}`);
@@ -311,17 +414,56 @@ export default defineSource({
       return { status: "update_available", latestRevision: rev };
     }
 
-    const repoUrl = meta.repo_url || skill.locator || skill.repository || "";
+    const repoUrl = String(meta.repo_url || skill.locator || skill.repository || "").trim();
     if (!repoUrl) {
       return { status: "unsupported" };
     }
-    const ref = meta.ref ? `refs/heads/${meta.ref}` : "HEAD";
-    const ls = ctx.git.run(["ls-remote", repoUrl, ref], ctx.stagingDir);
+    if (repoUrl.startsWith("-")) {
+      return { status: "error", error: "invalid repository address" };
+    }
+    const rawRef = String(meta.ref || "").trim();
+    if (rawRef.startsWith("-")) {
+      return { status: "error", error: "invalid git ref" };
+    }
+    const subpath = String(meta.subpath || skill.subdir || "").trim().replace(/^\/+|\/+$/g, "");
+    if (subpath && !isSafeSubpath(subpath)) {
+      return { status: "error", error: "invalid subpath" };
+    }
+
+    const lsArgs = ["ls-remote", "--", repoUrl];
+    if (!rawRef) {
+      lsArgs.push("HEAD");
+    } else if (rawRef.startsWith("refs/")) {
+      lsArgs.push(rawRef);
+      if (rawRef.startsWith("refs/tags/") && !rawRef.endsWith("^{}")) {
+        lsArgs.push(`${rawRef}^{}`);
+      }
+    } else {
+      lsArgs.push(`refs/heads/${rawRef}`, `refs/tags/${rawRef}`, `refs/tags/${rawRef}^{}`);
+    }
+    const ls = ctx.git.run(lsArgs, ctx.stagingDir);
     if (!ls.ok) {
       return { status: "error", error: (ls.stderr || "git ls-remote failed").trim() };
     }
-    const firstLine = ls.stdout.trim().split(/\r?\n/)[0] || "";
-    const remoteCommit = firstLine.split(/\s+/)[0] || "";
+    const byRef = {};
+    for (const line of ls.stdout.trim().split(/\r?\n/)) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length >= 2 && parts[0]) {
+        byRef[parts[1]] = parts[0];
+      }
+    }
+    let remoteCommit = "";
+    if (!rawRef) {
+      remoteCommit = byRef["HEAD"] || Object.values(byRef)[0] || "";
+    } else if (rawRef.startsWith("refs/")) {
+      remoteCommit = byRef[`${rawRef}^{}`] || byRef[rawRef] || "";
+    } else {
+      remoteCommit =
+        byRef[`refs/heads/${rawRef}`] ||
+        byRef[`refs/tags/${rawRef}^{}`] ||
+        byRef[`refs/tags/${rawRef}`] ||
+        "";
+    }
     if (!remoteCommit) {
       return { status: "error", error: "remote ref not found" };
     }
@@ -331,12 +473,11 @@ export default defineSource({
       return { status: "up_to_date", latestRevision: skill.revision || remoteCommit };
     }
 
-    const subpath = meta.subpath || skill.subdir || "";
     if (subpath) {
       const checkDir = ctx.path.join(ctx.stagingDir, "tree-check");
       const cloneArgs = ["clone", "--depth", "1", "--filter=blob:none", "--no-checkout"];
-      if (meta.ref) cloneArgs.push("--branch", meta.ref);
-      cloneArgs.push(repoUrl, checkDir);
+      if (rawRef) cloneArgs.push("--branch", rawRef);
+      cloneArgs.push("--", repoUrl, checkDir);
       const cloneRes = ctx.git.run(cloneArgs, ctx.stagingDir);
       if (cloneRes.ok) {
         const latestOID = getTreeOID(ctx, checkDir, subpath, remoteCommit);

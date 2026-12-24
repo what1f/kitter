@@ -194,6 +194,31 @@ func skillOriginSummary(o domain.SkillOrigin) string {
 			return o.Path
 		}
 		return o.SourceRoot
+	case domain.OriginPlugin:
+		if o.SourceID == "git" {
+			repo := o.Meta["repo_url"]
+			if repo == "" {
+				repo = o.Locator
+			}
+			summary := "git:" + repo
+			if ref := strings.TrimSpace(o.Meta["ref"]); ref != "" {
+				summary += "@" + ref
+			}
+			if sub := strings.Trim(o.Meta["subpath"], "/"); sub != "" {
+				return fmt.Sprintf("%s (%s)", summary, sub)
+			}
+			return summary
+		}
+		if o.Locator != "" {
+			if o.SourceID != "" {
+				return "plugin:" + o.SourceID + ":" + o.Locator
+			}
+			return "plugin:" + o.Locator
+		}
+		if o.SourceID != "" {
+			return "plugin:" + o.SourceID
+		}
+		return "plugin"
 	default:
 		return "unknown"
 	}

@@ -163,6 +163,8 @@ func dispatch(app *appCtx, cmd string, args []string) error {
 		return app.cmdRead(args)
 	case "add":
 		return app.cmdAdd(args)
+	case "bind":
+		return app.cmdBind(args)
 	case "remove", "rm":
 		return app.cmdRemove(args)
 	case "rename":
@@ -243,6 +245,7 @@ Skill Repository:
   files <skill>          List files in a skill
   read <skill> <path>    Read one file from a skill
   add                    Add skills via Source plugins (git, local, archive, claude, existing)
+  bind <skill> <repo>    Bind a local skill to a Git repository [--ref] [--subpath] [--skill]
   remove <skill>...      Remove skills from Kitter and managed installations
   rename <skill> <name>  Rename a skill in the library
   describe <skill> ...   Set or reset a skill's display description

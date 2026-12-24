@@ -57,6 +57,7 @@ type SkillDetail struct {
 	Markdown          string
 	Tags              []domain.Tag
 	CanUpdate         bool
+	CanBindGit        bool
 	IsLinked          bool
 }
 
@@ -392,6 +393,7 @@ func (s *SkillsStore) buildDetail(ctx context.Context, summaries []domain.SkillS
 		Markdown:          md,
 		Tags:              tagStore.Skills.AssignedTags(storage),
 		CanUpdate:         source.CanUpdate(lib, found.Record),
+		CanBindGit:        domain.CanBindGitRepo(found.Record),
 		IsLinked:          lib.IsLinkedSource(storage),
 	}
 }

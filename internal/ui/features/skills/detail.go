@@ -160,6 +160,11 @@ func renderSkillDetailHeader(
 							runSkillUpdate(store, state, storage)
 						}, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM))
 					}
+					if d.CanBindGit {
+						kit.GhostButton(i18n.T("skills.bind_git_repo"), func() {
+							state.openBindGit(storage, name)
+						}, kit.WithIcon(ds.IconGitBranch), kit.WithSize(kit.SizeSM))
+					}
 					if !builtin {
 						kit.DangerIconButton(ds.IconTrash, i18n.T("skills.delete_skill"), func() {
 							state.openDeleteSkill(storage, name)

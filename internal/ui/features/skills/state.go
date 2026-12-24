@@ -14,6 +14,10 @@ type pageState struct {
 
 	addOpen *ui.Signal[bool]
 
+	bindGitOpen    *ui.Signal[bool]
+	bindGitStorage *ui.Signal[string]
+	bindGitName    *ui.Signal[string]
+
 	installOpen      *ui.Signal[bool]
 	installStorage   *ui.Signal[string]
 	installStorages  *ui.Signal[[]string]
@@ -38,9 +42,9 @@ type pageState struct {
 	deleteTagName *ui.Signal[string]
 	deleteTagMsg  *ui.Signal[string]
 
-	renameSkillOpen    *ui.Signal[bool]
-	renameSkillStorage *ui.Signal[string]
-	renameSkillName    *ui.Signal[string]
+	renameSkillOpen     *ui.Signal[bool]
+	renameSkillStorage  *ui.Signal[string]
+	renameSkillName     *ui.Signal[string]
 	deleteSkillOpen     *ui.Signal[bool]
 	deleteSkillStorage  *ui.Signal[string]
 	deleteSkillName     *ui.Signal[string]
@@ -70,6 +74,9 @@ func newPageState() *pageState {
 		splitWidth:            ui.NewSignal[float32](280),
 		filterOpen:            ui.NewSignal(false),
 		addOpen:               ui.NewSignal(false),
+		bindGitOpen:           ui.NewSignal(false),
+		bindGitStorage:        ui.NewSignal(""),
+		bindGitName:           ui.NewSignal(""),
 		installOpen:           ui.NewSignal(false),
 		installStorage:        ui.NewSignal(""),
 		installStorages:       ui.NewSignalFunc[[]string](nil, nil),
@@ -112,6 +119,15 @@ func newPageState() *pageState {
 		copyConflictSkill:     ui.NewSignal(""),
 		copyConflictPaths:     ui.NewSignalFunc[[]string](nil, nil),
 	}
+}
+
+func (st *pageState) openBindGit(storage, name string) {
+	if storage == "" {
+		return
+	}
+	st.bindGitStorage.Set(storage)
+	st.bindGitName.Set(name)
+	st.bindGitOpen.Set(true)
 }
 
 func (st *pageState) openInstall(storage, name string) {
