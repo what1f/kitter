@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/what1f/kitter/internal/core/config"
 	"github.com/what1f/kitter/internal/core/library"
@@ -116,6 +117,12 @@ func (s *Store) SetLanguage(lang domain.Language) error {
 	s.mu.Unlock()
 
 	i18n.SetLanguage(lang)
+	s.mu.RLock()
+	syncFn := s.localeSync
+	s.mu.RUnlock()
+	if syncFn != nil {
+		syncFn(lang)
+	}
 	s.Post(func() {
 		s.Language.Set(lang)
 		s.LocaleVersion.Update(func(v int) int { return v + 1 })
@@ -293,16 +300,29 @@ func (s *Store) reloadForDataDir(ctx context.Context, newDataDir string) error {
 	return s.RefreshAll()
 }
 
-func openDirOS(dir string) error {
-	var cmd string
+func openDirOS(target string) error {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	isURL := strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "mailto:")
+	if !isURL {
+		trimmed = filepath.Clean(trimmed)
+	}
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = "open"
+		_, err := platform.RunCommand(context.Background(), "", 0, "open", trimmed)
+		return err
 	case "windows":
-		cmd = "explorer"
+		if isURL {
+			_, err := platform.RunCommand(context.Background(), "", 0, "rundll32", "url.dll,FileProtocolHandler", trimmed)
+			return err
+		}
+		_, err := platform.RunCommand(context.Background(), "", 0, "explorer", trimmed)
+		return err
 	default:
-		cmd = "xdg-open"
+		_, err := platform.RunCommand(context.Background(), "", 0, "xdg-open", trimmed)
+		return err
 	}
-	_, err := platform.RunCommand(context.Background(), "", 0, cmd, dir)
-	return err
 }

@@ -28,7 +28,7 @@ func openAddAgentDialog(st *settingsState) {
 
 func renderAddAgentDialog(ctx context.Context, store *app.Store, st *settingsState) {
 	kit.DialogSized(st.addOpen, 520, i18n.T("agent_manage.add"), func() {
-		kit.SegmentedFill(st.addSourceTab, "GitHub", "Local")
+		kit.SegmentedFill(st.addSourceTab, i18n.T("agent_manage.github"), i18n.T("agent_manage.local"))
 
 		ui.DynamicOn(st.addSourceTab.Get, func(tab int) {
 			if tab == 0 {
@@ -37,9 +37,22 @@ func renderAddAgentDialog(ctx context.Context, store *app.Store, st *settingsSta
 					kit.WithOnSubmit(func() { triggerFetchAgents(ctx, store, st) }),
 				)
 			} else {
-				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
-					kit.Button(i18n.T("common.choose"), func() {
+				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).OnFileDrop(func(files []string) {
+					if len(files) > 0 && strings.TrimSpace(files[0]) != "" {
+						st.addInput.Set(files[0])
+						triggerFetchAgents(ctx, store, st)
+					}
+				}).Children(func() {
+					kit.Button(i18n.T("agent_manage.choose_file"), func() {
 						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: i18n.T("agent_manage.add")})
+						if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+							return
+						}
+						st.addInput.Set(paths[0])
+						triggerFetchAgents(ctx, store, st)
+					}, kit.WithIcon(ds.IconFile))
+					kit.Button(i18n.T("common.local_folder"), func() {
+						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: i18n.T("agent_manage.add"), Directory: true})
 						if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
 							return
 						}
@@ -122,7 +135,7 @@ func renderCandidateRow(st *settingsState, c app.AgentCandidate, isLast bool) {
 			kit.AgentAvatar(c.Icon, c.Name, 24)
 			kit.Text(c.Name).Style(s.Grow(1), s.SingleLine(true))
 			if c.Status == "alreadyAdded" {
-				kit.Pill("Installed")
+				kit.Pill(i18n.T("agent_manage.already_added"))
 			}
 		})
 		if !isLast {

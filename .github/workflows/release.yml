@@ -2,43 +2,108 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
 
 permissions:
   contents: write
 
+concurrency:
+  group: >-
+    ${{ (github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'release: v')) && 'kitter-release' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
+  draft-release:
+    name: Create draft GitHub Release
+    # Only explicit release commits on main, or a manually pushed version tag.
+    if: >-
+      github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'release: v')
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release and ensure tag exists
+        id: prepare
+        shell: bash
+        run: |
+          version="$(jq -er '.version | strings | select(length > 0)' mygo.json)"
+          tag="v${version}"
+          if [ "$GITHUB_REF_TYPE" = "branch" ]; then
+            test "$GITHUB_REF_NAME" = main
+            test "$(git log -1 --format=%s)" = "release: $tag"
+          else
+            test "$GITHUB_REF_TYPE" = tag
+            test "$GITHUB_REF_NAME" = "$tag"
+          fi
+          git check-ref-format "refs/tags/$tag"
+
+          awk -v tag="$tag" '
+            /^## / { if (found) exit; found = ($2 == tag); next }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
+
+          # Reuse a tag only if it already points at this exact commit (safe retry).
+          if git ls-remote --exit-code --refs origin "refs/tags/$tag" > /dev/null; then
+            git fetch --no-tags origin "refs/tags/$tag"
+            if [ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$(git rev-parse HEAD)" ]; then
+              echo "::error::Tag $tag already points to a different commit"
+              exit 1
+            fi
+          else
+            result=$?
+            test "$result" -eq 2
+            test "$GITHUB_REF_TYPE" = branch
+            git push origin "HEAD:refs/tags/$tag"
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.prepare.outputs.tag }}
+        shell: bash
+        run: |
+          if is_draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$is_draft" != true ]; then
+              echo "::error::Release $RELEASE_TAG is already published"
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --verify-tag \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --title "Kitter $RELEASE_TAG"
+          fi
+
   macos:
-    name: macOS ${{ matrix.arch }}
+    name: macOS ${{ matrix.goarch }}
+    needs: draft-release
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: arm64
+          - goarch: arm64
+            cli_arch: arm64
             os: macos-latest
-          - arch: x86_64
+          - goarch: amd64
+            cli_arch: x86_64
             os: macos-15-intel
     runs-on: ${{ matrix.os }}
-    env:
-      KITTER_ARCH: ${{ matrix.arch }}
 
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: astral-sh/setup-uv@v6
-      - name: Install just
-        run: brew install just
-      - name: Verify tag matches mygo.json version
-        shell: bash
-        run: |
-          app_version="$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' mygo.json | head -n 1)"
-          test "$GITHUB_REF_NAME" = "v${app_version}"
-      - name: Verify runner architecture
-        run: test "$(uname -m)" = "$KITTER_ARCH"
-      - name: Import signing certificate and notary key
+      - name: Import signing certificate and notary credentials
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -49,6 +114,7 @@ jobs:
         run: |
           if [ -z "$MACOS_CERTIFICATE_P12" ]; then
             echo "::warning::No signing certificate configured; building with ad-hoc signing"
+            echo "MYGO_SIGN_FLAGS=-sign - -skip-notarize" >> "$GITHUB_ENV"
             exit 0
           fi
           keychain="$RUNNER_TEMP/signing.keychain-db"
@@ -62,44 +128,75 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/certificate.p12"
+
           identity="$(security find-identity -v -p codesigning "$keychain" \
             | sed -nE 's/.*"(Developer ID Application: [^"]+)".*/\1/p' | head -n 1)"
           test -n "$identity"
           echo "KITTER_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
           key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
           printf '%s' "$APPLE_API_KEY_P8" > "$key_path"
-          {
-            echo "APPLE_API_KEY_PATH=$key_path"
-            echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
-            echo "APPLE_API_ISSUER_ID=$APPLE_API_ISSUER_ID"
-          } >> "$GITHUB_ENV"
-      - name: Build and verify desktop package
-        run: just release
-      - name: Verify binary architectures
-        run: |
-          lipo dist/Kitter.app/Contents/MacOS/Kitter -verify_arch "$KITTER_ARCH"
-          lipo dist/kitter -verify_arch "$KITTER_ARCH"
-          dist/kitter --help
-      - name: Package standalone CLI
+          xcrun notarytool store-credentials notary \
+            --keychain "$keychain" \
+            --key "$key_path" \
+            --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER_ID"
+
+          KITTER_SIGN_IDENTITY="$identity" NOTARY_KEYCHAIN="$keychain" python3 -c '
+          import json, os
+          with open("mygo.json") as f:
+              cfg = json.load(f)
+          cfg.setdefault("macos", {})["signingIdentity"] = os.environ["KITTER_SIGN_IDENTITY"]
+          cfg["macos"]["notarize"] = {
+              "keychainProfile": "notary",
+              "keychain": os.environ["NOTARY_KEYCHAIN"],
+          }
+          with open("mygo.json", "w") as f:
+              json.dump(cfg, f, indent=2)
+          '
+      - name: Build and upload desktop app with MyGo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
-          package_dir="dist/kitter-cli-macos-${KITTER_ARCH}"
-          archive="dist/Kitter-${app_version}-cli-macos-${KITTER_ARCH}.tar.gz"
+          app_version="${RELEASE_TAG#v}"
+          go tool mygo build \
+            -platform "darwin/${{ matrix.goarch }}" \
+            -version "$app_version" \
+            ${MYGO_SIGN_FLAGS:-} \
+            -upload
+      - name: Build, sign, and upload standalone CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          app_version="${RELEASE_TAG#v}"
+          mkdir -p dist
+          go build -ldflags "-s -w -X main.Version=${app_version}" -o dist/kitter ./cmd/kitter
+          if [ -n "${KITTER_SIGN_IDENTITY:-}" ]; then
+            codesign --force --options runtime --timestamp --sign "$KITTER_SIGN_IDENTITY" dist/kitter
+          fi
+          package_dir="dist/kitter-cli-macos-${{ matrix.cli_arch }}"
+          archive="dist/Kitter-${app_version}-cli-macos-${{ matrix.cli_arch }}.tar.gz"
           mkdir -p "$package_dir"
           cp dist/kitter LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
           tar -czf "$archive" -C "$package_dir" .
-          tar -tzf "$archive"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-macos-${{ matrix.arch }}
-          path: |
-            dist/Kitter-*-macos-${{ matrix.arch }}.dmg
-            dist/Kitter-*-cli-macos-${{ matrix.arch }}.tar.gz
-          if-no-files-found: error
+          gh release upload "$RELEASE_TAG" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
 
-  linux-x86-64:
-    name: Linux x86_64
+  windows:
+    name: Windows ${{ matrix.goarch }}
+    needs: draft-release
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goarch: amd64
+            cli_arch: x86_64
+          - goarch: arm64
+            cli_arch: arm64
     runs-on: ubuntu-latest
 
     steps:
@@ -107,126 +204,86 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Verify tag matches mygo.json version
+      - name: Install NSIS for Windows installer
+        run: sudo apt-get update && sudo apt-get install -y nsis zip
+      - name: Build and upload desktop app with MyGo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         shell: bash
         run: |
-          app_version="$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' mygo.json | head -n 1)"
-          test "$GITHUB_REF_NAME" = "v${app_version}"
-      - name: Build desktop app and standalone CLI
+          app_version="${RELEASE_TAG#v}"
+          go tool mygo build \
+            -platform "windows/${{ matrix.goarch }}" \
+            -version "$app_version" \
+            -upload
+      - name: Build and upload standalone CLI (x86_64)
+        if: matrix.goarch == 'amd64'
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
           mkdir -p dist
-          go build -ldflags "-s -w -X main.appVersion=${app_version}" -o dist/kitter-desktop ./cmd/kitter-desktop
-          go build -ldflags "-s -w -X main.Version=${app_version}" -o dist/kitter ./cmd/kitter
-      - name: Package desktop app
-        shell: bash
-        run: |
-          app_version="${GITHUB_REF_NAME#v}"
-          package_dir="dist/kitter-desktop-linux-x86_64/Kitter"
-          archive="dist/Kitter-${app_version}-desktop-linux-x86_64.tar.gz"
+          GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -X main.Version=${app_version}" -o dist/kitter.exe ./cmd/kitter
+          package_dir="dist/kitter-cli-windows-${{ matrix.cli_arch }}"
+          archive="dist/Kitter-${app_version}-cli-windows-${{ matrix.cli_arch }}.zip"
           mkdir -p "$package_dir"
-          cp dist/kitter-desktop "$package_dir/Kitter"
-          cp assets/app-icon.png "$package_dir/Kitter.png"
-          cp README.md README.zh-CN.md LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
-          chmod +x "$package_dir/Kitter"
-          tar -czf "$archive" -C "$(dirname "$package_dir")" Kitter
-          tar -tzf "$archive"
-      - name: Package standalone CLI
+          cp dist/kitter.exe LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
+          (cd "$package_dir" && zip -r "../$(basename "$archive")" .)
+          gh release upload "$RELEASE_TAG" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
+
+  linux-x86-64:
+    name: Linux x86_64
+    needs: draft-release
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build and upload desktop app with MyGo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         shell: bash
         run: |
-          app_version="${GITHUB_REF_NAME#v}"
+          app_version="${RELEASE_TAG#v}"
+          go tool mygo build \
+            -platform "linux/amd64" \
+            -version "$app_version" \
+            -upload
+      - name: Build and upload standalone CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          app_version="${RELEASE_TAG#v}"
+          mkdir -p dist
+          go build -ldflags "-s -w -X main.Version=${app_version}" -o dist/kitter ./cmd/kitter
           package_dir="dist/kitter-cli-linux-x86_64"
           archive="dist/Kitter-${app_version}-cli-linux-x86_64.tar.gz"
           mkdir -p "$package_dir"
           cp dist/kitter LICENSE THIRD_PARTY_LICENSES.md "$package_dir/"
           tar -czf "$archive" -C "$package_dir" .
-          tar -tzf "$archive"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-linux-x86-64
-          path: |
-            dist/Kitter-*-desktop-linux-x86_64.tar.gz
-            dist/Kitter-*-cli-linux-x86_64.tar.gz
-          if-no-files-found: error
-
-  windows-x86-64:
-    name: Windows x86_64
-    runs-on: windows-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Verify tag matches mygo.json version
-        shell: pwsh
-        run: |
-          $manifest = Get-Content mygo.json -Raw | ConvertFrom-Json
-          if ($env:GITHUB_REF_NAME -ne "v$($manifest.version)") {
-            throw "Tag $env:GITHUB_REF_NAME does not match mygo.json version $($manifest.version)"
-          }
-      - name: Build desktop app and standalone CLI
-        shell: pwsh
-        run: |
-          $appVersion = ($env:GITHUB_REF_NAME).TrimStart('v')
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -ldflags "-H=windowsgui -s -w -X main.appVersion=$appVersion" -o dist/kitter-desktop.exe ./cmd/kitter-desktop
-          go build -ldflags "-s -w -X main.Version=$appVersion" -o dist/kitter.exe ./cmd/kitter
-      - name: Package desktop app
-        shell: pwsh
-        run: |
-          $appVersion = ($env:GITHUB_REF_NAME).TrimStart('v')
-          $desktopExe = "dist/Kitter-$appVersion-desktop-windows-x86_64.exe"
-          Copy-Item dist/kitter-desktop.exe $desktopExe
-          if (-not (Test-Path $desktopExe)) {
-            throw "Desktop executable was not created"
-          }
-      - name: Package standalone CLI
-        shell: pwsh
-        run: |
-          $appVersion = ($env:GITHUB_REF_NAME).TrimStart('v')
-          $packageDir = "dist/kitter-cli-windows-x86_64"
-          $archive = "dist/Kitter-$appVersion-cli-windows-x86_64.zip"
-          New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
-          Copy-Item dist/kitter.exe, LICENSE, THIRD_PARTY_LICENSES.md -Destination $packageDir
-          Compress-Archive -Path "$packageDir/*" -DestinationPath $archive -Force
-          if (-not (Test-Path $archive)) {
-            throw "CLI archive was not created"
-          }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-windows-x86-64
-          path: |
-            dist/Kitter-*-desktop-windows-x86_64.exe
-            dist/Kitter-*-cli-windows-x86_64.zip
-          if-no-files-found: error
+          gh release upload "$RELEASE_TAG" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
 
   publish:
     name: Publish GitHub Release
-    needs: [macos, linux-x86-64, windows-x86-64]
+    needs: [draft-release, macos, windows, linux-x86-64]
+    env:
+      RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: release-*
-          path: dist
-          merge-multiple: true
-      - name: Publish GitHub Release
+      - name: Publish draft release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 8
-          awk -v tag="$GITHUB_REF_NAME" '
-            /^## / { if (found) exit; found = ($2 == tag); next }
-            found { print }
-          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          test -s "$RUNNER_TEMP/release-notes.md"
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release edit "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --notes-file "$RUNNER_TEMP/release-notes.md" \
-            --title "Kitter $GITHUB_REF_NAME"
+            --draft=false

@@ -39,7 +39,10 @@ func WindowShell(sidebar func(), content func()) ui.Element {
 			s.Overflow(s.Clip),
 		)
 		ds.ApplySurface(main, skin, ds.MaterialContent)
-		main.Children(content)
+		main.Children(func() {
+			rightCaptionClearance()
+			ui.Box().BaseStyle(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(content)
+		})
 	})
 	return shell
 }
@@ -64,7 +67,10 @@ func WindowShellResizable(sidebarWidth *ui.Signal[float32], sidebar func(), cont
 			s.Overflow(s.Clip),
 		)
 		ds.ApplySurface(main, skin, ds.MaterialContent)
-		main.Children(content)
+		main.Children(func() {
+			rightCaptionClearance()
+			ui.Box().BaseStyle(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(content)
+		})
 	})
 	ds.ApplySurface(sp.Element, skin, ds.MaterialWindow)
 	return sp
@@ -81,12 +87,7 @@ func SidebarLayout(selected *ui.Signal[string], topItems func(), bottomItems ...
 	).Style(
 		s.TextColor(func() s.Color { return resolveSkin(skin.Get()).Colors.SidebarText }),
 	).Children(func() {
-		// Top drag clearance aligned with hiddenInset traffic lights (46px + 8px gap).
-		ui.Box().BaseStyle(
-			s.Width(s.Fill),
-			s.Height(54),
-			s.NoShrink(true),
-		).DragWindow()
+		sidebarTopClearance()
 
 		prev := activeSidebarSelection
 		activeSidebarSelection = selected

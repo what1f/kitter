@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -291,6 +292,35 @@ func TestDesktopShellNavigationThemesLocaleAndReactiveUpdates(t *testing.T) {
 		t.Fatalf("expected installed skill 'desktop-e2e-skill' on Projects page, texts: %v", tt.Texts())
 	}
 
+	// 5b. Verify Windows titlebar inset layout, Preset file drop import (including AGENTS.md), and Changelog URL.
+	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})
+	drainTester(tt, store)
+
+	if err := <-store.Presets.Create("Drop Preset"); err != nil {
+		t.Fatalf("Presets.Create failed: %v", err)
+	}
+	drainTester(tt, store)
+	dropDir := t.TempDir()
+	agentsFile := filepath.Join(dropDir, "AGENTS.md")
+	guideFile := filepath.Join(dropDir, "guide.md")
+	if err := os.WriteFile(agentsFile, []byte("# Dropped Agents\n"), 0o644); err != nil {
+		t.Fatalf("write AGENTS.md: %v", err)
+	}
+	if err := os.WriteFile(guideFile, []byte("# Dropped Guide\n"), 0o644); err != nil {
+		t.Fatalf("write guide.md: %v", err)
+	}
+	presetID := store.Presets.SelectedID.Peek()
+	if err := <-store.Presets.ImportPaths(presetID, "", []string{agentsFile, guideFile}); err != nil {
+		t.Fatalf("Presets.ImportPaths failed: %v", err)
+	}
+	drainTester(tt, store)
+	if got := store.Presets.AgentsMD.Peek(); got != "# Dropped Agents\n" {
+		t.Fatalf("expected AGENTS.md overwritten by drop, got %q", got)
+	}
+	if got := store.Presets.SelectedFile.Peek(); got != "guide.md" {
+		t.Fatalf("expected guide.md imported & selected, got %q", got)
+	}
+
 	// 6. Verify MyGO 1.0 reactive graph hygiene: zero untracked reads, zero disposed memos.
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("unexpected untracked signal reads: %v", u)
@@ -303,5 +333,82 @@ func TestDesktopShellNavigationThemesLocaleAndReactiveUpdates(t *testing.T) {
 	}
 	if se := tt.StaticEffects(); len(se) > 0 {
 		t.Errorf("unexpected static effects: %v", se)
+	}
+}
+
+type fakeAppUpdater struct {
+	version    string
+	installed  bool
+	relaunched bool
+}
+
+func (f *fakeAppUpdater) Enabled() bool { return true }
+func (f *fakeAppUpdater) Check(context.Context) (*app.NativeUpdate, error) {
+	return &app.NativeUpdate{
+		Version: f.version,
+		Notes:   "Bug fixes",
+		Install: func(_ context.Context, onProgress func(int64, int64)) error {
+			onProgress(50, 100)
+			onProgress(100, 100)
+			f.installed = true
+			return nil
+		},
+	}, nil
+}
+func (f *fakeAppUpdater) Relaunch() { f.relaunched = true }
+
+func TestDesktopNativeAppUpdateInlineFlow(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "kitter-data")
+	homeDir := filepath.Join(root, "home")
+	_ = os.MkdirAll(homeDir, 0o755)
+
+	fake := &fakeAppUpdater{version: "2.0.2"}
+	store, err := app.Open(dataDir,
+		app.WithHomeDir(homeDir),
+		app.WithDefaultDataDir(dataDir),
+		app.WithCurrentVersion("2.0.1"),
+		app.WithDirOpener(func(string) error { return nil }),
+		app.WithAppUpdater(fake),
+	)
+	if err != nil {
+		t.Fatalf("app.Open failed: %v", err)
+	}
+	defer store.Close()
+	if err := store.SetLanguage(domain.LanguageEn); err != nil {
+		t.Fatalf("SetLanguage failed: %v", err)
+	}
+
+	tt, _, _ := mountDesktopShell(t, store)
+	store.Navigate(app.PageSettings)
+	drainTester(tt, store)
+
+	if err := <-store.Settings.CheckAppUpdate(); err != nil {
+		t.Fatalf("CheckAppUpdate failed: %v", err)
+	}
+	drainTester(tt, store)
+	if store.Settings.UpdateStatus.Peek() != app.UpdateStatusAvailable {
+		t.Fatalf("want UpdateStatusAvailable, got %s", store.Settings.UpdateStatus.Peek())
+	}
+	if !tt.HasText("Update to v2.0.2") {
+		t.Fatalf("expected 'Update to v2.0.2' button in Settings, texts: %v", tt.Texts())
+	}
+
+	if err := <-store.Settings.InstallAppUpdate(); err != nil {
+		t.Fatalf("InstallAppUpdate failed: %v", err)
+	}
+	drainTester(tt, store)
+	if !fake.installed || store.Settings.UpdateStatus.Peek() != app.UpdateStatusReadyToRestart {
+		t.Fatalf("want installed+ready_to_restart, got installed=%v status=%s", fake.installed, store.Settings.UpdateStatus.Peek())
+	}
+	if !tt.HasText("Restart") {
+		t.Fatalf("expected 'Restart' button after install, texts: %v", tt.Texts())
+	}
+	store.Settings.RelaunchApp()
+	if !fake.relaunched {
+		t.Fatalf("expected RelaunchApp to invoke AppUpdater.Relaunch")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("unexpected untracked signal reads: %v", u)
 	}
 }

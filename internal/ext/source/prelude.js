@@ -159,9 +159,32 @@ function makeCtx(hostInfo) {
         return __cap.gitRun(args, cwd || "", env || null);
       },
     },
+    exec: {
+      run(command, args, opts) {
+        if (command && typeof command === "object" && !Array.isArray(command)) {
+          return __cap.execRun(command);
+        }
+        const options = opts && typeof opts === "object" ? opts : {};
+        return __cap.execRun({
+          command: String(command || ""),
+          args: Array.isArray(args) ? args : [],
+          cwd: options.cwd || "",
+          env: options.env || null,
+          stdin: options.stdin === undefined || options.stdin === null ? "" : String(options.stdin),
+          timeoutMs: Number(options.timeoutMs) || 0,
+          maxOutputBytes: Number(options.maxOutputBytes) || 0,
+        });
+      },
+      which(name) {
+        return __cap.execFind(String(name || ""));
+      },
+    },
     archive: {
       extractZip(archivePath, destDir) {
         return __cap.extractZip(archivePath, destDir);
+      },
+      createZip(srcDir, archivePath) {
+        return __cap.createZip(srcDir, archivePath);
       },
     },
     fs: {

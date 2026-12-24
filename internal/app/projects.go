@@ -348,6 +348,14 @@ func (p *ProjectsStore) UninstallSkill(storageName string, targets []domain.Inst
 	return p.root.Skills.UninstallFromProject(storageName, sel, sel == GlobalProjectPath, targets)
 }
 
+// BatchUninstallSkills removes each item's exact targets from the currently selected project (or global scope).
+func (p *ProjectsStore) BatchUninstallSkills(items []ProjectSkillRemoval) <-chan BatchOpResult {
+	p.mu.Lock()
+	sel := p.selectedProject
+	p.mu.Unlock()
+	return p.root.Skills.uninstallBatchFromProject(sel, sel == GlobalProjectPath, items)
+}
+
 // RemoveInstallation deletes one specific project skill installation (managed or unmanaged).
 func (p *ProjectsStore) RemoveInstallation(inst domain.ProjectSkillInstallation) <-chan error {
 	return p.runMutation(func() error {

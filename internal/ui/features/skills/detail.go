@@ -78,30 +78,38 @@ func skillDetailPane(store *app.Store, state *pageState) {
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
 		ui.Show(
-			func() bool { return store.Skills.SelectedDetail.Get() != nil },
+			state.selection.isMultiActive,
 			func() {
-				renderSkillDetailHeader(store, state, descExpanded, editingDesc, descDraft, tagPopoverOpen)
-				kit.Tabs(activeTab, i18n.T("skills.installs"), i18n.T("skills.content"))
-				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
-					kit.TabPanels(
-						activeTab,
-						func() { renderSkillInstallsTab(store, state) },
-						func() { renderSkillContentTab(store, selectedFile, fileContentSig, collapsedDirs) },
-					)
-				})
+				skillMultiDetailPane(store, state)
 			},
-		)
-		ui.Show(
-			func() bool { return store.Skills.SelectedDetail.Get() == nil },
 			func() {
-				kit.EmptyState(
-					ds.IconPackage,
-					i18n.T("common.skills"),
-					i18n.T("skills.empty_hint"),
+				ui.Show(
+					func() bool { return store.Skills.SelectedDetail.Get() != nil },
 					func() {
-						kit.PrimaryButton(i18n.T("common.add_skill"), func() {
-							state.addOpen.Set(true)
-						}, kit.WithIcon(ds.IconPlus))
+						renderSkillDetailHeader(store, state, descExpanded, editingDesc, descDraft, tagPopoverOpen)
+						kit.Tabs(activeTab, i18n.T("skills.installs"), i18n.T("skills.content"))
+						ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip)).Children(func() {
+							kit.TabPanels(
+								activeTab,
+								func() { renderSkillInstallsTab(store, state) },
+								func() { renderSkillContentTab(store, selectedFile, fileContentSig, collapsedDirs) },
+							)
+						})
+					},
+				)
+				ui.Show(
+					func() bool { return store.Skills.SelectedDetail.Get() == nil },
+					func() {
+						kit.EmptyState(
+							ds.IconPackage,
+							i18n.T("common.skills"),
+							i18n.T("skills.empty_hint"),
+							func() {
+								kit.PrimaryButton(i18n.T("common.add_skill"), func() {
+									state.addOpen.Set(true)
+								}, kit.WithIcon(ds.IconPlus))
+							},
+						)
 					},
 				)
 			},
@@ -172,11 +180,11 @@ func renderSkillDetailHeader(
 				Editing:     editingDesc,
 				EditDraft:   descDraft,
 				OnSave: func(next string) {
-					go func() {
+					store.Go(func() {
 						if err := <-store.Skills.SetCustomDescription(storage, next); err != nil {
 							store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
 						}
-					}()
+					})
 				},
 			})
 
@@ -280,7 +288,7 @@ func renderSkillInstallsTab(store *app.Store, state *pageState) {
 							s.Gap(12),
 						).Children(func() {
 							kit.IconToned(icon, kit.ToneNeutral, 16)
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Selectable().Children(func() {
 								kit.MonoText(title).Style(s.SingleLine(true))
 								kit.MonoMuted(sub).Style(s.SingleLine(true))
 							})

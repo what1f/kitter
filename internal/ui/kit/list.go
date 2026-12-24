@@ -108,6 +108,66 @@ func ListRow(opts ListRowOptions) ui.Element {
 	return row
 }
 
+// FlushRowOptions configures a full-width edge-to-edge list row with bottom divider.
+type FlushRowOptions struct {
+	Selected  func() bool
+	Clickable func() bool
+	Height    float32
+	OnClick   func()
+	Children  func()
+}
+
+// FlushRow renders a square full-width row separated by a 1px bottom border so hover and
+// selected fills align cleanly edge-to-edge with surrounding dividers.
+func FlushRow(opts FlushRowOptions) ui.Element {
+	skin := ActiveSkin()
+
+	row := ui.Row().Group().BaseStyle(
+		s.Direction(s.Horizontal),
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Position(s.Relative),
+		s.Gap(12),
+		s.Padding(0, 32),
+		ds.TransitionHover(),
+		s.FocusVisible(s.BorderWidth(1), s.BorderColor(s.Palette.Focus)),
+	).Style(s.Dynamic(func() s.Attr {
+		sk := resolveSkin(skin.Get())
+		minH := opts.Height
+		if minH <= 0 {
+			minH = sk.Size.RowHeight
+		}
+		attrs := []s.Attr{
+			s.MinHeight(minH),
+			s.BorderWidth(0, 0, sk.Shape.Divider, 0),
+			s.BorderColor(sk.Colors.Border),
+			s.Hover(s.Background(sk.Colors.Hover)),
+		}
+		if opts.OnClick != nil && (opts.Clickable == nil || opts.Clickable()) {
+			attrs = append(attrs, s.Cursor(s.CursorPointer))
+		}
+		if opts.Selected != nil && opts.Selected() {
+			bg := sk.Colors.Selected
+			if mat := sk.Material(ds.MaterialState); mat.HasFill {
+				bg = mat.FillColor
+			}
+			attrs = append(attrs,
+				s.Background(bg),
+				s.Hover(s.Background(bg)),
+			)
+		}
+		return s.Of(attrs...)
+	}))
+
+	if opts.OnClick != nil {
+		row.OnClick(opts.OnClick)
+	}
+	if opts.Children != nil {
+		row.Children(opts.Children)
+	}
+	return row
+}
+
 // DropLine renders a 2px accent insertion guide line for drag-and-drop reordering.
 // It collapses to 0px height when hidden so lists never accumulate ghost vertical gaps.
 func DropLine[V s.BoolValue](visible V) ui.Element {

@@ -1,5 +1,40 @@
 # Changelog
 
+## v2.1.2 — 2026-12-23
+
+- Improved desktop app stability when closing during skill and project management operations.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.1.1...v2.1.2)
+
+## v2.1.1 — 2026-12-22
+
+- Fixed concurrent WebDAV sync pushes that could leave a successful snapshot missing from version history (#59).
+- WebDAV version-history updates now require strong ETags and conditional writes. Kitter checks the server with a temporary file before uploading and refuses to push if it ignores those conditions (as stock Nginx DAV does). Existing backups remain readable.
+- Fixed skill list installation counting so source directories inside projects (e.g. `skills/<name>`) are no longer miscounted as installations, and unified `ListSummaries` and `project.InstalledSourcesWithManifest` to recognize only managed symlinks and manifest-tracked copy deployments with a valid `SKILL.md`.
+- Restored the interactive Group selector dropdown with inline new-group creation in the desktop Add Skill dialog.
+- Fixed the Projects effective skills list so every row consistently displays the skill icon, reveals the multi-select checkbox in the left margin on hover or selection, and uses flush square full-width hover/selected fills aligned with row dividers.
+- Restored native text selection and copy across skill descriptions, skill content previews, detail headers, file bars, installation paths, and settings paths.
+- Restored click-to-edit on skill descriptions (with Escape to cancel and blur / Cmd+Enter to save) while removing the separate edit button and keeping drag-to-select clean.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.1.0...v2.1.1)
+
+## v2.1.0 — 2026-12-21
+
+- Added a built-in WebDAV Sync plugin (`webdav-sync`) with cross-platform support (macOS, Windows, Linux; CLI and Desktop), atomic ZIP snapshots with version history and rollback, UTF-8 Basic and Digest (MD5 / SHA-256) authentication, optional self-signed TLS support, and secret-isolated credential handling across Nextcloud, Nutstore, Synology, OpenList, Caddy, and Nginx.
+- Added generic binary plugin I/O primitives (`ctx.archive.createZip`, streaming `bodyFile` / `saveTo` in `ctx.http.fetch`) and plugin-declared localized config schemas with dynamic built-in sync plugin discovery.
+- Restored multi-select and batch operations on the Skills and Projects pages in the desktop app (#53).
+- Migrated desktop packaging to `mygo build` and added inline desktop auto-update support.
+- Fixed Windows shell, titlebar, and i18n issues along with v2 desktop UI regressions (#57, #58).
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.0.1...v2.1.0)
+
+## v2.0.1 — 2026-12-16
+
+- Added local command execution (`ctx.exec.run` and `ctx.exec.which`) to Source and Sync plugins so plugins can invoke local CLIs (such as `npx`, `uvx`, `gh`, or custom tools) when fetching and updating skills, with scoped working directories, stdin/env/timeout support, bounded output capture, and I/O guards during evaluation/matching.
+- Expanded GUI subprocess `PATH` discovery on macOS, Linux, and Windows to include common user toolchains (`~/.local/bin`, `~/.cargo/bin`, `~/go/bin`, `~/.bun/bin`, Volta, fnm, mise, asdf, pnpm).
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.0.0...v2.0.1)
+
 ## v2.0.0 — 2026-12-16
 
 - Rebuilt the Kitter desktop app and standalone CLI in Go with MyGo native UI—zero WebView, zero Electron, ~60 MB everyday memory footprint, and full compatibility with existing Kitter data directories.

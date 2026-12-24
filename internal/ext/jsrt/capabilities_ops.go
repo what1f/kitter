@@ -44,7 +44,10 @@ func buildCapBridge(ctx context.Context, b CapabilityBridge) map[string]any {
 	return map[string]any{
 		"httpFetch":       guard(h.httpFetch),
 		"gitRun":          guard(h.gitRun),
+		"execRun":         guard(h.execRun),
+		"execFind":        guard(h.execFind),
 		"extractZip":      guard(h.extractZip),
+		"createZip":       guard(h.createZip),
 		"fsReadText":      guard(h.fsReadText),
 		"fsWriteText":     guard(h.fsWriteText),
 		"fsListDir":       guard(h.fsListDir),
@@ -69,17 +72,33 @@ func (h *capHandler) httpFetch(r *moejs.Realm, args []moejs.Value) (moejs.Value,
 		return moejs.Undefined(), err
 	}
 	var req struct {
-		Method       string            `json:"method"`
-		URL          string            `json:"url"`
-		Headers      map[string]string `json:"headers"`
-		Body         string            `json:"body"`
-		TimeoutMs    int               `json:"timeoutMs"`
-		MaxBytes     int64             `json:"maxBytes"`
-		RequireHTTPS bool              `json:"requireHTTPS"`
-		ProxyURL     string            `json:"proxyURL"`
+		Method             string            `json:"method"`
+		URL                string            `json:"url"`
+		Headers            map[string]string `json:"headers"`
+		Body               string            `json:"body"`
+		BodyFile           string            `json:"bodyFile"`
+		SaveTo             string            `json:"saveTo"`
+		TimeoutMs          int               `json:"timeoutMs"`
+		MaxBytes           int64             `json:"maxBytes"`
+		RequireHTTPS       bool              `json:"requireHTTPS"`
+		FollowRedirects    *bool             `json:"followRedirects"`
+		InsecureSkipVerify bool              `json:"insecureSkipVerify"`
+		ProxyURL           string            `json:"proxyURL"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return moejs.Undefined(), err
+	}
+	bodyFile := strings.TrimSpace(req.BodyFile)
+	if bodyFile != "" {
+		if _, err := checkPathWithinRoots(bodyFile, h.readRoots); err != nil {
+			return moejs.Undefined(), fmt.Errorf("http bodyFile denied: %w", err)
+		}
+	}
+	saveTo := strings.TrimSpace(req.SaveTo)
+	if saveTo != "" {
+		if _, err := checkPathWithinRoots(saveTo, h.writeRoots); err != nil {
+			return moejs.Undefined(), fmt.Errorf("http saveTo denied: %w", err)
+		}
 	}
 	maxBytes := req.MaxBytes
 	if maxBytes <= 0 {
@@ -90,14 +109,18 @@ func (h *capHandler) httpFetch(r *moejs.Realm, args []moejs.Value) (moejs.Value,
 		proxyURL = h.bridge.ProxyURL
 	}
 	resp, err := platform.DoHTTP(h.ctx, platform.HTTPRequest{
-		Method:       req.Method,
-		URL:          req.URL,
-		Headers:      req.Headers,
-		Body:         req.Body,
-		Timeout:      time.Duration(req.TimeoutMs) * time.Millisecond,
-		MaxBytes:     maxBytes,
-		RequireHTTPS: h.bridge.RequireHTTPS || req.RequireHTTPS,
-		ProxyURL:     proxyURL,
+		Method:             req.Method,
+		URL:                req.URL,
+		Headers:            req.Headers,
+		Body:               req.Body,
+		BodyFile:           bodyFile,
+		SaveTo:             saveTo,
+		Timeout:            time.Duration(req.TimeoutMs) * time.Millisecond,
+		MaxBytes:           maxBytes,
+		RequireHTTPS:       h.bridge.RequireHTTPS || req.RequireHTTPS,
+		FollowRedirects:    req.FollowRedirects,
+		InsecureSkipVerify: req.InsecureSkipVerify,
+		ProxyURL:           proxyURL,
 	})
 	if err != nil {
 		return moejs.Undefined(), err

@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/MoeForge/moejs v0.1.1
-	github.com/egoist/mygo v1.0.0-beta.12
+	github.com/egoist/mygo v1.0.0-beta.14
 	golang.org/x/net v0.65.0
 	golang.org/x/tools v0.54.0
 	gopkg.in/yaml.v3 v3.0.1

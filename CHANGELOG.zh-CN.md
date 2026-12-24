@@ -1,5 +1,40 @@
 # 更新日志
 
+## v2.1.2 — 2026-12-23
+
+- 优化技能和项目操作尚未结束时关闭桌面应用的稳定性。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.1.1...v2.1.2)
+
+## v2.1.1 — 2026-12-22
+
+- 修复多台设备同时推送 WebDAV 时，部分成功上传的快照可能从版本历史中消失的问题（#59）。
+- 更新 WebDAV 版本历史需要强 ETag 和条件写入支持。上传前会用临时文件验证服务器是否执行写入条件；遇到原生 Nginx DAV 等忽略这些条件的服务端时，Kitter 会停止推送；已有备份仍可读取。
+- 修复技能列表「已安装到 N 个项目」把项目内技能源码目录误算为安装的问题，并统一 `ListSummaries` 与 `project.InstalledSourcesWithManifest` 口径，仅识别受管软链及 `deployments.json` 登记且包含有效 `SKILL.md` 的 copy 模式部署。
+- 恢复桌面端添加技能弹窗中的分组下拉选择器与内联新建分组功能。
+- 优化项目页生效技能列表：所有行统一显示技能图标，多选勾选框仅在悬停或多选时于左侧留白区显现，选中与悬停态改为全宽直角填充以与行分割线严丝合缝。
+- 恢复桌面端技能描述、技能内容预览、详情标题/来源、文件栏、安装路径与设置目录等区域的原生文本选择与复制能力。
+- 恢复点击技能描述直接进入内联编辑（Escape 取消、失焦或 Cmd+Enter 自动保存），移除多余的独立编辑按钮，并与拖拽划选文本互不冲突。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.1.0...v2.1.1)
+
+## v2.1.0 — 2026-12-21
+
+- 新增内置 WebDAV 同步插件（`webdav-sync`），完整支持 macOS、Windows、Linux 以及 CLI 与桌面端：基于原子化 ZIP 快照与版本历史回滚，支持 UTF-8 Basic 与 Digest（MD5 / SHA-256）认证、自签名 TLS 开关与凭据安全隔离，兼容坚果云、Nextcloud、群晖、OpenList、Caddy 与 Nginx 等主流服务。
+- 为插件运行时新增通用二进制 I/O 原语（`ctx.archive.createZip`、`ctx.http.fetch` 流式 `bodyFile` / `saveTo`），并支持 Sync 插件动态自动发现与自声明多语言配置表单。
+- 恢复桌面端技能页与项目页的多选与批量操作能力（#53）。
+- 将桌面端打包迁移至 `mygo build`，并新增桌面端内联自动更新能力。
+- 修复 Windows 壳层、标题栏与多语言问题及 v2 桌面端 UI 回归（#57、#58）。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.0.1...v2.1.0)
+
+## v2.0.1 — 2026-12-16
+
+- 为 Source 与 Sync 插件新增本地命令执行能力（`ctx.exec.run` 与 `ctx.exec.which`），支持在拉取和检查更新 Skill 时调用本地 CLI 工具（如 `npx`、`uvx`、`gh` 或自定义命令），支持工作目录约束、环境变量、`stdin`、超时与输出上限控制，并在插件加载与匹配阶段默认禁用 I/O。
+- 补全 macOS、Linux 与 Windows 桌面端启动子进程时的常用工具目录探测与 `PATH` 兜底（如 `~/.local/bin`、`~/.cargo/bin`、`~/go/bin`、`~/.bun/bin`、Volta、fnm、mise、asdf、pnpm）。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.0.0...v2.0.1)
+
 ## v2.0.0 — 2026-12-16
 
 - 使用 Go 与 MyGo 原生 UI 全面重构 Kitter 桌面端与独立 CLI：无 WebView 与 Electron，日常稳态内存约 60 MB，完全兼容原有 Kitter 数据目录。

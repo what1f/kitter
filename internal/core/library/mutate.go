@@ -364,9 +364,10 @@ func (l *Library) findAffectedProjects(ctx context.Context, skillPath string) []
 	}
 	normSkill := platform.NormalizePath(skillPath)
 	home, _ := platform.UserHome()
+	manifest := l.loadDeploymentManifest()
 	var affected []string
 	for _, proj := range l.Config.RecentProjects {
-		sources := installedSourcesInDir(ctx, l.agentReg, proj, home)
+		sources := installedSourcesInDir(ctx, l.agentReg, proj, home, l.Config.LibraryDir, manifest)
 		if sources[normSkill] {
 			affected = append(affected, proj)
 		}

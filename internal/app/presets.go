@@ -2,11 +2,18 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/i18n"
 )
 
 // PresetProjectSync pairs a preset installation with its computed sync status.
@@ -356,6 +363,107 @@ func (p *PresetsStore) MoveFile(id, fromRel, toRel string) <-chan error {
 		p.mu.Lock()
 		if p.selectedID == id && p.selectedFile == fromRel {
 			p.selectedFile = toRel
+		}
+		p.mu.Unlock()
+		return p.Refresh()
+	})
+}
+
+// ImportPaths imports dropped host files or folders into preset id under targetDir
+// ("" for the preset root). Dropping AGENTS.md into the root updates AGENTS.md.
+func (p *PresetsStore) ImportPaths(id, targetDir string, hostPaths []string) <-chan error {
+	return p.runMutation(func() error {
+		prefix := strings.Trim(filepath.ToSlash(strings.TrimSpace(targetDir)), "/")
+		var lastRel string
+		imported := 0
+
+		importFile := func(srcPath, rel string) error {
+			raw, err := os.ReadFile(srcPath)
+			if err != nil {
+				return err
+			}
+			if !utf8.Valid(raw) {
+				return fmt.Errorf("%s: %w", i18n.T("errors.preset_file_text", "path", filepath.Base(srcPath)), domain.ErrInvalidArgument)
+			}
+			cleanRel := strings.Trim(filepath.ToSlash(rel), "/")
+			if cleanRel == "" {
+				return nil
+			}
+			p.root.mu.Lock()
+			if strings.EqualFold(cleanRel, "AGENTS.md") {
+				err = p.root.presets.SetAgentsMD(id, string(raw))
+				lastRel = "AGENTS.md"
+			} else {
+				err = p.root.presets.SetFile(id, cleanRel, raw)
+				lastRel = cleanRel
+			}
+			p.root.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			imported++
+			return nil
+		}
+
+		for _, rawPath := range hostPaths {
+			cleaned := filepath.Clean(strings.TrimSpace(rawPath))
+			if cleaned == "" || cleaned == "." {
+				continue
+			}
+			info, err := os.Stat(cleaned)
+			if err != nil {
+				return err
+			}
+			base := filepath.Base(cleaned)
+			if !info.IsDir() {
+				rel := base
+				if prefix != "" {
+					rel = prefix + "/" + base
+				}
+				if err := importFile(cleaned, rel); err != nil {
+					return err
+				}
+				continue
+			}
+			walkErr := filepath.WalkDir(cleaned, func(path string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				name := d.Name()
+				if d.IsDir() {
+					if name == ".git" || name == "node_modules" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if name == ".DS_Store" || name == "Thumbs.db" {
+					return nil
+				}
+				sub, err := filepath.Rel(cleaned, path)
+				if err != nil {
+					return err
+				}
+				rel := filepath.ToSlash(filepath.Join(base, sub))
+				if prefix != "" {
+					rel = prefix + "/" + rel
+				}
+				return importFile(path, rel)
+			})
+			if walkErr != nil {
+				return walkErr
+			}
+		}
+
+		if imported == 0 {
+			return nil
+		}
+		p.mu.Lock()
+		if p.selectedID == id && lastRel != "" {
+			if lastRel == "AGENTS.md" {
+				p.selectedFile = ""
+			} else {
+				p.selectedFile = lastRel
+			}
 		}
 		p.mu.Unlock()
 		return p.Refresh()

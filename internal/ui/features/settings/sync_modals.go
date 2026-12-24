@@ -194,22 +194,27 @@ func renderSyncOAuthPanel(store *app.Store, st *settingsState, onRetry func()) {
 }
 
 func renderSyncConfigFields(schema []domain.SyncConfigField, strFields map[string]*ui.Signal[string], boolFields map[string]*ui.Signal[bool], onSubmit func()) {
+	locale := i18n.LocaleFor(i18n.CurrentLanguage())
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 		for _, field := range schema {
 			f := field
-			label := syncConfigFieldLabel(f)
+			label := domain.LocalizedText(f.Label, f.LabelI18n, locale)
+			if label == "" {
+				label = f.Key
+			}
+			placeholder := domain.LocalizedText(f.Placeholder, f.PlaceholderI18n, locale)
 			kit.Field(label, func() {
 				switch f.Kind {
 				case domain.SyncFieldPassword:
-					kit.TextInput(strFields[f.Key], kit.WithPlaceholder(f.Placeholder), kit.WithPassword(true), kit.WithOnSubmit(onSubmit))
+					kit.TextInput(strFields[f.Key], kit.WithPlaceholder(placeholder), kit.WithPassword(true), kit.WithOnSubmit(onSubmit))
 				case domain.SyncFieldURL:
-					kit.TextInput(strFields[f.Key], kit.WithPlaceholder(f.Placeholder), kit.WithMono(), kit.WithOnSubmit(onSubmit))
+					kit.TextInput(strFields[f.Key], kit.WithPlaceholder(placeholder), kit.WithMono(), kit.WithOnSubmit(onSubmit))
 				case domain.SyncFieldSelect:
 					kit.Select(strFields[f.Key], f.Options, kit.WithSelectLabel(label))
 				case domain.SyncFieldToggle:
 					kit.Switch(boolFields[f.Key], "")
 				default:
-					opts := []kit.InputOption{kit.WithPlaceholder(f.Placeholder), kit.WithOnSubmit(onSubmit)}
+					opts := []kit.InputOption{kit.WithPlaceholder(placeholder), kit.WithOnSubmit(onSubmit)}
 					if f.Secret {
 						opts = append(opts, kit.WithPassword(true))
 					}
@@ -218,23 +223,6 @@ func renderSyncConfigFields(schema []domain.SyncConfigField, strFields map[strin
 			}, kit.WithRequired(f.Required))
 		}
 	})
-}
-
-func syncConfigFieldLabel(f domain.SyncConfigField) string {
-	switch f.Key {
-	case "remote_url":
-		return i18n.T("sync.remote_url")
-	case "branch":
-		return i18n.T("sync.branch")
-	case "token":
-		return i18n.T("sync.token")
-	case "repo_name":
-		return i18n.T("sync.repo_name")
-	}
-	if f.Label != "" {
-		return f.Label
-	}
-	return f.Key
 }
 
 func startSyncDevicePoll(parentCtx context.Context, store *app.Store, st *settingsState, pluginID string, df domain.SyncDeviceFlowStart) {

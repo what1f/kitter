@@ -289,7 +289,7 @@ func renderDataSection(store *app.Store, st *settingsState) {
 			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(320), s.Justify(s.End)).Children(func() {
 				kit.MonoSecondary(func() string {
 					return abbreviateHome(store.Settings.DataDir.Get(), store.HomeDir())
-				}).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1))
+				}).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Selectable()
 				kit.IconButton(ds.IconFolder, i18n.T("common.choose"), func() {
 					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 						Title:     i18n.T("settings.data_location"),
@@ -322,13 +322,26 @@ func renderAboutSection(store *app.Store) {
 		}
 		kit.SettingRow("Kitter", i18n.T("settings.version", map[string]any{"version": ver}), func() {
 			kit.GhostButton(i18n.T("settings.changelog"), func() {
-				url := "https://github.com/what1f/kitter/releases"
+				url := "https://kitter.shens.dev/changelog/"
+				if i18n.LocaleFor(i18n.CurrentLanguage()) == "zh-CN" {
+					url = "https://kitter.shens.dev/zh/changelog/"
+				}
 				_ = store.OpenPath(url)
 			})
 			ui.DynamicOn(store.Settings.UpdateStatus.Get, func(status app.AppUpdateStatus) {
 				switch status {
 				case app.UpdateStatusChecking:
 					kit.Button(i18n.T("settings.update_checking"), nil, kit.WithDisabled(true))
+				case app.UpdateStatusDownloading:
+					ui.DynamicOn(store.Settings.UpdateProgress.Get, func(pct int) {
+						kit.Button(i18n.T("settings.update_downloading", map[string]any{"percent": pct}), nil, kit.WithDisabled(true))
+					})
+				case app.UpdateStatusInstalling:
+					kit.Button(i18n.T("settings.update_installing"), nil, kit.WithDisabled(true))
+				case app.UpdateStatusReadyToRestart:
+					kit.PrimaryButton(i18n.T("settings.update_restart"), func() {
+						store.Settings.RelaunchApp()
+					})
 				case app.UpdateStatusUpToDate:
 					kit.MutedText(i18n.T("settings.update_latest"))
 				case app.UpdateStatusAvailable:
@@ -338,6 +351,14 @@ func renderAboutSection(store *app.Store) {
 						tag = rel.TagName
 					}
 					kit.PrimaryButton(i18n.T("settings.update_install", map[string]any{"version": tag}), func() {
+						if store.Settings.CanInstallAppUpdate() {
+							go func() {
+								if err := <-store.Settings.InstallAppUpdate(); err != nil {
+									store.Post(func() { kit.NotifyError(i18n.T("errors.app_update_download_failed"), "") })
+								}
+							}()
+							return
+						}
 						if rel != nil && rel.HTMLURL != "" {
 							_ = store.OpenPath(rel.HTMLURL)
 						}
@@ -346,7 +367,7 @@ func renderAboutSection(store *app.Store) {
 					kit.Button(i18n.T("settings.update_check"), func() {
 						go func() {
 							if err := <-store.Settings.CheckAppUpdate(); err != nil {
-								store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
+								store.Post(func() { kit.NotifyError(i18n.T("errors.app_update_check_failed"), "") })
 							}
 						}()
 					})

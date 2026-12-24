@@ -3,6 +3,7 @@ package i18n
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -132,6 +133,19 @@ func CurrentLanguage() domain.Language {
 // or as a single map[string]any / map[string]string.
 func T(key string, vars ...any) string {
 	return TFor(CurrentLanguage(), key, vars...)
+}
+
+// ShowInFileManagerLabel returns the OS-appropriate label for revealing an item
+// in the platform file manager (Finder on macOS, File Explorer on Windows, Folder on Linux).
+func ShowInFileManagerLabel() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return T("common.show_in_finder")
+	case "windows":
+		return T("common.show_in_explorer")
+	default:
+		return T("common.show_in_folder")
+	}
 }
 
 // TFor translates key for an explicit language, falling back to English then key.

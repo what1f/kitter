@@ -1,9 +1,27 @@
 {
   "name": "Kitter",
   "identifier": "dev.shens.kitter",
-  "version": "2.0.0",
+  "version": "2.1.2",
   "copyright": "Copyright © 2026 Kitter Contributors",
   "icon": "assets/macos/app-icon.png",
-  "entry": "./cmd/kitter-desktop",
-  "out": "dist"
+  "main": "./cmd/kitter-desktop",
+  "out": "dist",
+  "resourcesExclude": ["**/*"],
+  "updates": {
+    "publicKey": "8snoLkVZp48F0SyABSv6mtscDgDCAjLbr3hRgf+JR/M=",
+    "github": "what1f/kitter"
+  },
+  "macos": {
+    "icon": "assets/macos/Kitter.icon",
+    "signingIdentity": "Developer ID Application: LINHE SHEN (PMPJML55SZ)"
+  },
+  "windows": {
+    "icon": "assets/app-icon.ico"
+  },
+  "linux": {
+    "webview": false,
+    "comment": "Manage skills, instructions, and plugins across AI coding agents",
+    "categories": ["Development", "Utility"],
+    "formats": []
+  }
 }

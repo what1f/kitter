@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/platform"
@@ -79,14 +78,10 @@ type Client struct {
 
 // NewClient constructs a release updater Client.
 func NewClient(opts ...ClientOption) *Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = platform.NetworkProxy
 	c := &Client{
-		Endpoint: DefaultEndpoint,
-		HTTPClient: &http.Client{
-			Transport: transport, Timeout: 20 * time.Second,
-		},
-		UserAgent: "Kitter-Updater",
+		Endpoint:   DefaultEndpoint,
+		HTTPClient: platform.NewUpdateHTTPClient(),
+		UserAgent:  "Kitter-Updater",
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -97,7 +92,7 @@ func NewClient(opts ...ClientOption) *Client {
 		c.Endpoint = DefaultEndpoint
 	}
 	if c.HTTPClient == nil {
-		c.HTTPClient = &http.Client{Timeout: 20 * time.Second}
+		c.HTTPClient = platform.NewUpdateHTTPClient()
 	}
 	return c
 }

@@ -43,6 +43,7 @@ adoption:
     other: "%{count} references"
   references: "References"
 cli:
+  added_summary: "Added %{added} skill(s), skipped %{skipped}"
   update_available: "Kitter %{version} is available (current: %{current}). Run `kitter self-update` to install it."
   update_done: "Updated to %{version}: %{path}"
   update_downloading: "Downloading… %{percent}%"
@@ -173,6 +174,7 @@ common:
   select_all: "Select all"
   set_tags: "Set tags"
   settings: "Settings"
+  show_in_explorer: "Show in File Explorer"
   show_in_finder: "Show in Finder"
   show_in_folder: "Show in folder"
   skill_count:
@@ -656,6 +658,7 @@ agent_manage:
   override_hint: "Replaces the built-in Agent with the same name"
   path: "File path"
   open_directory: "Open Agent folder"
+  remove_confirm: "Remove “%{name}”?"
 
 source_manage:
   add: "Add Source"
@@ -683,10 +686,6 @@ sync:
   copy_code: "Copy code"
   open_auth: "Open GitHub"
   waiting_auth: "Waiting for authorization…"
-  repo_name: "Repository name"
-  remote_url: "Remote URL"
-  branch: "Branch"
-  token: "Access token"
   resolve_conflicts: "Resolve conflicts"
   conflict_desc: "The same items were changed on another device. Choose which version to keep."
   local_version: "This device"

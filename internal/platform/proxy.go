@@ -18,6 +18,7 @@ import (
 type networkProxy struct {
 	resolve func(*url.URL) (*url.URL, error)
 	env     []string
+	manual  string
 }
 
 var activeProxy atomic.Pointer[networkProxy]
@@ -36,11 +37,13 @@ func ValidProxyURL(value string) bool {
 
 func SetNetworkProxy(value string) {
 	cfg := httpproxy.FromEnvironment()
+	p := &networkProxy{}
 	switch {
 	case value == "off":
 		cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy = "", "", "*"
 	case ValidProxyURL(value):
 		cfg.HTTPProxy, cfg.HTTPSProxy = value, value
+		p.manual = value
 	case runtime.GOOS == "darwin" && (cfg.HTTPProxy == "" || cfg.HTTPSProxy == ""):
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -48,7 +51,7 @@ func SetNetworkProxy(value string) {
 			macProxy(cfg, string(out))
 		}
 	}
-	p := &networkProxy{resolve: cfg.ProxyFunc()}
+	p.resolve = cfg.ProxyFunc()
 	for key, v := range map[string]string{"http_proxy": cfg.HTTPProxy, "https_proxy": cfg.HTTPSProxy, "no_proxy": cfg.NoProxy} {
 		if v != "" || value == "off" {
 			p.env = append(p.env, key+"="+v, strings.ToUpper(key)+"="+v)
@@ -63,22 +66,29 @@ func SetNetworkProxy(value string) {
 func macProxy(cfg *httpproxy.Config, text string) {
 	fields := map[string]string{}
 	var bypass []string
-	inList := false
+	depth, listDepth := 0, 0
+
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "}" {
-			inList = false
+			if depth == listDepth {
+				listDepth = 0
+			}
+			depth--
 			continue
 		}
 		k, v, ok := strings.Cut(line, " : ")
-		if !ok {
+		if strings.HasSuffix(line, "{") {
+			depth++
+			if depth == 2 && k == "ExceptionsList" {
+				listDepth = depth
+			}
 			continue
 		}
-		if k == "ExceptionsList" {
-			inList = true
+		if !ok || (depth != 1 && depth != listDepth) {
 			continue
 		}
-		if inList {
+		if listDepth != 0 {
 			if v != "<local>" {
 				bypass = append(bypass, strings.TrimPrefix(v, "*."))
 			}
@@ -115,4 +125,21 @@ func ProxyEnv(env []string) []string {
 		return append(env, p.env...)
 	}
 	return env
+}
+
+// Git 优先使用按 URL 配置的代理。仅对本次命令覆盖仓库地址，不写入用户配置。
+func (p *networkProxy) gitArgs(argv []string) []string {
+	args := []string{argv[0], "-c", "http.proxy=" + p.manual}
+	for _, arg := range argv[1:] {
+		if !strings.HasPrefix(arg, "https://") && !strings.HasPrefix(arg, "http://") {
+			continue
+		}
+		u, err := url.Parse(arg)
+		if err != nil || u.Host == "" {
+			continue
+		}
+		key := "http." + u.Scheme + "://" + u.Host + u.EscapedPath() + ".proxy"
+		args = append(args, "-c", key+"="+p.manual)
+	}
+	return append(args, argv[1:]...)
 }

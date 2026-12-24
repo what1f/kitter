@@ -120,7 +120,7 @@ func syncCardRow(minH, padV, gap float32, fn func()) {
 
 func renderSyncSection(store *app.Store, st *settingsState) {
 	renderSectionTitle(i18n.T("settings.sync"), false, func() {
-		kit.IconButton(ds.IconFolder, i18n.T("common.show_in_folder"), func() {
+		kit.IconButton(ds.IconFolder, i18n.ShowInFileManagerLabel(), func() {
 			if _, err := store.Sync.OpenDir(); err != nil {
 				kit.NotifyError(i18n.T("errors.generic"), err.Error())
 			}
@@ -357,8 +357,8 @@ func renderSyncBackendRow(store *app.Store, st *settingsState, p domain.SyncPlug
 		kit.IconTile(pluginIconName(p.Icon), 32)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			kit.Text(p.Name).Style(s.SingleLine(true), s.FontWeight(s.Medium))
-			if p.Description != "" {
-				kit.MutedText(p.Description).Style(s.SingleLine(true))
+			if desc := domain.LocalizedText(p.Description, p.DescriptionI18n, i18n.LocaleFor(i18n.CurrentLanguage())); desc != "" {
+				kit.MutedText(desc).Style(s.SingleLine(true))
 			}
 		})
 		if p.Builtin {
@@ -375,7 +375,7 @@ func renderSyncBackendRow(store *app.Store, st *settingsState, p domain.SyncPlug
 		}
 		if !p.Builtin {
 			kit.EllipsisButton(i18n.T("agent_manage.more"), func(closeMenu func()) {
-				kit.MenuAction(i18n.T("common.show_in_folder"), ds.IconFolder, false, func() { closeMenu(); _, _ = store.Sync.OpenDir() })
+				kit.MenuAction(i18n.ShowInFileManagerLabel(), ds.IconFolder, false, func() { closeMenu(); _, _ = store.Sync.OpenDir() })
 				kit.MenuAction(i18n.T("source_manage.reload"), ds.IconRotateCW, false, func() { closeMenu(); go func() { <-store.Sync.ReloadPlugins() }() })
 				kit.MenuSeparator()
 				kit.MenuAction(i18n.T("common.remove"), ds.IconTrash, true, func() {

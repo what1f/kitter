@@ -16,6 +16,7 @@ type pageState struct {
 
 	installOpen      *ui.Signal[bool]
 	installStorage   *ui.Signal[string]
+	installStorages  *ui.Signal[[]string]
 	installSkillName *ui.Signal[string]
 
 	groupsOpen            *ui.Signal[bool]
@@ -40,17 +41,23 @@ type pageState struct {
 	renameSkillOpen    *ui.Signal[bool]
 	renameSkillStorage *ui.Signal[string]
 	renameSkillName    *ui.Signal[string]
-	deleteSkillOpen    *ui.Signal[bool]
-	deleteSkillStorage *ui.Signal[string]
-	deleteSkillName    *ui.Signal[string]
+	deleteSkillOpen     *ui.Signal[bool]
+	deleteSkillStorage  *ui.Signal[string]
+	deleteSkillName     *ui.Signal[string]
+	batchDeleteOpen     *ui.Signal[bool]
+	batchDeleteStorages *ui.Signal[[]string]
 
-	moveGroupOpen    *ui.Signal[bool]
-	moveGroupStorage *ui.Signal[string]
-	moveGroupName    *ui.Signal[string]
+	moveGroupOpen     *ui.Signal[bool]
+	moveGroupStorage  *ui.Signal[string]
+	moveGroupStorages *ui.Signal[[]string]
+	moveGroupName     *ui.Signal[string]
 
-	assignTagsOpen    *ui.Signal[bool]
-	assignTagsStorage *ui.Signal[string]
-	assignTagsName    *ui.Signal[string]
+	assignTagsOpen     *ui.Signal[bool]
+	assignTagsStorage  *ui.Signal[string]
+	assignTagsStorages *ui.Signal[[]string]
+	assignTagsName     *ui.Signal[string]
+
+	selection *listSelection
 
 	copyConflictOpen  *ui.Signal[bool]
 	copyConflictSkill *ui.Signal[string]
@@ -65,6 +72,7 @@ func newPageState() *pageState {
 		addOpen:               ui.NewSignal(false),
 		installOpen:           ui.NewSignal(false),
 		installStorage:        ui.NewSignal(""),
+		installStorages:       ui.NewSignalFunc[[]string](nil, nil),
 		installSkillName:      ui.NewSignal(""),
 		groupsOpen:            ui.NewSignal(false),
 		renameGroupOpen:       ui.NewSignal(false),
@@ -89,12 +97,17 @@ func newPageState() *pageState {
 		deleteSkillOpen:       ui.NewSignal(false),
 		deleteSkillStorage:    ui.NewSignal(""),
 		deleteSkillName:       ui.NewSignal(""),
+		batchDeleteOpen:       ui.NewSignal(false),
+		batchDeleteStorages:   ui.NewSignalFunc[[]string](nil, nil),
 		moveGroupOpen:         ui.NewSignal(false),
 		moveGroupStorage:      ui.NewSignal(""),
+		moveGroupStorages:     ui.NewSignalFunc[[]string](nil, nil),
 		moveGroupName:         ui.NewSignal(""),
 		assignTagsOpen:        ui.NewSignal(false),
 		assignTagsStorage:     ui.NewSignal(""),
+		assignTagsStorages:    ui.NewSignalFunc[[]string](nil, nil),
 		assignTagsName:        ui.NewSignal(""),
+		selection:             newListSelection(),
 		copyConflictOpen:      ui.NewSignal(false),
 		copyConflictSkill:     ui.NewSignal(""),
 		copyConflictPaths:     ui.NewSignalFunc[[]string](nil, nil),
@@ -103,7 +116,18 @@ func newPageState() *pageState {
 
 func (st *pageState) openInstall(storage, name string) {
 	st.installStorage.Set(storage)
+	st.installStorages.Set([]string{storage})
 	st.installSkillName.Set(name)
+	st.installOpen.Set(true)
+}
+
+func (st *pageState) openBatchInstall(storages []string) {
+	if len(storages) == 0 {
+		return
+	}
+	st.installStorage.Set(storages[0])
+	st.installStorages.Set(append([]string(nil), storages...))
+	st.installSkillName.Set("")
 	st.installOpen.Set(true)
 }
 
@@ -119,15 +143,45 @@ func (st *pageState) openDeleteSkill(storage, name string) {
 	st.deleteSkillOpen.Set(true)
 }
 
+func (st *pageState) openBatchDelete(storages []string) {
+	if len(storages) == 0 {
+		return
+	}
+	st.batchDeleteStorages.Set(append([]string(nil), storages...))
+	st.batchDeleteOpen.Set(true)
+}
+
 func (st *pageState) openMoveGroup(storage, name string) {
 	st.moveGroupStorage.Set(storage)
+	st.moveGroupStorages.Set([]string{storage})
 	st.moveGroupName.Set(name)
+	st.moveGroupOpen.Set(true)
+}
+
+func (st *pageState) openBatchMoveGroup(storages []string) {
+	if len(storages) == 0 {
+		return
+	}
+	st.moveGroupStorage.Set(storages[0])
+	st.moveGroupStorages.Set(append([]string(nil), storages...))
+	st.moveGroupName.Set("")
 	st.moveGroupOpen.Set(true)
 }
 
 func (st *pageState) openAssignTags(storage, name string) {
 	st.assignTagsStorage.Set(storage)
+	st.assignTagsStorages.Set([]string{storage})
 	st.assignTagsName.Set(name)
+	st.assignTagsOpen.Set(true)
+}
+
+func (st *pageState) openBatchAssignTags(storages []string) {
+	if len(storages) == 0 {
+		return
+	}
+	st.assignTagsStorage.Set(storages[0])
+	st.assignTagsStorages.Set(append([]string(nil), storages...))
+	st.assignTagsName.Set("")
 	st.assignTagsOpen.Set(true)
 }
 

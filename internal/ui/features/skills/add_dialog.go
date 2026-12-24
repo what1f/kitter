@@ -29,6 +29,11 @@ func addSkillDialog(store *app.Store, state *pageState) {
 	candidates := ui.NewSignalFunc[[]domain.SourceCandidate](nil, nil)
 	selected := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
 	groupName := ui.NewSignal("")
+	suggestedGroup := ui.NewSignal("")
+	groupMenuOpen := ui.NewSignal(false)
+	creatingGroup := ui.NewSignal(false)
+	newGroupDraft := ui.NewSignal("")
+	newGroupErr := ui.NewSignal("")
 
 	var (
 		activeSession *app.SourceScanSession
@@ -51,6 +56,11 @@ func addSkillDialog(store *app.Store, state *pageState) {
 		candidates.Set(nil)
 		selected.Set(map[string]bool{})
 		groupName.Set("")
+		suggestedGroup.Set("")
+		groupMenuOpen.Set(false)
+		creatingGroup.Set(false)
+		newGroupDraft.Set("")
+		newGroupErr.Set("")
 		errMsg.Set("")
 	}
 
@@ -86,32 +96,31 @@ func addSkillDialog(store *app.Store, state *pageState) {
 		resetScan()
 		seq := scanSeq
 		scanning.Set(true)
-		go func() {
-			sess, err := store.Sources.ScanSource(context.Background(), sid, trimmed)
-			store.Post(func() {
-				if seq != scanSeq || !state.addOpen.Peek() {
-					if sess != nil {
-						_ = sess.Close()
-					}
-					return
+		store.Sources.ScanSourceAsync(context.Background(), sid, trimmed, func(sess *app.SourceScanSession, err error) {
+			if seq != scanSeq || !state.addOpen.Peek() {
+				if sess != nil {
+					_ = sess.Close()
 				}
-				scanning.Set(false)
-				scannedOnce.Set(true)
-				if err != nil {
-					errMsg.Set(err.Error())
-					return
-				}
-				activeSession = sess
-				list := sess.Candidates()
-				sel := make(map[string]bool, len(list))
-				for _, c := range list {
-					sel[c.Name] = true
-				}
-				selected.Set(sel)
-				groupName.Set(sess.DefaultGroupName())
-				candidates.Set(list)
-			})
-		}()
+				return
+			}
+			scanning.Set(false)
+			scannedOnce.Set(true)
+			if err != nil {
+				errMsg.Set(err.Error())
+				return
+			}
+			activeSession = sess
+			list := sess.Candidates()
+			sel := make(map[string]bool, len(list))
+			for _, c := range list {
+				sel[c.Name] = true
+			}
+			selected.Set(sel)
+			defGroup := strings.TrimSpace(sess.DefaultGroupName())
+			suggestedGroup.Set(defGroup)
+			groupName.Set(defGroup)
+			candidates.Set(list)
+		})
 	}
 
 	runImport := func() {
@@ -172,7 +181,7 @@ func addSkillDialog(store *app.Store, state *pageState) {
 	})
 
 	sourceIDs := func() []string {
-		list := enabledSources(true)
+		list := enabledSources(false)
 		ids := make([]string, 0, len(list))
 		for _, d := range list {
 			ids = append(ids, d.ID)
@@ -229,9 +238,7 @@ func addSkillDialog(store *app.Store, state *pageState) {
 				return
 			}
 			renderCandidateList(list, selected)
-			kit.Field(i18n.T("common.group"), func() {
-				kit.TextInput(groupName, kit.WithPlaceholder(i18n.T("organize.no_group")))
-			})
+			renderAddGroupField(store, groupName, suggestedGroup, groupMenuOpen, creatingGroup, newGroupDraft, newGroupErr, importing)
 		})
 	}, func() {
 		kit.GhostButton(i18n.T("common.cancel"), func() { state.addOpen.Set(false) })
@@ -278,6 +285,10 @@ func renderFileSourceInput(store *app.Store, desc domain.SourcePluginDescriptor,
 		if paths, err := mygo.Dialog.Open(opts); err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
 			onPicked(paths[0])
 		}
+	}).OnFileDrop(func(files []string) {
+		if len(files) > 0 && strings.TrimSpace(files[0]) != "" {
+			onPicked(files[0])
+		}
 	})
 }
 
@@ -290,6 +301,10 @@ func renderDirSourceInput(store *app.Store, pickedPath *ui.Signal[string], onPic
 		opts := mygo.OpenDialogOptions{Title: i18n.T("add.choose_skill_folder"), Directory: true}
 		if paths, err := mygo.Dialog.Open(opts); err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
 			onPicked(paths[0])
+		}
+	}).OnFileDrop(func(files []string) {
+		if len(files) > 0 && strings.TrimSpace(files[0]) != "" {
+			onPicked(files[0])
 		}
 	})
 }

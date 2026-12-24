@@ -71,7 +71,7 @@ func renderSkillContentTab(
 			kit.FileBar(selectedFile)
 			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-					kit.MonoText(fileContentSig).Style(s.LineHeight(1.6))
+					kit.MonoText(fileContentSig).Style(s.LineHeight(1.6)).Selectable()
 				})
 			})
 		})

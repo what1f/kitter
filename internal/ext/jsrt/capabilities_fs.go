@@ -31,6 +31,23 @@ func (h *capHandler) extractZip(r *moejs.Realm, args []moejs.Value) (moejs.Value
 	return moejs.Bool(true), nil
 }
 
+func (h *capHandler) createZip(r *moejs.Realm, args []moejs.Value) (moejs.Value, error) {
+	src, dst, err := twoStringArgs(r, args)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	if _, err := checkPathWithinRoots(src, h.readRoots); err != nil {
+		return moejs.Undefined(), fmt.Errorf("archive source denied: %w", err)
+	}
+	if _, err := checkPathWithinRoots(dst, h.writeRoots); err != nil {
+		return moejs.Undefined(), fmt.Errorf("archive dest denied: %w", err)
+	}
+	if err := platform.CreateZipSafe(src, dst, h.bridge.MaxArchiveBytes); err != nil {
+		return moejs.Undefined(), err
+	}
+	return moejs.Bool(true), nil
+}
+
 func (h *capHandler) fsReadText(r *moejs.Realm, args []moejs.Value) (moejs.Value, error) {
 	p, err := oneStringArg(r, args)
 	if err != nil {

@@ -28,57 +28,51 @@ type aggregatedProjectSkill struct {
 }
 
 func renderProjectSkillsTab(store *app.Store, st *projectsState) {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Dynamic(func() {
-			estimates := store.Projects.EffectiveEstimates.Get()
-			filterAgent := st.selectedAgent.Get()
-			rows := aggregateEffectiveSkills(store, estimates, filterAgent)
-			if len(rows) == 0 {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(32, 24)).Children(func() {
-					kit.EmptyState(ds.IconPackage, "", i18n.T("projects.effective_empty"))
-				})
-				return
-			}
+	rowsMemo := ui.NewMemoFunc(func() []aggregatedProjectSkill {
+		return aggregateEffectiveSkills(store, store.Projects.EffectiveEstimates.Get(), st.selectedAgent.Get())
+	}, nil)
+	removableKeysMemo := ui.NewMemoFunc(func() []string {
+		_, keys := removableRowsAndKeys(rowsMemo.Get())
+		return keys
+	}, nil)
 
-			ui.Column().Style(s.Width(s.Fill), s.Padding(6, 0, 28, 0)).Children(func() {
-				for _, r := range rows {
-					row := r
-					ui.Row().Style(
-						s.Direction(s.Horizontal),
-						s.Align(s.Center),
-						s.Width(s.Fill),
-						s.MinHeight(60),
-						s.Padding(0, 32),
-						s.Gap(12),
-					).Children(func() {
-						kit.IconToned(ds.IconPackage, kit.ToneNeutral, 16)
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-							ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
-								kit.MonoLabel(row.name).Style(s.SingleLine(true))
-								if row.manualOnly {
-									kit.ManualBadge(i18n.T("common.manual"))
-								}
-								if row.managed {
-									kit.ManagedBadge(i18n.T("common.managed"))
-								}
-							})
-							kit.MonoMuted(strings.Join(row.roots, "  ")).Style(s.SingleLine(true))
-						})
-						kit.AgentIconCluster(row.agents, 5)
-						if row.removable && row.storage != "" {
-							kit.DangerIconButton(ds.IconTrash, i18n.T("common.remove"), func() {
-								go func() {
-									if err := <-store.Projects.UninstallSkill(row.storage, row.targets); err != nil {
-										store.Post(func() { kit.NotifyError(i18n.T("errors.generic"), err.Error()) })
-									}
-								}()
-							})
-						} else {
-							ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true))
-						}
+	ui.Watch(
+		func() string { return strings.Join(removableKeysMemo.Get(), "\x00") },
+		func(_, _ string) {
+			st.selection.reconcile(removableKeysMemo.Peek())
+		},
+	)
+
+	ui.Shortcut(ui.Cmd, ui.KeyA, func() {
+		keys := removableKeysMemo.Peek()
+		if len(keys) > 0 {
+			st.selection.selectAll(keys)
+		}
+	})
+
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if st.selection.multiple.Peek() {
+			st.selection.clear()
+		}
+	})
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		projectsBatchBar(store, st, rowsMemo)
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+			ui.Dynamic(func() {
+				rows := rowsMemo.Get()
+				if len(rows) == 0 {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(32, 24)).Children(func() {
+						kit.EmptyState(ds.IconPackage, "", i18n.T("projects.effective_empty"))
 					})
-					kit.Divider()
+					return
 				}
+
+				ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, 28, 0)).Children(func() {
+					for _, r := range rows {
+						renderProjectSkillRow(store, st, r, removableKeysMemo)
+					}
+				})
 			})
 		})
 	})
@@ -132,10 +126,30 @@ func aggregateEffectiveSkills(
 					agentSeen: map[domain.AgentID]bool{},
 				}
 				if ps, found := installedByName[strings.ToLower(sk.Name)]; found {
-					b.item.removable = true
-					b.item.storage = ps.Name
-					for _, inst := range ps.Installations {
-						b.item.targets = append(b.item.targets, inst.Target)
+					var matched []domain.InstallTarget
+					if filterAgent == "" {
+						for _, inst := range ps.Installations {
+							matched = append(matched, inst.Target)
+						}
+					} else {
+						for _, inst := range ps.Installations {
+							if string(inst.Target) == filterAgent {
+								matched = append(matched, inst.Target)
+							}
+						}
+						if len(matched) == 0 && sk.Dir != "" {
+							wantDir := filepath.Clean(sk.Dir)
+							for _, inst := range ps.Installations {
+								if filepath.Clean(inst.Path) == wantDir {
+									matched = append(matched, inst.Target)
+								}
+							}
+						}
+					}
+					if len(matched) > 0 {
+						b.item.removable = true
+						b.item.storage = ps.Name
+						b.item.targets = matched
 					}
 				}
 				buckets[key] = b
@@ -337,6 +351,9 @@ func collectPluginGroups(store *app.Store, estimates []domain.AgentContextEstima
 
 func renderProjectPresetsTab(store *app.Store, _ *projectsState) {
 	installOpen := ui.NewSignal(false)
+	installModalOpen := ui.NewSignal(false)
+	installModalPreset := ui.NewSignalFunc[*domain.Preset](nil, nil)
+
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
 			proj := store.Projects.SelectedProject.Get()
@@ -400,15 +417,11 @@ func renderProjectPresetsTab(store *app.Store, _ *projectsState) {
 						ui.Column().Style(s.Width(244), s.Gap(2)).Children(func() {
 							for _, pr := range available {
 								captured := pr
-								targetDir := proj
-								if isGlobal {
-									targetDir = ""
-								}
 								kit.MenuAction(captured.Name, ds.IconLayers, false, func() {
 									installOpen.Set(false)
-									go func() {
-										_ = <-store.Presets.Install(captured.ID, targetDir, []domain.InstallTarget{domain.UniversalTarget})
-									}()
+									pCopy := captured
+									installModalPreset.Set(&pCopy)
+									installModalOpen.Set(true)
 								})
 							}
 						})
@@ -419,4 +432,6 @@ func renderProjectPresetsTab(store *app.Store, _ *projectsState) {
 			})
 		})
 	})
+
+	renderProjectPresetInstallModal(store, installModalOpen, installModalPreset)
 }
