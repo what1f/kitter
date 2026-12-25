@@ -244,7 +244,7 @@ func TestDesktopSkillDescriptionEditSelectAndAddGroupSelector(t *testing.T) {
 	}
 	drainTester(tt, store)
 	// Switch Source to "Existing" (scan input kind) to populate candidates without file picker.
-	if err := tt.Click("skills.sh / GitHub"); err != nil {
+	if err := tt.Click("Git / skills.sh"); err != nil {
 		t.Fatalf("open source select: %v (texts: %v)", err, tt.Texts())
 	}
 	drainTester(tt, store)
