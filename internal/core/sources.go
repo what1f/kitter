@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -260,7 +261,11 @@ func (s *Service) UpdatePluginSkill(ctx context.Context, storageName string, for
 	}
 	defer func() { _ = os.RemoveAll(stagingDir) }()
 
-	cb := extsource.Callbacks{ReadRoots: buildSourceReadRoots(rec.Origin.SourceID, homeDir, fetchInput)}
+	readRootInput := fetchInput
+	if rec.Origin.SourceID == "git" {
+		readRootInput = firstNonEmptyStr(rec.Origin.Meta["repo_url"], rec.Origin.Locator)
+	}
+	cb := extsource.Callbacks{ReadRoots: buildSourceReadRoots(rec.Origin.SourceID, homeDir, readRootInput)}
 	res, err := reg.Fetch(ctx, rec.Origin.SourceID, fetchInput, stagingDir, cb)
 	if err != nil {
 		return err
@@ -378,14 +383,31 @@ func resolveCandidateDir(stagingDir, dir string) string {
 }
 
 func pluginRefetchInput(origin domain.SkillOrigin) string {
-	if origin.SourceID == "git" && origin.Meta["ref"] != "" {
-		repo := strings.TrimSuffix(firstNonEmptyStr(origin.Meta["repo_url"], origin.Locator), ".git")
-		if strings.HasPrefix(repo, "https://github.com/") || strings.HasPrefix(repo, "http://github.com/") {
-			base := repo + "/tree/" + origin.Meta["ref"]
-			if sub := strings.Trim(origin.Meta["subpath"], "/"); sub != "" {
-				return base + "/" + sub
+	if origin.SourceID == "git" {
+		repo := firstNonEmptyStr(origin.Meta["repo_url"], origin.Locator)
+		if repo != "" {
+			ref := strings.TrimSpace(origin.Meta["ref"])
+			refType := strings.TrimSpace(origin.Meta["ref_type"])
+			subpath := strings.Trim(origin.Meta["subpath"], "/")
+			if ref != "" || refType != "" || subpath != "" {
+				payload := struct {
+					Marker  bool   `json:"__kitter_git_refetch"`
+					RepoURL string `json:"repoUrl"`
+					Ref     string `json:"ref"`
+					RefType string `json:"refType"`
+					Subpath string `json:"subpath"`
+				}{
+					Marker:  true,
+					RepoURL: repo,
+					Ref:     ref,
+					RefType: refType,
+					Subpath: subpath,
+				}
+				if raw, err := json.Marshal(payload); err == nil {
+					return string(raw)
+				}
 			}
-			return base
+			return repo
 		}
 	}
 	return firstNonEmptyStr(origin.Locator, origin.Meta["source_root"], origin.Meta["source_dir"])
@@ -403,7 +425,7 @@ func matchRefetchedCandidate(candidates []domain.SourceCandidate, rec domain.Ski
 			return c, true
 		}
 	}
-	if len(candidates) == 1 {
+	if len(candidates) == 1 && wantSub == "" && wantSrc == "" {
 		return candidates[0], true
 	}
 	return domain.SourceCandidate{}, false

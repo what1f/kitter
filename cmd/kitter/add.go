@@ -26,7 +26,7 @@ func (a *appCtx) cmdAdd(args []string) error {
 	case "local":
 		aliasSource = "local"
 		rest = args[1:]
-	case "git", "github", "npx":
+	case "git", "github", "gitlab", "npx":
 		aliasSource = "git"
 		rest = args[1:]
 	case "archive":
@@ -143,6 +143,7 @@ func printAddHelp(w interface{ Write([]byte) (int, error) }) {
   kitter add local <dir> [--copy] [--skill <name>...] [--group <group>] [--json]
   kitter add git <repo|url> [--skill <name>...] [--group <group>] [--json]
   kitter add github <owner/repo> [--skill <name>...] [--group <group>] [--json]
+  kitter add gitlab <url> [--skill <name>...] [--group <group>] [--json]
   kitter add npx <url> [--skill <name>...] [--group <group>] [--json]
   kitter add archive <file> [--skill <name>...] [--group <group>] [--json]
   kitter add claude [<plugin>] [--skill <name>...] [--group <group>] [--json]
