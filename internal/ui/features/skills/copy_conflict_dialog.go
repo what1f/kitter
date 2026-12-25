@@ -56,8 +56,9 @@ func copyConflictDialog(store *app.Store, state *pageState) {
 					return
 				}
 				busy.Set(true)
-				go func() {
-					err := <-retry()
+				retryCh := retry()
+				store.Go(func() {
+					err := <-retryCh
 					store.Post(func() {
 						busy.Set(false)
 						if err != nil {
@@ -66,7 +67,7 @@ func copyConflictDialog(store *app.Store, state *pageState) {
 						}
 						state.copyConflictOpen.Set(false)
 					})
-				}()
+				})
 			}, kit.WithDisabledFunc(func() bool { return busy.Get() }))
 		})
 	})

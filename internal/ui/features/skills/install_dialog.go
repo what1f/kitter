@@ -175,7 +175,7 @@ func installSkillDialog(store *app.Store, state *pageState) {
 					return store.Skills.InstallWithMode(storages[0], proj, targets, mode, force)
 				}
 				installCh := runInstall(false)
-				go func() {
+				store.Go(func() {
 					err := <-installCh
 					store.Post(func() {
 						installing.Set(false)
@@ -183,14 +183,14 @@ func installSkillDialog(store *app.Store, state *pageState) {
 							if handleLocalModConflict(err, state, func() <-chan error {
 								ch := make(chan error, 1)
 								retryCh := runInstall(true)
-								go func() {
+								store.Go(func() {
 									retryErr := <-retryCh
 									if retryErr == nil {
 										store.Post(func() { state.installOpen.Set(false) })
 									}
 									ch <- retryErr
 									close(ch)
-								}()
+								})
 								return ch
 							}) {
 								return
@@ -200,7 +200,7 @@ func installSkillDialog(store *app.Store, state *pageState) {
 						}
 						state.installOpen.Set(false)
 					})
-				}()
+				})
 			}, kit.WithDisabledFunc(func() bool {
 				if installing.Get() {
 					return true
@@ -239,8 +239,9 @@ func deleteSkillDialog(store *app.Store, state *pageState) {
 		}, func() {
 			kit.GhostButton(i18n.T("common.cancel"), func() { state.deleteSkillOpen.Set(false) })
 			kit.DangerButton(i18n.T("common.delete"), func() {
-				go func() {
-					err := <-store.Skills.Remove(storage)
+				removeCh := store.Skills.Remove(storage)
+				store.Go(func() {
+					err := <-removeCh
 					store.Post(func() {
 						if err != nil {
 							kit.NotifyError(i18n.T("errors.generic"), err.Error())
@@ -248,7 +249,7 @@ func deleteSkillDialog(store *app.Store, state *pageState) {
 						}
 						state.deleteSkillOpen.Set(false)
 					})
-				}()
+				})
 			})
 		})
 	})

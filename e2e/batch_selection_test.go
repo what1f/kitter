@@ -175,6 +175,9 @@ func TestSkillsBatchMultiSelectAndActions(t *testing.T) {
 		t.Fatalf("confirm batch Install: %v (texts: %v)", err, tt.Texts())
 	}
 	drainTester(tt, store)
+	if tt.HasText("Install 3 skills") {
+		t.Fatalf("expected batch install dialog to close after install (lastErr=%q texts=%v)", store.Skills.LastError.Peek(), tt.Texts())
+	}
 	for _, name := range []string{"alpha-skill", "beta-skill", "gamma-skill"} {
 		installed := filepath.Join(projectDir, ".agents", "skills", name, "SKILL.md")
 		if _, err := os.Stat(installed); err != nil {
@@ -191,6 +194,9 @@ func TestSkillsBatchMultiSelectAndActions(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
 	drainTester(tt, store)
+	if !tt.HasText(wantAllLabel) {
+		t.Fatalf("expected %q after Cmd+A before batch delete, texts: %v", wantAllLabel, tt.Texts())
+	}
 	if err := tt.Click("Delete"); err != nil {
 		t.Fatalf("click Delete button: %v (texts: %v)", err, tt.Texts())
 	}
