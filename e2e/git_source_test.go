@@ -3,7 +3,10 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,7 +14,9 @@ import (
 	"testing"
 
 	"github.com/what1f/kitter/internal/core"
+	"github.com/what1f/kitter/internal/core/source"
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/platform"
 )
 
@@ -446,6 +451,23 @@ func TestGitSourceSelfHostedGitLabWebURLs(t *testing.T) {
 	if _, err := svc.ScanSource(context.Background(), "", repoBase+"/-/blob/main/does-not-exist.md"); err == nil {
 		t.Fatalf("expected error for non-existent blob path, got nil")
 	}
+	// Blob links missing a file path or pointing to a directory must be rejected as invalid.
+	for _, badBlob := range []string{
+		repoBase + "/-/blob/main",
+		repoBase + "/-/blob/main/",
+		repoBase + "/-/blob/feature/v2",
+		repoBase + "/-/blob",
+		repoBase + "/-/blob/",
+		repoBase + "/-/blob/main/packages/teams/core/skills",
+		repoBase + "/-/blob/main/packages/teams/core/skills/alpha",
+	} {
+		if sessBad, err := svc.ScanSource(context.Background(), "", badBlob); err == nil {
+			_ = sessBad.Close()
+			t.Fatalf("expected invalid blob URL error for %q, got %d candidates", badBlob, len(sessBad.Result.Candidates))
+		} else if !strings.Contains(err.Error(), "Invalid blob URL") && !strings.Contains(err.Error(), "无效的 blob 链接") {
+			t.Fatalf("expected invalid blob URL message for %q, got: %v", badBlob, err)
+		}
+	}
 
 	// Global longest prefix match across branches and tags: tag "release/v2" beats shorter branch "release".
 	f.git(f.work, "checkout", "-q", "-b", "release", "main")
@@ -665,14 +687,14 @@ func TestGitSourceAnnotatedTagUpdateCheck(t *testing.T) {
 		t.Fatalf("annotated tag check update status = %q, want up_to_date (latest=%q)", checkRes.Status, checkRes.LatestRevision)
 	}
 
-	// Legacy record without ref_type (fragment ref): query heads and tags, prefer peeled tag.
-	sessLegacy := scanGitSource(t, svc, fileURL+"#v1")
-	assertNames(t, sessLegacy.Result.Candidates, "legacy-skill", "tag-skill")
-	legacyCand := findCandidate(t, sessLegacy.Result.Candidates, "legacy-skill")
-	if legacyCand.Meta["ref"] != "v1" || legacyCand.Meta["ref_type"] != "" {
-		t.Fatalf("legacy meta ref/ref_type = %q/%q, want v1/empty", legacyCand.Meta["ref"], legacyCand.Meta["ref_type"])
+	// Fragment ref #v1 now detects and persists ref_type="tag" during initial import.
+	sessFragTag := scanGitSource(t, svc, fileURL+"#v1")
+	assertNames(t, sessFragTag.Result.Candidates, "legacy-skill", "tag-skill")
+	fragCand := findCandidate(t, sessFragTag.Result.Candidates, "legacy-skill")
+	if fragCand.Meta["ref"] != "v1" || fragCand.Meta["ref_type"] != "tag" {
+		t.Fatalf("fragment tag meta ref/ref_type = %q/%q, want v1/tag", fragCand.Meta["ref"], fragCand.Meta["ref_type"])
 	}
-	if _, err := sessLegacy.Import([]string{"legacy-skill"}, "Tagged"); err != nil {
+	if _, err := sessFragTag.Import([]string{"legacy-skill"}, "Tagged"); err != nil {
 		t.Fatalf("import legacy-skill: %v", err)
 	}
 	legacySkill, err := svc.ResolveSkill(ctx, "legacy-skill")
@@ -684,7 +706,22 @@ func TestGitSourceAnnotatedTagUpdateCheck(t *testing.T) {
 		t.Fatalf("CheckPluginSourceUpdate(legacy-skill): %v", err)
 	}
 	if checkRes.Status != domain.SourceUpdateUpToDate {
-		t.Fatalf("legacy annotated tag check update status = %q, want up_to_date (latest=%q)", checkRes.Status, checkRes.LatestRevision)
+		t.Fatalf("fragment annotated tag check update status = %q, want up_to_date (latest=%q)", checkRes.Status, checkRes.LatestRevision)
+	}
+	// Pre-existing legacy record without ref_type still checks annotated tags via peeled commit.
+	legacyRecNoType := legacySkill.Record
+	legacyRecNoType.Origin.Meta = map[string]string{
+		"repo_url": fileURL,
+		"ref":      "v1",
+		"commit":   tagCommit,
+		"subpath":  "skills/legacy",
+	}
+	checkRes, err = svc.CheckPluginSourceUpdate(ctx, legacyRecNoType)
+	if err != nil {
+		t.Fatalf("CheckPluginSourceUpdate(legacy record without ref_type): %v", err)
+	}
+	if checkRes.Status != domain.SourceUpdateUpToDate {
+		t.Fatalf("legacy no-ref_type annotated tag status = %q, want up_to_date (latest=%q)", checkRes.Status, checkRes.LatestRevision)
 	}
 
 	// Lightweight tag with ref_type=tags.
@@ -790,6 +827,16 @@ func TestGitSourceRefetchPayloadValidationAndMatch(t *testing.T) {
 	if def.Spec.Input.Placeholder != "owner/repo, GitHub/GitLab URL, or Git URL" {
 		t.Fatalf("placeholder = %q", def.Spec.Input.Placeholder)
 	}
+	desc := def.Descriptor()
+	if got := domain.LocalizedText(desc.InputPlaceholder, desc.InputPlaceholderI18n, "zh-CN"); got == desc.InputPlaceholder || !strings.Contains(got, "GitHub/GitLab") {
+		t.Fatalf("zh-CN input placeholder = %q", got)
+	}
+	if got := domain.LocalizedText(desc.InputLabel, desc.InputLabelI18n, "zh-CN"); got == desc.InputLabel || got == "" {
+		t.Fatalf("zh-CN input label = %q", got)
+	}
+	if got := domain.LocalizedText(desc.Description, desc.DescriptionI18n, "zh-CN"); got == desc.Description || got == "" {
+		t.Fatalf("zh-CN description = %q", got)
+	}
 
 	ctx := context.Background()
 	matches := []string{
@@ -873,5 +920,417 @@ func TestCLIAddGitlabAlias(t *testing.T) {
 	}
 	if second.Added != 0 || second.Skipped != 1 {
 		t.Fatalf("second add gitlab expected skipped=1, got %+v", second)
+	}
+}
+
+func TestGitSourceUpdatePreservesLocalWhenOriginalSkillDeleted(t *testing.T) {
+	// Scenario A: root SKILL.md is deleted and only an unrelated examples/demo/SKILL.md remains.
+	t.Run("root skill deleted leaving unrelated subdir skill", func(t *testing.T) {
+		f := newGitRepoFixture(t, "root-deleted.git")
+		f.writeSkill(".", "root-skill", "Root v1", "root v1 body")
+		f.commitAll("initial root skill")
+		f.push("main")
+
+		svc, _ := newGitSourceService(t)
+		ctx := context.Background()
+		fileURL := gitFileURL(f.bare)
+
+		sess := scanGitSource(t, svc, fileURL)
+		assertNames(t, sess.Result.Candidates, "root-skill")
+		if summary, err := sess.Import([]string{"root-skill"}, "Root"); err != nil || summary.Added != 1 {
+			t.Fatalf("import root-skill: summary=%+v err=%v", summary, err)
+		}
+		before, err := svc.ResolveSkill(ctx, "root-skill")
+		if err != nil {
+			t.Fatalf("ResolveSkill(root-skill): %v", err)
+		}
+
+		if err := os.Remove(filepath.Join(f.work, "SKILL.md")); err != nil {
+			t.Fatalf("remove root SKILL.md: %v", err)
+		}
+		f.writeSkill("examples/demo", "demo", "Demo skill", "demo body")
+		f.commitAll("delete root skill and add demo")
+		f.push("main")
+
+		err = svc.UpdatePluginSkill(ctx, before.Record.EffectiveStorageName(), false)
+		if err == nil {
+			t.Fatal("expected UpdatePluginSkill to fail when root SKILL.md is deleted, got nil")
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound, got %v", err)
+		}
+
+		after, err := svc.ResolveSkill(ctx, "root-skill")
+		if err != nil {
+			t.Fatalf("ResolveSkill after failed update: %v", err)
+		}
+		body := readSkillMD(t, after.Path)
+		if !strings.Contains(body, "root v1 body") || strings.Contains(body, "demo body") {
+			t.Fatalf("local root skill was overwritten:\n%s", body)
+		}
+		if after.Record.Origin.Revision != before.Record.Origin.Revision {
+			t.Fatalf("revision changed on failed update: %q -> %q", before.Record.Origin.Revision, after.Record.Origin.Revision)
+		}
+		if after.Record.Origin.Meta["subpath"] != "" {
+			t.Fatalf("subpath changed on failed update: %q", after.Record.Origin.Meta["subpath"])
+		}
+	})
+
+	// Scenario B: skills/alpha/SKILL.md is deleted and a same-named skill is placed in a nested subdirectory.
+	t.Run("subdir skill deleted leaving same-named nested skill", func(t *testing.T) {
+		f := newGitRepoFixture(t, "subdir-deleted.git")
+		f.writeSkill("skills/alpha", "alpha", "Alpha original", "alpha original body")
+		f.commitAll("initial alpha skill")
+		f.push("main")
+
+		svc, _ := newGitSourceService(t)
+		ctx := context.Background()
+		fileURL := gitFileURL(f.bare)
+
+		sess := scanGitSource(t, svc, fileURL)
+		assertNames(t, sess.Result.Candidates, "alpha")
+		if summary, err := sess.Import([]string{"alpha"}, "Subdir"); err != nil || summary.Added != 1 {
+			t.Fatalf("import alpha: summary=%+v err=%v", summary, err)
+		}
+		before, err := svc.ResolveSkill(ctx, "alpha")
+		if err != nil {
+			t.Fatalf("ResolveSkill(alpha): %v", err)
+		}
+
+		if err := os.Remove(filepath.Join(f.work, "skills", "alpha", "SKILL.md")); err != nil {
+			t.Fatalf("remove skills/alpha/SKILL.md: %v", err)
+		}
+		f.writeSkill("skills/alpha/nested", "alpha", "Alpha nested", "alpha nested body")
+		f.commitAll("replace alpha with nested same-name skill")
+		f.push("main")
+
+		err = svc.UpdatePluginSkill(ctx, before.Record.EffectiveStorageName(), false)
+		if err == nil {
+			t.Fatal("expected UpdatePluginSkill to fail when skills/alpha/SKILL.md is deleted, got nil")
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound, got %v", err)
+		}
+
+		after, err := svc.ResolveSkill(ctx, "alpha")
+		if err != nil {
+			t.Fatalf("ResolveSkill after failed update: %v", err)
+		}
+		body := readSkillMD(t, after.Path)
+		if !strings.Contains(body, "alpha original body") || strings.Contains(body, "alpha nested body") {
+			t.Fatalf("local alpha skill was overwritten:\n%s", body)
+		}
+		if after.Record.Origin.Revision != before.Record.Origin.Revision {
+			t.Fatalf("revision changed on failed update: %q -> %q", before.Record.Origin.Revision, after.Record.Origin.Revision)
+		}
+		if after.Record.Origin.Meta["subpath"] != "skills/alpha" {
+			t.Fatalf("subpath changed on failed update: %q", after.Record.Origin.Meta["subpath"])
+		}
+	})
+
+	// Scenario C: SKILL.md is replaced by a directory named SKILL.md/ -> must NOT overwrite local skill.
+	t.Run("SKILL.md replaced by directory named SKILL.md", func(t *testing.T) {
+		f := newGitRepoFixture(t, "skill-md-dir.git")
+		f.writeSkill("skills/gamma", "gamma", "Gamma original", "gamma original body")
+		f.commitAll("initial gamma")
+		f.push("main")
+
+		svc, _ := newGitSourceService(t)
+		ctx := context.Background()
+		fileURL := gitFileURL(f.bare)
+
+		sess := scanGitSource(t, svc, fileURL)
+		assertNames(t, sess.Result.Candidates, "gamma")
+		if summary, err := sess.Import([]string{"gamma"}, "DirGuard"); err != nil || summary.Added != 1 {
+			t.Fatalf("import gamma: summary=%+v err=%v", summary, err)
+		}
+		before, err := svc.ResolveSkill(ctx, "gamma")
+		if err != nil {
+			t.Fatalf("ResolveSkill(gamma): %v", err)
+		}
+
+		if err := os.Remove(filepath.Join(f.work, "skills", "gamma", "SKILL.md")); err != nil {
+			t.Fatalf("remove SKILL.md: %v", err)
+		}
+		f.writeFile("skills/gamma/SKILL.md/example.md", "not a skill file\n")
+		f.commitAll("replace SKILL.md with directory")
+		f.push("main")
+
+		err = svc.UpdatePluginSkill(ctx, before.Record.EffectiveStorageName(), false)
+		if err == nil {
+			t.Fatal("expected UpdatePluginSkill to fail when SKILL.md becomes a directory, got nil")
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound, got %v", err)
+		}
+		after, err := svc.ResolveSkill(ctx, "gamma")
+		if err != nil {
+			t.Fatalf("ResolveSkill after failed update: %v", err)
+		}
+		if body := readSkillMD(t, after.Path); !strings.Contains(body, "gamma original body") {
+			t.Fatalf("local gamma skill was overwritten:\n%s", body)
+		}
+	})
+}
+
+func TestGitSourceTagImportDoesNotSwitchToSameNameBranch(t *testing.T) {
+	f := newGitRepoFixture(t, "tag-vs-branch.git")
+	f.writeSkill("skills/stable", "stable-skill", "Tag content", "tag content body")
+	tagCommit := f.commitAll("tag stable")
+	f.git(f.work, "tag", "stable")
+	f.push("main", "stable")
+
+	svc, _ := newGitSourceService(t)
+	ctx := context.Background()
+	fileURL := gitFileURL(f.bare)
+
+	// Import via repo.git#stable while only the tag exists.
+	sess := scanGitSource(t, svc, fileURL+"#stable")
+	assertNames(t, sess.Result.Candidates, "stable-skill")
+	cand := findCandidate(t, sess.Result.Candidates, "stable-skill")
+	if cand.Meta["ref"] != "stable" || cand.Meta["ref_type"] != "tag" {
+		t.Fatalf("imported tag meta ref/ref_type = %q/%q, want stable/tag", cand.Meta["ref"], cand.Meta["ref_type"])
+	}
+	if summary, err := sess.Import([]string{"stable-skill"}, "Stable"); err != nil || summary.Added != 1 {
+		t.Fatalf("import stable-skill: summary=%+v err=%v", summary, err)
+	}
+	sk, err := svc.ResolveSkill(ctx, "stable-skill")
+	if err != nil {
+		t.Fatalf("ResolveSkill(stable-skill): %v", err)
+	}
+
+	// Create a branch with the exact same name "stable" and different content while keeping the tag untouched.
+	f.git(f.work, "checkout", "-q", "-b", "stable")
+	f.writeSkill("skills/stable", "stable-skill", "Branch content", "branch content body")
+	f.commitAll("branch stable diverges")
+	f.push("refs/heads/stable:refs/heads/stable")
+
+	checkRes, err := svc.CheckPluginSourceUpdate(ctx, sk.Record)
+	if err != nil {
+		t.Fatalf("CheckPluginSourceUpdate: %v", err)
+	}
+	if checkRes.Status != domain.SourceUpdateUpToDate {
+		t.Fatalf("tag-installed skill check update status = %q (latest=%q), want up_to_date", checkRes.Status, checkRes.LatestRevision)
+	}
+
+	if err := svc.UpdatePluginSkill(ctx, sk.Record.EffectiveStorageName(), false); err != nil {
+		t.Fatalf("UpdatePluginSkill(stable-skill): %v", err)
+	}
+	updated, err := svc.ResolveSkill(ctx, "stable-skill")
+	if err != nil {
+		t.Fatalf("ResolveSkill after update: %v", err)
+	}
+	body := readSkillMD(t, updated.Path)
+	if !strings.Contains(body, "tag content body") || strings.Contains(body, "branch content body") {
+		t.Fatalf("tag-installed skill switched to branch content:\n%s", body)
+	}
+	if updated.Record.Origin.Meta["ref_type"] != "tag" || updated.Record.Origin.Meta["commit"] != tagCommit {
+		t.Fatalf("tag metadata drifted: %+v", updated.Record.Origin.Meta)
+	}
+
+	// Symmetric check: import branch feature/v2, add same-name tag, delete branch -> must error, not switch to tag.
+	f.git(f.work, "checkout", "-q", "-b", "feature/v2", "main")
+	f.writeSkill("skills/feat", "feat-skill", "Feature branch", "feature branch body")
+	f.commitAll("feature branch")
+	f.push("feature/v2")
+
+	sessFeat := scanGitSource(t, svc, fileURL+"#feature/v2")
+	featCand := findCandidate(t, sessFeat.Result.Candidates, "feat-skill")
+	if featCand.Meta["ref"] != "feature/v2" || featCand.Meta["ref_type"] != "branch" {
+		t.Fatalf("feature branch meta ref/ref_type = %q/%q, want feature/v2/branch", featCand.Meta["ref"], featCand.Meta["ref_type"])
+	}
+	if summary, err := sessFeat.Import([]string{"feat-skill"}, "Feat"); err != nil || summary.Added != 1 {
+		t.Fatalf("import feat-skill: summary=%+v err=%v", summary, err)
+	}
+	featSkill, err := svc.ResolveSkill(ctx, "feat-skill")
+	if err != nil {
+		t.Fatalf("ResolveSkill(feat-skill): %v", err)
+	}
+
+	f.writeSkill("skills/feat", "feat-skill", "Feature tag", "feature tag body")
+	f.commitAll("feature tag content")
+	f.git(f.work, "tag", "feature/v2")
+	f.push("refs/tags/feature/v2")
+	f.git(f.work, "push", "-q", "origin", ":refs/heads/feature/v2")
+
+	checkFeat, err := svc.CheckPluginSourceUpdate(ctx, featSkill.Record)
+	if err != nil {
+		t.Fatalf("CheckPluginSourceUpdate(deleted branch): %v", err)
+	}
+	if checkFeat.Status != domain.SourceUpdateError {
+		t.Fatalf("deleted branch shadowed by tag: status = %q, want error", checkFeat.Status)
+	}
+	if err := svc.UpdatePluginSkill(ctx, featSkill.Record.EffectiveStorageName(), false); err == nil {
+		t.Fatal("expected UpdatePluginSkill to fail when branch is deleted even if same-name tag exists")
+	}
+}
+
+func TestGitSourceSha256Repository(t *testing.T) {
+	if _, ok := platform.FindTool("git"); !ok {
+		t.Skip("git not installed in test environment")
+	}
+	root := t.TempDir()
+	bare := filepath.Join(root, "sha256-repo.git")
+	work := filepath.Join(root, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := platform.RunGit(ctx, root, "init", "--bare", "--object-format=sha256", "-q", "-b", "main", bare); err != nil {
+		t.Skipf("git does not support --object-format=sha256 in this environment: %v", err)
+	}
+	f := &gitRepoFixture{t: t, ctx: ctx, root: root, bare: bare, work: work}
+	f.git(root, "init", "--object-format=sha256", "-q", "-b", "main", work)
+	f.git(work, "config", "user.name", "Kitter Test")
+	f.git(work, "config", "user.email", "kitter-test@example.invalid")
+	f.git(work, "remote", "add", "origin", bare)
+
+	f.writeSkill("skills/sha", "sha-skill", "SHA256 v1", "sha256 v1 body")
+	commit1 := f.commitAll("sha256 v1")
+	if len(commit1) != 64 {
+		t.Fatalf("expected 64-char SHA-256 commit OID, got %q (len=%d)", commit1, len(commit1))
+	}
+	f.git(work, "tag", "v1")
+	f.push("main", "v1")
+
+	svc, _ := newGitSourceService(t)
+	fileURL := gitFileURL(bare)
+
+	// 1. Import pinned by 64-char SHA-256 commit OID.
+	sessOID := scanGitSource(t, svc, fileURL+"#"+commit1)
+	assertNames(t, sessOID.Result.Candidates, "sha-skill")
+	oidCand := findCandidate(t, sessOID.Result.Candidates, "sha-skill")
+	if oidCand.Meta["ref"] != commit1 || oidCand.Meta["ref_type"] != "commit" {
+		t.Fatalf("sha256 OID meta = %+v", oidCand.Meta)
+	}
+
+	// 2. Import by tag (#v1) on SHA-256 repo.
+	sessTag := scanGitSource(t, svc, fileURL+"#v1")
+	assertNames(t, sessTag.Result.Candidates, "sha-skill")
+	tagCand := findCandidate(t, sessTag.Result.Candidates, "sha-skill")
+	if tagCand.Meta["ref"] != "v1" || tagCand.Meta["ref_type"] != "tag" {
+		t.Fatalf("sha256 tag meta = %+v", tagCand.Meta)
+	}
+
+	// 3. Import by branch (#main) on SHA-256 repo; verify tree-check ignores unrelated commits and detects real changes.
+	sessBranch := scanGitSource(t, svc, fileURL+"#main")
+	assertNames(t, sessBranch.Result.Candidates, "sha-skill")
+	branchCand := findCandidate(t, sessBranch.Result.Candidates, "sha-skill")
+	if branchCand.Meta["ref"] != "main" || branchCand.Meta["ref_type"] != "branch" {
+		t.Fatalf("sha256 branch meta = %+v", branchCand.Meta)
+	}
+	if summary, err := sessBranch.Import([]string{"sha-skill"}, "SHA256"); err != nil || summary.Added != 1 {
+		t.Fatalf("import sha-skill: summary=%+v err=%v", summary, err)
+	}
+	sk, err := svc.ResolveSkill(ctx, "sha-skill")
+	if err != nil {
+		t.Fatalf("ResolveSkill(sha-skill): %v", err)
+	}
+
+	// Unrelated commit must stay up_to_date via SHA-256 tree-check.
+	f.writeFile("docs/unrelated.md", "unrelated change\n")
+	f.commitAll("unrelated sha256 commit")
+	f.push("main")
+
+	checkUnrelated, err := svc.CheckPluginSourceUpdate(ctx, sk.Record)
+	if err != nil {
+		t.Fatalf("CheckPluginSourceUpdate(sha256 unrelated): %v", err)
+	}
+	if checkUnrelated.Status != domain.SourceUpdateUpToDate {
+		t.Fatalf("sha256 unrelated commit status = %q (err=%q), want up_to_date", checkUnrelated.Status, checkUnrelated.Error)
+	}
+
+	// Changing the target skill dir must report update_available with the new subdir tree OID.
+	f.writeSkill("skills/sha", "sha-skill", "SHA256 v2", "sha256 v2 body")
+	commit2 := f.commitAll("sha256 v2")
+	wantTreeOID := f.git(work, "rev-parse", "HEAD:skills/sha")
+	f.push("main")
+
+	checkRes, err := svc.CheckPluginSourceUpdate(ctx, sk.Record)
+	if err != nil {
+		t.Fatalf("CheckPluginSourceUpdate(sha256): %v", err)
+	}
+	if checkRes.Status != domain.SourceUpdateAvailable {
+		t.Fatalf("sha256 checkUpdate status = %q (err=%q), want update_available", checkRes.Status, checkRes.Error)
+	}
+	if checkRes.LatestRevision != wantTreeOID {
+		t.Fatalf("sha256 checkUpdate latestRevision = %q, want tree OID %q", checkRes.LatestRevision, wantTreeOID)
+	}
+	if err := svc.UpdatePluginSkill(ctx, sk.Record.EffectiveStorageName(), false); err != nil {
+		t.Fatalf("UpdatePluginSkill(sha256): %v", err)
+	}
+	updated, err := svc.ResolveSkill(ctx, "sha-skill")
+	if err != nil {
+		t.Fatalf("ResolveSkill after sha256 update: %v", err)
+	}
+	if body := readSkillMD(t, updated.Path); !strings.Contains(body, "sha256 v2 body") {
+		t.Fatalf("sha256 updated SKILL.md missing v2:\n%s", body)
+	}
+	if updated.Record.Origin.Meta["commit"] != commit2 {
+		t.Fatalf("sha256 updated commit = %q, want %q", updated.Record.Origin.Meta["commit"], commit2)
+	}
+
+	// 4. Legacy source.CheckoutGit with 64-char SHA-256 commit OID.
+	legacyDest := filepath.Join(t.TempDir(), "legacy-sha256")
+	gotCommit, err := source.CheckoutGit(ctx, domain.RemoteSkill{Repo: fileURL, Ref: commit1}, legacyDest)
+	if err != nil {
+		t.Fatalf("source.CheckoutGit(sha256 OID): %v", err)
+	}
+	if gotCommit != commit1 {
+		t.Fatalf("legacy CheckoutGit commit = %q, want %q", gotCommit, commit1)
+	}
+}
+
+func TestGitSourceAuthHintLocalization(t *testing.T) {
+	if _, ok := platform.FindTool("git"); !ok {
+		t.Skip("git not installed in test environment")
+	}
+	prevLang := i18n.CurrentLanguage()
+	t.Cleanup(func() { i18n.SetLanguage(prevLang) })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Kitter Test"`)
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+
+	svc, _ := newGitSourceService(t)
+	ctx := context.Background()
+	repoURL := srv.URL + "/private/repo.git"
+
+	// English locale -> English auth hint.
+	i18n.SetLanguage(domain.LanguageEn)
+	_, err := svc.ScanSource(ctx, "git", repoURL)
+	if err == nil {
+		t.Fatal("expected auth failure in en locale, got nil")
+	}
+	if !strings.Contains(err.Error(), "verify your SSH key or Git credentials") {
+		t.Fatalf("en auth error missing English hint: %v", err)
+	}
+
+	// Chinese locale -> Chinese auth hint on both fetch and checkUpdate.
+	i18n.SetLanguage(domain.LanguageZhCN)
+	_, err = svc.ScanSource(ctx, "git", repoURL)
+	if err == nil {
+		t.Fatal("expected auth failure in zh-CN locale, got nil")
+	}
+	if !strings.Contains(err.Error(), "私有或自建仓库请检查当前主机的 SSH 密钥或 Git 凭据配置") {
+		t.Fatalf("zh-CN auth error missing Chinese hint: %v", err)
+	}
+
+	checkRes, err := svc.CheckPluginSourceUpdate(ctx, domain.SkillRecord{
+		Name: "priv",
+		Origin: domain.SkillOrigin{
+			Type:     domain.OriginPlugin,
+			SourceID: "git",
+			Locator:  repoURL,
+			Meta:     map[string]string{"repo_url": repoURL},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CheckPluginSourceUpdate(auth failure): %v", err)
+	}
+	if checkRes.Status != domain.SourceUpdateError || !strings.Contains(checkRes.Error, "私有或自建仓库请检查当前主机的 SSH 密钥或 Git 凭据配置") {
+		t.Fatalf("zh-CN checkUpdate auth error = %+v", checkRes)
 	}
 }

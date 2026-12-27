@@ -272,6 +272,12 @@ func (s *Service) UpdatePluginSkill(ctx context.Context, storageName string, for
 	}
 	matched, ok := matchRefetchedCandidate(res.Candidates, rec)
 	if !ok {
+		if isGitRepoOrigin(rec.Origin) {
+			if wantSub := strings.Trim(rec.Origin.Meta["subpath"], "/"); wantSub != "" {
+				return fmt.Errorf("%s: %w", i18n.T("errors.git_skill_missing_at_path", "path", wantSub), domain.ErrNotFound)
+			}
+			return fmt.Errorf("%s: %w", i18n.T("errors.git_skill_missing_at_root"), domain.ErrNotFound)
+		}
 		return fmt.Errorf("skill %q not found in source %q: %w", rec.Name, rec.Origin.SourceID, domain.ErrNotFound)
 	}
 	candDir := resolveCandidateDir(stagingDir, matched.Dir)
@@ -382,26 +388,56 @@ func resolveCandidateDir(stagingDir, dir string) string {
 	return filepath.Join(stagingDir, filepath.FromSlash(d))
 }
 
+func isGitRepoOrigin(origin domain.SkillOrigin) bool {
+	if origin.SourceID != "git" {
+		return false
+	}
+	return strings.TrimSpace(origin.Meta["well_known_url"]) == "" &&
+		strings.TrimSpace(origin.Meta["well_known_origin"]) == ""
+}
+
+func isHexOIDLen(s string, want int) bool {
+	if len(s) != want {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func pluginRefetchInput(origin domain.SkillOrigin) string {
-	if origin.SourceID == "git" {
+	if isGitRepoOrigin(origin) {
 		repo := firstNonEmptyStr(origin.Meta["repo_url"], origin.Locator)
 		if repo != "" {
 			ref := strings.TrimSpace(origin.Meta["ref"])
 			refType := strings.TrimSpace(origin.Meta["ref_type"])
 			subpath := strings.Trim(origin.Meta["subpath"], "/")
-			if ref != "" || refType != "" || subpath != "" {
+			objectFormat := ""
+			commit := strings.TrimSpace(origin.Meta["commit"])
+			if isHexOIDLen(commit, 64) {
+				objectFormat = "sha256"
+			} else if isHexOIDLen(commit, 40) {
+				objectFormat = "sha1"
+			}
+			if ref != "" || refType != "" || subpath != "" || objectFormat == "sha256" {
 				payload := struct {
-					Marker  bool   `json:"__kitter_git_refetch"`
-					RepoURL string `json:"repoUrl"`
-					Ref     string `json:"ref"`
-					RefType string `json:"refType"`
-					Subpath string `json:"subpath"`
+					Marker       bool   `json:"__kitter_git_refetch"`
+					RepoURL      string `json:"repoUrl"`
+					Ref          string `json:"ref"`
+					RefType      string `json:"refType"`
+					Subpath      string `json:"subpath"`
+					ObjectFormat string `json:"objectFormat,omitempty"`
 				}{
-					Marker:  true,
-					RepoURL: repo,
-					Ref:     ref,
-					RefType: refType,
-					Subpath: subpath,
+					Marker:       true,
+					RepoURL:      repo,
+					Ref:          ref,
+					RefType:      refType,
+					Subpath:      subpath,
+					ObjectFormat: objectFormat,
 				}
 				if raw, err := json.Marshal(payload); err == nil {
 					return string(raw)
@@ -415,6 +451,17 @@ func pluginRefetchInput(origin domain.SkillOrigin) string {
 
 func matchRefetchedCandidate(candidates []domain.SourceCandidate, rec domain.SkillRecord) (domain.SourceCandidate, bool) {
 	wantSub, wantSrc := strings.Trim(rec.Origin.Meta["subpath"], "/"), rec.Origin.Meta["source_dir"]
+	if isGitRepoOrigin(rec.Origin) {
+		// For Git repositories, strictly require the SKILL.md to remain at its original
+		// directory (including "" for the repository root) so deleting it cannot silently
+		// replace the local skill with an unrelated or nested skill.
+		for _, c := range candidates {
+			if strings.Trim(c.Subpath, "/") == wantSub {
+				return c, true
+			}
+		}
+		return domain.SourceCandidate{}, false
+	}
 	for _, c := range candidates {
 		if (wantSub != "" && strings.Trim(c.Subpath, "/") == wantSub) || (wantSrc != "" && c.Meta["source_dir"] == wantSrc) {
 			return c, true

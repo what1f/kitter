@@ -257,8 +257,9 @@ func addSkillDialog(store *app.Store, state *pageState) {
 }
 
 func renderAddressSourceInput(desc domain.SourcePluginDescriptor, address *ui.Signal[string], scanning *ui.Signal[bool], onScan func()) {
-	label := firstNonEmpty(desc.InputLabel, i18n.T("add.address"))
-	ph := firstNonEmpty(desc.InputPlaceholder, i18n.T("add.source_placeholder"))
+	locale := i18n.LocaleFor(i18n.CurrentLanguage())
+	label := firstNonEmpty(domain.LocalizedText(desc.InputLabel, desc.InputLabelI18n, locale), i18n.T("add.address"))
+	ph := firstNonEmpty(domain.LocalizedText(desc.InputPlaceholder, desc.InputPlaceholderI18n, locale), i18n.T("add.source_placeholder"))
 	kit.Field(label, func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
@@ -272,7 +273,8 @@ func renderAddressSourceInput(desc domain.SourcePluginDescriptor, address *ui.Si
 }
 
 func renderFileSourceInput(store *app.Store, desc domain.SourcePluginDescriptor, pickedPath *ui.Signal[string], onPicked func(string)) {
-	title := firstNonEmpty(desc.InputLabel, i18n.T("add.choose_file"))
+	locale := i18n.LocaleFor(i18n.CurrentLanguage())
+	title := firstNonEmpty(domain.LocalizedText(desc.InputLabel, desc.InputLabelI18n, locale), i18n.T("add.choose_file"))
 	if p := strings.TrimSpace(pickedPath.Get()); p != "" {
 		title = abbreviateHome(p, store.HomeDir())
 	}

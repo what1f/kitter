@@ -2,6 +2,8 @@ package source
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/what1f/kitter/internal/domain"
@@ -75,6 +77,18 @@ func TestParseRemoteURLCustomGitLabAndBlobURLs(t *testing.T) {
 		{
 			name:     "unsafe decoded subpath rejected",
 			input:    "https://gitlab.corp.com/team/subteam/repo/-/tree/main/%2e%2e/secret",
+			wantErr:  true,
+			wantRepo: "",
+		},
+		{
+			name:     "gitlab blob missing file path rejected",
+			input:    "https://gitlab.corp.com/team/subteam/repo/-/blob/main",
+			wantErr:  true,
+			wantRepo: "",
+		},
+		{
+			name:     "github blob missing file path rejected",
+			input:    "https://github.com/acme/tools/blob/main",
 			wantErr:  true,
 			wantRepo: "",
 		},
@@ -171,5 +185,44 @@ func TestParseGitTargetPreservesFragmentRefAndSkill(t *testing.T) {
 	}
 	if blobTarget.Source.Subdir != "skills/demo" {
 		t.Fatalf("blob anchor Subdir = %q, want skills/demo", blobTarget.Source.Subdir)
+	}
+	if blobTarget.blobPath != "skills/demo/SKILL.md" {
+		t.Fatalf("blobPath = %q, want skills/demo/SKILL.md", blobTarget.blobPath)
+	}
+}
+
+func TestResolveBlobSubdirRequiresRegularFileAndEnclosingSkill(t *testing.T) {
+	repo := t.TempDir()
+	skillDir := filepath.Join(repo, "skills", "demo")
+	refDir := filepath.Join(skillDir, "references")
+	if err := os.MkdirAll(refDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: demo\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, "guide.md"), []byte("# Guide\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Directory path must be rejected as invalid.
+	if _, err := resolveBlobSubdir(repo, "skills"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("resolveBlobSubdir(dir) = %v, want ErrInvalidArgument", err)
+	}
+	// Missing file must be rejected as invalid.
+	if _, err := resolveBlobSubdir(repo, "skills/demo/missing.md"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("resolveBlobSubdir(missing) = %v, want ErrInvalidArgument", err)
+	}
+	// File without enclosing SKILL.md must fail with ErrNotFound.
+	if _, err := resolveBlobSubdir(repo, "README.md"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("resolveBlobSubdir(README.md) = %v, want ErrNotFound", err)
+	}
+	// Nested reference file walks up to the enclosing SKILL.md directory.
+	got, err := resolveBlobSubdir(repo, "skills/demo/references/guide.md")
+	if err != nil || got != "skills/demo" {
+		t.Fatalf("resolveBlobSubdir(guide.md) = (%q, %v), want (skills/demo, nil)", got, err)
 	}
 }

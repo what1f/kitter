@@ -88,12 +88,97 @@ func TestMatchRefetchedCandidateDoesNotOverwriteUnrelatedSubpath(t *testing.T) {
 	if got, ok := matchRefetchedCandidate(unrelated, rec); ok {
 		t.Fatalf("expected no match when original subpath skill was replaced by nested unrelated skill, got %+v", got)
 	}
+	// Even a same-named skill in a nested subdirectory must NOT replace the deleted original subpath.
+	nestedSameName := []domain.SourceCandidate{
+		{Name: "alpha", Subpath: "skills/alpha/nested"},
+	}
+	if got, ok := matchRefetchedCandidate(nestedSameName, rec); ok {
+		t.Fatalf("expected no match for same-named skill in nested subdir, got %+v", got)
+	}
 	// Renaming the skill at the exact same subpath still matches.
 	renamedSameSubpath := []domain.SourceCandidate{
 		{Name: "alpha-renamed", Subpath: "skills/alpha"},
 	}
 	if got, ok := matchRefetchedCandidate(renamedSameSubpath, rec); !ok || got.Name != "alpha-renamed" {
 		t.Fatalf("expected exact subpath match to succeed, got %+v ok=%v", got, ok)
+	}
+
+	// Root-level Git skill (empty subpath) must NOT match a subdirectory skill even if it is the sole candidate.
+	rootRec := domain.SkillRecord{
+		Name: "root-skill",
+		Origin: domain.SkillOrigin{
+			Type:     domain.OriginPlugin,
+			SourceID: "git",
+			Meta:     map[string]string{"repo_url": "https://gitlab.corp.com/team/repo.git"},
+		},
+	}
+	subdirOnly := []domain.SourceCandidate{
+		{Name: "demo", Subpath: "examples/demo"},
+	}
+	if got, ok := matchRefetchedCandidate(subdirOnly, rootRec); ok {
+		t.Fatalf("expected root git skill not to match examples/demo, got %+v", got)
+	}
+	rootMatch := []domain.SourceCandidate{
+		{Name: "root-renamed", Subpath: ""},
+	}
+	if got, ok := matchRefetchedCandidate(rootMatch, rootRec); !ok || got.Name != "root-renamed" {
+		t.Fatalf("expected root git skill to match empty subpath, got %+v ok=%v", got, ok)
+	}
+
+	// Well-known records share SourceID "git" and must still match normally.
+	wellKnownRec := domain.SkillRecord{
+		Name: "demo",
+		Origin: domain.SkillOrigin{
+			Type:     domain.OriginPlugin,
+			SourceID: "git",
+			Meta:     map[string]string{"well_known_url": "https://example.com/.well-known/agent-skills/demo/SKILL.md"},
+		},
+	}
+	if got, ok := matchRefetchedCandidate([]domain.SourceCandidate{{Name: "demo", Subpath: "demo"}}, wellKnownRec); !ok || got.Name != "demo" {
+		t.Fatalf("expected well-known candidate to match, got %+v ok=%v", got, ok)
+	}
+}
+
+func TestPluginRefetchInputCarriesSha256ObjectFormat(t *testing.T) {
+	sha256Commit := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	origin := domain.SkillOrigin{
+		Type:     domain.OriginPlugin,
+		SourceID: "git",
+		Locator:  "https://gitlab.corp.com/team/repo.git",
+		Meta: map[string]string{
+			"repo_url": "https://gitlab.corp.com/team/repo.git",
+			"ref":      "main",
+			"ref_type": "branch",
+			"commit":   sha256Commit,
+		},
+	}
+	input := pluginRefetchInput(origin)
+	var payload struct {
+		ObjectFormat string `json:"objectFormat"`
+	}
+	if err := json.Unmarshal([]byte(input), &payload); err != nil {
+		t.Fatalf("unmarshal sha256 refetch input: %v", err)
+	}
+	if payload.ObjectFormat != "sha256" {
+		t.Fatalf("objectFormat = %q, want sha256", payload.ObjectFormat)
+	}
+
+	sha1Origin := origin
+	sha1Origin.Meta = map[string]string{
+		"repo_url": "https://gitlab.corp.com/team/repo.git",
+		"ref":      "main",
+		"ref_type": "branch",
+		"commit":   "0123456789abcdef0123456789abcdef01234567",
+	}
+	sha1Input := pluginRefetchInput(sha1Origin)
+	var sha1Payload struct {
+		ObjectFormat string `json:"objectFormat"`
+	}
+	if err := json.Unmarshal([]byte(sha1Input), &sha1Payload); err != nil {
+		t.Fatalf("unmarshal sha1 refetch input: %v", err)
+	}
+	if sha1Payload.ObjectFormat != "sha1" {
+		t.Fatalf("sha1 objectFormat = %q, want sha1", sha1Payload.ObjectFormat)
 	}
 }
 

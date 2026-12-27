@@ -13,8 +13,9 @@ import (
 
 // GitTarget represents a normalized repository reference plus optional skill filter.
 type GitTarget struct {
-	Source domain.RemoteSkill
-	Skill  string
+	Source   domain.RemoteSkill
+	Skill    string
+	blobPath string
 }
 
 // NormalizeNpxSource extracts the target repository/URL from an `npx skills add ...`
@@ -93,11 +94,11 @@ func ParseGitTarget(input string) (GitTarget, error) {
 		}
 		target = parsed
 	default:
-		src, err := parseRemoteURL(base)
+		src, blobPath, err := parseRemoteURLWithBlob(base)
 		if err != nil {
 			return GitTarget{}, err
 		}
-		target = GitTarget{Source: src}
+		target = GitTarget{Source: src, blobPath: blobPath}
 	}
 
 	hadParsedRef := target.Source.Ref != ""
@@ -113,6 +114,11 @@ func ParseGitTarget(input string) (GitTarget, error) {
 }
 
 func parseRemoteURL(input string) (domain.RemoteSkill, error) {
+	src, _, err := parseRemoteURLWithBlob(input)
+	return src, err
+}
+
+func parseRemoteURLWithBlob(input string) (domain.RemoteSkill, string, error) {
 	src := domain.RemoteSkill{Repo: input}
 	u, err := url.Parse(input)
 	if err == nil && u.Scheme != "" && u.Host != "" {
@@ -125,7 +131,7 @@ func parseRemoteURL(input string) (domain.RemoteSkill, error) {
 		for _, raw := range rawParts {
 			decoded, decErr := url.PathUnescape(raw)
 			if decErr != nil {
-				return domain.RemoteSkill{}, fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+				return domain.RemoteSkill{}, "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
 			}
 			parts = append(parts, decoded)
 		}
@@ -153,6 +159,7 @@ func parseRemoteURL(input string) (domain.RemoteSkill, error) {
 			}
 		}
 
+		var blobPath string
 		if treeIdx >= 1 {
 			refIdx := treeIdx + offset
 			var subParts []string
@@ -162,13 +169,21 @@ func parseRemoteURL(input string) (domain.RemoteSkill, error) {
 					subParts = parts[refIdx+1:]
 				}
 			}
-			if isBlob && len(subParts) > 0 {
+			if isBlob {
+				if len(subParts) == 0 {
+					return domain.RemoteSkill{}, "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+				}
+				fullBlob := strings.Join(subParts, "/")
+				if !isSafeRelativePath(fullBlob) {
+					return domain.RemoteSkill{}, "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+				}
+				blobPath = fullBlob
 				subParts = subParts[:len(subParts)-1]
 			}
 			if len(subParts) > 0 {
 				sub := strings.Join(subParts, "/")
 				if !isSafeRelativePath(sub) {
-					return domain.RemoteSkill{}, fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+					return domain.RemoteSkill{}, "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
 				}
 				src.Subdir = sub
 			}
@@ -180,12 +195,12 @@ func parseRemoteURL(input string) (domain.RemoteSkill, error) {
 		} else if hadQueryOrFragment {
 			src.Repo = strings.TrimSuffix(u.String(), "/")
 		}
-		return src, nil
+		return src, blobPath, nil
 	}
 	if strings.HasPrefix(input, "git@") {
-		return src, nil
+		return src, "", nil
 	}
-	return domain.RemoteSkill{}, fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+	return domain.RemoteSkill{}, "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
 }
 
 func isLocalGitPath(input string) bool {

@@ -1,7 +1,22 @@
 import { defineSource } from "kitter-source";
 
-const AUTH_HINT =
-  "Hint: for private or self-hosted repositories, verify your SSH key or Git credentials for this host (interactive prompts are disabled).";
+const AUTH_HINT = {
+  en: "Hint: for private or self-hosted repositories, verify your SSH key or Git credentials for this host (interactive prompts are disabled).",
+  "zh-CN": "提示：私有或自建仓库请检查当前主机的 SSH 密钥或 Git 凭据配置（已禁用交互式密码提示）。",
+};
+
+const BLOB_URL_INVALID = {
+  en: "Invalid blob URL: must point to a file inside the repository",
+  "zh-CN": "无效的 blob 链接：必须指向仓库内的具体文件",
+};
+
+function pickLocale(locale, table) {
+  const loc = String(locale || "").trim().toLowerCase();
+  if (loc.startsWith("zh")) {
+    return table["zh-CN"] || table.en;
+  }
+  return table.en;
+}
 
 function parseGitHubShorthand(raw) {
   const s = raw.trim();
@@ -71,31 +86,35 @@ function decodePathToSafeSubpath(rawPath) {
   return joined;
 }
 
+function isSha256OID(s) {
+  return typeof s === "string" && s.length === 64 && /^[0-9a-fA-F]+$/.test(s);
+}
+
 function isGitOID(s) {
   return typeof s === "string" && (s.length === 40 || s.length === 64) && /^[0-9a-fA-F]+$/.test(s);
 }
 
 function looksLikeAuthFailure(text) {
   const t = String(text || "").toLowerCase();
-  return /(authentication failed|permission denied|publickey|terminal prompts disabled|could not read username|could not read password|repository not found|access denied|unauthorized|host key verification failed|http basic: access denied|\b401\b|\b403\b)/.test(
+  return /(authentication failed|permission denied|publickey|terminal prompts disabled|could not read username|could not read password|repository not found|access denied|unauthorized|host key verification failed|http basic: access denied|\b401\b|\b403\b|鉴权失败|认证失败|身份验证失败|权限被拒绝|权限不足|无法读取用户名|无法读取密码|终端提示已禁用|未找到仓库|仓库不存在|访问被拒绝|主机密钥验证失败)/.test(
     t,
   );
 }
 
-function formatGitError(prefix, res) {
+function formatGitError(ctx, prefix, res) {
   const detail = String((res && (res.stderr || res.stdout)) || "").trim();
   let msg = detail ? `${prefix}: ${detail}` : prefix;
   if (looksLikeAuthFailure(detail)) {
-    msg += `\n${AUTH_HINT}`;
+    msg += `\n${pickLocale(ctx && ctx.locale, AUTH_HINT)}`;
   }
   return msg;
 }
 
-function gitErrorDetail(res, fallback) {
+function gitErrorDetail(ctx, res, fallback) {
   const detail = String((res && (res.stderr || res.stdout)) || "").trim();
   let msg = detail || fallback;
   if (looksLikeAuthFailure(detail)) {
-    msg += `\n${AUTH_HINT}`;
+    msg += `\n${pickLocale(ctx && ctx.locale, AUTH_HINT)}`;
   }
   return msg;
 }
@@ -150,6 +169,8 @@ function parseRefetchInput(raw) {
   if (!repoUrl) return null;
   const ref = typeof obj.ref === "string" ? obj.ref.trim() : "";
   const refType = typeof obj.refType === "string" ? obj.refType.trim().toLowerCase() : "";
+  const rawObjFmt = typeof obj.objectFormat === "string" ? obj.objectFormat.trim().toLowerCase() : "";
+  const objectFormat = rawObjFmt === "sha256" || rawObjFmt === "sha1" ? rawObjFmt : "";
   let subpath = typeof obj.subpath === "string" ? obj.subpath.replace(/^\/+|\/+$/g, "") : "";
   if (subpath && !isSafeRelativeSubpath(subpath)) {
     throw new Error(`Unsafe subpath in refetch payload: "${subpath}"`);
@@ -157,12 +178,14 @@ function parseRefetchInput(raw) {
   const derived = deriveRepoMetadata(repoUrl);
   return {
     kind: "git",
+    isRefetch: true,
     repoUrl,
     webUrl: typeof obj.webUrl === "string" ? obj.webUrl : derived.webUrl,
     label: typeof obj.label === "string" && obj.label ? obj.label : derived.label,
     defaultGroup: typeof obj.defaultGroup === "string" && obj.defaultGroup ? obj.defaultGroup : derived.defaultGroup,
     ref,
     refType,
+    objectFormat,
     subpath,
     skillFilter: "",
     isBlob: false,
@@ -193,10 +216,13 @@ function parseWebTreeUrl(raw) {
   }
   url = url.replace(/\/+$/, "");
 
-  let m = url.match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/(tree|blob)\/(.+)$/i);
+  let m = url.match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/(tree|blob)(?:\/(.*))?$/i);
   if (m) {
     const owner = m[1];
     const repo = m[2].replace(/\.git$/i, "");
+    const mode = m[3].toLowerCase();
+    const tail = m[4] || "";
+    if (mode === "tree" && !tail) return null;
     return {
       kind: "git",
       repoUrl: `https://github.com/${owner}/${repo}.git`,
@@ -207,18 +233,21 @@ function parseWebTreeUrl(raw) {
       refType: "",
       subpath: "",
       skillFilter: "",
-      isBlob: m[3].toLowerCase() === "blob",
-      rawRefAndSubpath: m[4],
+      isBlob: mode === "blob",
+      rawRefAndSubpath: tail,
       refTypeHint,
     };
   }
 
-  m = url.match(/^(https?:\/\/[^/\s]+)\/(.+?)\/-\/(tree|blob)\/(.+)$/i);
+  m = url.match(/^(https?:\/\/[^/\s]+)\/(.+?)\/-\/(tree|blob)(?:\/(.*))?$/i);
   if (m) {
     const origin = m[1];
     let projectPath = m[2].replace(/^\/+|\/+$/g, "");
     projectPath = projectPath.replace(/\.git$/i, "");
     if (!projectPath) return null;
+    const mode = m[3].toLowerCase();
+    const tail = m[4] || "";
+    if (mode === "tree" && !tail) return null;
     const repoBase = `${origin}/${projectPath}`;
     const segs = projectPath.split("/").filter(Boolean);
     const repoName = segs.length ? segs[segs.length - 1] : "repository";
@@ -232,8 +261,8 @@ function parseWebTreeUrl(raw) {
       refType: "",
       subpath: "",
       skillFilter: "",
-      isBlob: m[3].toLowerCase() === "blob",
-      rawRefAndSubpath: m[4],
+      isBlob: mode === "blob",
+      rawRefAndSubpath: tail,
       refTypeHint,
     };
   }
@@ -264,7 +293,15 @@ function parseGenericGitInput(s) {
   if (ref.startsWith("-")) return null;
   const meta = deriveRepoMetadata(repoUrl);
   let refType = "";
-  if (ref && isGitOID(ref)) refType = "commit";
+  if (ref.startsWith("refs/tags/") && ref.length > "refs/tags/".length) {
+    ref = ref.slice("refs/tags/".length);
+    refType = "tag";
+  } else if (ref.startsWith("refs/heads/") && ref.length > "refs/heads/".length) {
+    ref = ref.slice("refs/heads/".length);
+    refType = "branch";
+  } else if (ref && isGitOID(ref)) {
+    refType = "commit";
+  }
   return {
     kind: "git",
     repoUrl,
@@ -430,11 +467,16 @@ function fetchWellKnown(ctx, parsed) {
 function parseLsRemote(stdout) {
   const heads = new Set();
   const tags = new Set();
+  let objectFormat = "";
   for (const line of String(stdout || "").split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const parts = trimmed.split(/\s+/);
+    const oid = parts[0] || "";
     const refName = parts[1] || "";
+    if (isSha256OID(oid)) {
+      objectFormat = "sha256";
+    }
     if (!refName) continue;
     if (refName.startsWith("refs/heads/")) {
       heads.add(refName.slice("refs/heads/".length));
@@ -443,7 +485,7 @@ function parseLsRemote(stdout) {
       tags.add(refName.slice("refs/tags/".length));
     }
   }
-  return { heads, tags };
+  return { heads, tags, objectFormat };
 }
 
 function longestMatchingRef(candidate, refs) {
@@ -553,12 +595,16 @@ function resolveBlobScanRoot(ctx, repoDir, subpath) {
   if (!stat || !stat.exists) {
     throw new Error(`Subpath "${subpath}" not found in repository`);
   }
-  if (stat.isDir) {
-    return targetPath;
+  if (!stat.isFile) {
+    throw new Error(`${pickLocale(ctx && ctx.locale, BLOB_URL_INVALID)}: "${subpath}"`);
   }
   let probe = ctx.path.dirname(targetPath);
   for (let i = 0; i < 256 && inRepo(probe); i++) {
-    if (ctx.fs.exists(ctx.path.join(probe, "SKILL.md"))) {
+    let mdStat = null;
+    try {
+      mdStat = ctx.fs.stat(ctx.path.join(probe, "SKILL.md"));
+    } catch (_) {}
+    if (mdStat && mdStat.exists && mdStat.isFile) {
       return probe;
     }
     if (String(probe).replace(/\/+$/, "") === repoRoot) break;
@@ -569,41 +615,42 @@ function resolveBlobScanRoot(ctx, repoDir, subpath) {
   throw new Error(`No SKILL.md found in enclosing directories for "${subpath}"`);
 }
 
-function fetchAndCheckout(ctx, repoDir, repoUrl, refspec) {
+function fetchAndCheckout(ctx, repoDir, repoUrl, refspec, objectFormat) {
   ctx.fs.mkdir(repoDir);
-  let res = ctx.git.run(["init"], repoDir);
-  if (!res.ok) throw new Error(formatGitError("git init failed", res));
+  const initArgs = objectFormat === "sha256" || isSha256OID(refspec) ? ["init", "--object-format=sha256"] : ["init"];
+  let res = ctx.git.run(initArgs, repoDir);
+  if (!res.ok) throw new Error(formatGitError(ctx, "git init failed", res));
   res = ctx.git.run(["remote", "add", "origin", "--", repoUrl], repoDir);
-  if (!res.ok) throw new Error(formatGitError("git remote add failed", res));
+  if (!res.ok) throw new Error(formatGitError(ctx, "git remote add failed", res));
   res = ctx.git.run(["fetch", "--depth", "1", "--no-tags", "--", "origin", refspec], repoDir);
-  if (!res.ok) throw new Error(formatGitError("git fetch failed", res));
-  res = ctx.git.run(["checkout", "--detach", "FETCH_HEAD"], repoDir);
-  if (!res.ok) throw new Error(formatGitError("git checkout failed", res));
+  if (!res.ok) throw new Error(formatGitError(ctx, "git fetch failed", res));
+  res = ctx.git.run(["-c", "core.longpaths=true", "checkout", "--detach", "FETCH_HEAD"], repoDir);
+  if (!res.ok) throw new Error(formatGitError(ctx, "git checkout failed", res));
 }
 
 function checkoutRepository(ctx, parsed, repoDir) {
-  if (parsed.refType === "commit" || isGitOID(parsed.ref)) {
-    fetchAndCheckout(ctx, repoDir, parsed.repoUrl, parsed.ref);
+  if (parsed.refType === "commit" || (!parsed.refType && isGitOID(parsed.ref))) {
+    fetchAndCheckout(ctx, repoDir, parsed.repoUrl, parsed.ref, parsed.objectFormat);
     return;
   }
   // Fetch tags and branches explicitly when refType is known so a deleted ref
   // cannot silently fall back to a same-name ref in the other namespace.
   if (parsed.refType === "tag" && parsed.ref) {
-    fetchAndCheckout(ctx, repoDir, parsed.repoUrl, `refs/tags/${parsed.ref}`);
+    fetchAndCheckout(ctx, repoDir, parsed.repoUrl, `refs/tags/${parsed.ref}`, parsed.objectFormat);
     return;
   }
   if (parsed.refType === "branch" && parsed.ref) {
-    fetchAndCheckout(ctx, repoDir, parsed.repoUrl, `refs/heads/${parsed.ref}`);
+    fetchAndCheckout(ctx, repoDir, parsed.repoUrl, `refs/heads/${parsed.ref}`, parsed.objectFormat);
     return;
   }
-  const cloneArgs = ["clone", "--depth", "1", "--no-tags"];
+  const cloneArgs = ["-c", "core.longpaths=true", "clone", "--depth", "1", "--no-tags"];
   if (parsed.ref) {
-    cloneArgs.push("--branch", parsed.ref);
+    cloneArgs.push(`--branch=${parsed.ref}`);
   }
   cloneArgs.push("--", parsed.repoUrl, repoDir);
   const cloneRes = ctx.git.run(cloneArgs, ctx.stagingDir);
   if (!cloneRes.ok) {
-    throw new Error(formatGitError("git clone failed", cloneRes));
+    throw new Error(formatGitError(ctx, "git clone failed", cloneRes));
   }
 }
 
@@ -611,12 +658,21 @@ export default defineSource({
   apiVersion: 1,
   id: "git",
   name: "Git / skills.sh",
-  description: "Fetch skills from GitHub, GitLab (including self-hosted), any Git URL, or skills.sh.",
+  description: {
+    en: "Fetch skills from GitHub, GitLab (including self-hosted), any Git URL, or skills.sh.",
+    "zh-CN": "从 GitHub、GitLab（含自建）、任意 Git 仓库或 skills.sh 获取技能。",
+  },
   icon: "git",
   input: {
     kind: "address",
-    label: "Repository or URL",
-    placeholder: "owner/repo, GitHub/GitLab URL, or Git URL",
+    label: {
+      en: "Repository or URL",
+      "zh-CN": "仓库或链接地址",
+    },
+    placeholder: {
+      en: "owner/repo, GitHub/GitLab URL, or Git URL",
+      "zh-CN": "owner/repo、GitHub/GitLab 链接或 Git 仓库地址",
+    },
   },
   supportsUpdate: true,
 
@@ -635,16 +691,47 @@ export default defineSource({
       return fetchWellKnown(ctx, parsed);
     }
 
+    if (parsed.isBlob && !parsed.rawRefAndSubpath && !parsed.subpath) {
+      throw new Error(pickLocale(ctx && ctx.locale, BLOB_URL_INVALID));
+    }
+
     if (parsed.rawRefAndSubpath) {
       const lsRes = ctx.git.run(["ls-remote", "--heads", "--tags", "--", parsed.repoUrl], ctx.stagingDir);
       if (!lsRes.ok) {
-        throw new Error(formatGitError("git ls-remote failed", lsRes));
+        throw new Error(formatGitError(ctx, "git ls-remote failed", lsRes));
       }
       const refs = parseLsRemote(lsRes.stdout);
       const resolved = splitRefAndSubpath(parsed.rawRefAndSubpath, refs.heads, refs.tags, parsed.refTypeHint || "");
       parsed.ref = resolved.ref;
       parsed.refType = resolved.refType;
       parsed.subpath = resolved.subpath;
+      if (refs.objectFormat) parsed.objectFormat = refs.objectFormat;
+    } else if (parsed.ref && !parsed.refType) {
+      const lsRes = ctx.git.run(
+        ["ls-remote", "--", parsed.repoUrl, `refs/heads/${parsed.ref}`, `refs/tags/${parsed.ref}`],
+        ctx.stagingDir,
+      );
+      if (!lsRes.ok) {
+        throw new Error(formatGitError(ctx, "git ls-remote failed", lsRes));
+      }
+      const refs = parseLsRemote(lsRes.stdout);
+      if (refs.objectFormat) parsed.objectFormat = refs.objectFormat;
+      if (refs.heads.has(parsed.ref)) {
+        parsed.refType = "branch";
+      } else if (refs.tags.has(parsed.ref)) {
+        parsed.refType = "tag";
+      }
+    } else if (parsed.ref && (parsed.refType === "branch" || parsed.refType === "tag") && !parsed.objectFormat) {
+      const targetRef = parsed.refType === "tag" ? `refs/tags/${parsed.ref}` : `refs/heads/${parsed.ref}`;
+      const lsRes = ctx.git.run(["ls-remote", "--", parsed.repoUrl, targetRef], ctx.stagingDir);
+      if (lsRes.ok) {
+        const refs = parseLsRemote(lsRes.stdout);
+        if (refs.objectFormat) parsed.objectFormat = refs.objectFormat;
+      }
+    }
+
+    if (parsed.isBlob && !parsed.subpath) {
+      throw new Error(pickLocale(ctx && ctx.locale, BLOB_URL_INVALID));
     }
 
     if (parsed.subpath && !isSafeRelativeSubpath(parsed.subpath)) {
@@ -658,10 +745,20 @@ export default defineSource({
     const commit = headRes.ok ? headRes.stdout.trim() : "";
 
     let scanRoot = parsed.subpath ? ctx.path.join(repoDir, parsed.subpath) : repoDir;
-    if (parsed.isBlob && parsed.subpath) {
+    if (parsed.isBlob) {
       scanRoot = resolveBlobScanRoot(ctx, repoDir, parsed.subpath);
     }
     if (!ctx.fs.exists(scanRoot)) {
+      if (parsed.isRefetch) {
+        return {
+          sourceLabel: parsed.label,
+          defaultGroupName: parsed.defaultGroup,
+          locator: parsed.repoUrl,
+          revision: commit,
+          webUrl: parsed.webUrl,
+          candidates: [],
+        };
+      }
       throw new Error(`Subpath "${parsed.subpath}" not found in repository`);
     }
 
@@ -727,7 +824,7 @@ export default defineSource({
     }
     const ref = String(meta.ref || "").trim();
     const refType = String(meta.ref_type || "").trim().toLowerCase();
-    if (ref && (refType === "commit" || isGitOID(ref))) {
+    if (ref && (refType === "commit" || (!refType && isGitOID(ref)))) {
       return { status: "up_to_date", latestRevision: skill.revision || meta.commit || ref };
     }
 
@@ -748,7 +845,7 @@ export default defineSource({
       );
     }
     if (!ls.ok) {
-      return { status: "error", error: gitErrorDetail(ls, "git ls-remote failed") };
+      return { status: "error", error: gitErrorDetail(ctx, ls, "git ls-remote failed") };
     }
     const remoteCommit = selectRemoteCommit(ls.stdout, ref, refType);
     if (!remoteCommit) {
@@ -766,28 +863,25 @@ export default defineSource({
       let latestOID = "";
       if ((refType === "tag" || refType === "branch") && ref) {
         const refspec = refType === "tag" ? `refs/tags/${ref}` : `refs/heads/${ref}`;
+        const initArgs = isSha256OID(remoteCommit) ? ["init", "--object-format=sha256"] : ["init"];
         ctx.fs.mkdir(checkDir);
-        let ok = true;
         for (const step of [
-          ["init"],
+          initArgs,
           ["remote", "add", "origin", "--", repoUrl],
           ["fetch", "--depth", "1", "--no-tags", "--", "origin", refspec],
         ]) {
           const stepRes = ctx.git.run(step, checkDir);
           if (!stepRes.ok) {
-            ok = false;
-            break;
+            return { status: "error", error: gitErrorDetail(ctx, stepRes, `git ${step[0]} failed`) };
           }
         }
-        if (ok) {
-          const treeRes = ctx.git.run(["rev-parse", `FETCH_HEAD:${subpath}`], checkDir);
-          if (treeRes.ok && treeRes.stdout.trim()) {
-            latestOID = treeRes.stdout.trim();
-          }
+        const treeRes = ctx.git.run(["rev-parse", `FETCH_HEAD:${subpath}`], checkDir);
+        if (treeRes.ok && treeRes.stdout.trim()) {
+          latestOID = treeRes.stdout.trim();
         }
       } else {
         const cloneArgs = ["clone", "--depth", "1", "--filter=blob:none", "--no-checkout"];
-        if (meta.ref) cloneArgs.push("--branch", meta.ref);
+        if (meta.ref) cloneArgs.push(`--branch=${meta.ref}`);
         cloneArgs.push("--", repoUrl, checkDir);
         const cloneRes = ctx.git.run(cloneArgs, ctx.stagingDir);
         if (cloneRes.ok) {

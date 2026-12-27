@@ -110,7 +110,11 @@ export function discoverSkills(rootDir, opts = {}) {
   function walk(dir, depth) {
     if (depth > maxDepth) return;
     const skillFile = joinPath(dir, "SKILL.md");
-    if (__cap.fsExists(skillFile)) {
+    let skillStat = null;
+    try {
+      skillStat = __cap.fsStat(skillFile);
+    } catch (_) {}
+    if (skillStat && skillStat.exists && skillStat.isFile) {
       let fm = { name: "", description: "" };
       try {
         fm = parseFrontmatter(__cap.fsReadText(skillFile));
@@ -149,6 +153,7 @@ function makeCtx(hostInfo) {
     home: hostInfo?.home || "",
     platform: hostInfo?.platform || "",
     pluginId: hostInfo?.pluginId || "",
+    locale: hostInfo?.locale || "",
     http: {
       fetch(req) {
         return __cap.httpFetch(typeof req === "string" ? { url: req } : req);

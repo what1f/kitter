@@ -233,6 +233,8 @@ errors:
   folder_read_failed: "Could not read folder: %{path}"
   folder_required: "Choose a folder"
   generic: "The operation could not be completed. Please try again"
+  git_skill_missing_at_path: "SKILL.md is no longer found at %{path} in the remote repository; local files were kept"
+  git_skill_missing_at_root: "SKILL.md is no longer found at the repository root; local files were kept"
   group_duplicate: "A group with this name already exists"
   group_missing: "Group no longer exists"
   group_name_required: "Enter a group name"
