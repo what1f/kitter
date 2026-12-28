@@ -16,6 +16,7 @@ import (
 
 	"github.com/what1f/kitter/internal/core/library"
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/platform"
 )
 
@@ -89,12 +90,15 @@ func CheckUpdates(ctx context.Context, lib *library.Library, onProgress func(Upd
 	groups := make(map[remoteGroupKey][]remoteJob)
 	var localRecords []domain.SkillRecord
 	var outcomes []library.UpdateCheckOutcome
+	var failures []string
 
 	for _, rec := range records {
 		switch rec.Origin.Type {
 		case domain.OriginGit, domain.OriginNpx:
 			rem, err := resolveRemoteForRecord(lib, rec)
 			if err != nil {
+				failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, err.Error()))
+				outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
 				scanned++
 				reportProgress(rec.Name)
 				continue
@@ -116,9 +120,10 @@ func CheckUpdates(ctx context.Context, lib *library.Library, onProgress func(Upd
 		go func(k remoteGroupKey, list []remoteJob) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			checked := checkRemoteGroup(ctx, lib, k.repo, k.ref, list)
+			checked, groupFailures := checkRemoteGroup(ctx, lib, k.repo, k.ref, list)
 			mu.Lock()
 			outcomes = append(outcomes, checked...)
+			failures = append(failures, groupFailures...)
 			scanned += len(list)
 			if len(list) > 0 {
 				reportProgress(list[len(list)-1].record.Name)
@@ -135,7 +140,16 @@ func CheckUpdates(ctx context.Context, lib *library.Library, onProgress func(Upd
 		reportProgress(rec.Name)
 	}
 
-	return lib.ApplyUpdateResults(outcomes)
+	avail, applyErr := lib.ApplyUpdateResults(outcomes)
+	if len(failures) > 0 {
+		sort.Strings(failures)
+		detail := i18n.T("errors.update_check_detail", "failures", strings.Join(failures, "; "))
+		if applyErr != nil {
+			return avail, fmt.Errorf("%s; %w", detail, applyErr)
+		}
+		return avail, fmt.Errorf("%s", detail)
+	}
+	return avail, applyErr
 }
 
 func checkRemoteGroup(
@@ -143,10 +157,20 @@ func checkRemoteGroup(
 	lib *library.Library,
 	repo, ref string,
 	jobs []remoteJob,
-) []library.UpdateCheckOutcome {
+) ([]library.UpdateCheckOutcome, []string) {
+	failAll := func(err error) ([]library.UpdateCheckOutcome, []string) {
+		out := make([]library.UpdateCheckOutcome, 0, len(jobs))
+		errs := make([]string, 0, len(jobs))
+		for _, j := range jobs {
+			out = append(out, library.UpdateCheckOutcome{Record: j.record, Available: false})
+			errs = append(errs, fmt.Sprintf("%s: %s", j.record.Name, err.Error()))
+		}
+		return out, errs
+	}
+
 	remoteOID, err := resolveRemoteOID(ctx, repo, ref)
 	if err != nil {
-		return nil
+		return failAll(err)
 	}
 
 	allMatch := true
@@ -161,36 +185,43 @@ func checkRemoteGroup(
 		for i, j := range jobs {
 			out[i] = library.UpdateCheckOutcome{Record: j.record, Available: false}
 		}
-		return out
+		return out, nil
 	}
 
 	tempDir, err := os.MkdirTemp("", "kitter-check-*")
 	if err != nil {
-		return nil
+		return failAll(err)
 	}
 	defer os.RemoveAll(tempDir)
 
 	checkout := filepath.Join(tempDir, "repo")
 	if _, err := CheckoutGit(ctx, domain.RemoteSkill{Repo: repo, Ref: ref}, checkout); err != nil {
-		return nil
+		return failAll(err)
 	}
 
 	out := make([]library.UpdateCheckOutcome, 0, len(jobs))
+	var errs []string
 	for _, j := range jobs {
 		if j.remote.Commit != "" && j.remote.Commit == remoteOID {
 			out = append(out, library.UpdateCheckOutcome{Record: j.record, Available: false})
 			continue
 		}
-		located, err := locateSkillInCheckout(checkout, j.remote, j.record.Name, lib.AgentRegistry())
+		located, err := locateSkillInCheckout(lib, checkout, j.remote, j.record, lib.AgentRegistry())
 		if err != nil {
+			out = append(out, library.UpdateCheckOutcome{Record: j.record, Available: false})
+			errs = append(errs, fmt.Sprintf("%s: %s", j.record.Name, err.Error()))
 			continue
 		}
 		remoteHash, err := hashDirExcludingGit(located)
 		if err != nil {
+			out = append(out, library.UpdateCheckOutcome{Record: j.record, Available: false})
+			errs = append(errs, fmt.Sprintf("%s: %s", j.record.Name, err.Error()))
 			continue
 		}
 		localHash, err := hashLocalSkillWithTriggerOriginal(lib, j.record.EffectiveStorageName())
 		if err != nil {
+			out = append(out, library.UpdateCheckOutcome{Record: j.record, Available: false})
+			errs = append(errs, fmt.Sprintf("%s: %s", j.record.Name, err.Error()))
 			continue
 		}
 		out = append(out, library.UpdateCheckOutcome{
@@ -198,7 +229,7 @@ func checkRemoteGroup(
 			Available: remoteHash != localHash,
 		})
 	}
-	return out
+	return out, errs
 }
 
 func resolveRemoteOID(ctx context.Context, repo, ref string) (string, error) {

@@ -337,15 +337,14 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 		ctx = context.Background()
 	}
 	s.mu.Lock()
-	legacyAvail, err := source.CheckUpdates(ctx, s.lib, onProgress)
-	if err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	summaries, err := s.lib.ListSummaries(ctx)
+	legacyAvail, legacyErr := source.CheckUpdates(ctx, s.lib, onProgress)
+	summaries, sumErr := s.lib.ListSummaries(ctx)
 	s.mu.Unlock()
-	if err != nil {
-		return legacyAvail, err
+	if sumErr != nil {
+		if legacyErr != nil {
+			return legacyAvail, fmt.Errorf("%v; %w", legacyErr, sumErr)
+		}
+		return legacyAvail, sumErr
 	}
 
 	var pluginRecords []domain.SkillRecord
@@ -355,16 +354,24 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 		}
 	}
 	if len(pluginRecords) == 0 {
-		return legacyAvail, nil
+		return legacyAvail, legacyErr
 	}
 
 	outcomes := make([]library.UpdateCheckOutcome, 0, len(pluginRecords))
+	var failures []string
 	for i, rec := range pluginRecords {
 		if onProgress != nil {
 			onProgress(source.UpdateCheckProgress{Scanned: i, Total: len(pluginRecords), Current: rec.Name})
 		}
 		res, cErr := s.CheckPluginSourceUpdate(ctx, rec)
-		if cErr != nil || res == nil {
+		if cErr != nil {
+			failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, cErr.Error()))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
+			continue
+		}
+		if res == nil {
+			failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, i18n.T("errors.update_check_empty_result")))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
 			continue
 		}
 		switch res.Status {
@@ -372,17 +379,48 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: true})
 		case domain.SourceUpdateUpToDate:
 			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
+		case domain.SourceUpdateUnsupported:
+			// Plugin explicitly reports update checks are unsupported for this skill.
+		case domain.SourceUpdateError:
+			msg := strings.TrimSpace(res.Error)
+			if msg == "" {
+				msg = string(res.Status)
+			}
+			failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, msg))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
+		default:
+			failures = append(failures, fmt.Sprintf("%s: unknown update status %q", rec.Name, string(res.Status)))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
 		}
 	}
-	if len(outcomes) == 0 {
-		return legacyAvail, nil
+	pluginAvail := 0
+	var applyErr error
+	if len(outcomes) > 0 {
+		s.mu.Lock()
+		pluginAvail, applyErr = s.lib.ApplyUpdateResults(outcomes)
+		s.mu.Unlock()
 	}
+	totalAvail := legacyAvail + pluginAvail
 
-	s.mu.Lock()
-	pluginAvail, err := s.lib.ApplyUpdateResults(outcomes)
-	s.mu.Unlock()
-	if err != nil {
-		return legacyAvail, err
+	var errParts []string
+	if legacyErr != nil {
+		errParts = append(errParts, legacyErr.Error())
 	}
-	return legacyAvail + pluginAvail, nil
+	if len(failures) > 0 {
+		errParts = append(errParts, pluginCheckFailureMessage(failures))
+	}
+	if applyErr != nil {
+		if len(errParts) > 0 {
+			return totalAvail, fmt.Errorf("%s; %w", strings.Join(errParts, "; "), applyErr)
+		}
+		return totalAvail, applyErr
+	}
+	if len(errParts) > 0 {
+		return totalAvail, fmt.Errorf("%s", strings.Join(errParts, "; "))
+	}
+	return totalAvail, nil
+}
+
+func pluginCheckFailureMessage(failures []string) string {
+	return i18n.T("errors.update_check_detail", "failures", strings.Join(failures, "; "))
 }
