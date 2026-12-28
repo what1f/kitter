@@ -13,6 +13,7 @@ import (
 
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/jsrt"
+	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/platform"
 )
 
@@ -120,6 +121,7 @@ func (e *Executor) Fetch(
 			"home":       home,
 			"platform":   jsPlatformName(),
 			"pluginId":   def.ID,
+			"locale":     i18n.LocaleFor(i18n.CurrentLanguage()),
 		},
 		ScanUnmanaged: wrapScanUnmanaged(cb.ScanUnmanaged),
 	}
@@ -167,6 +169,7 @@ func (e *Executor) CheckUpdate(
 			"home":       home,
 			"platform":   jsPlatformName(),
 			"pluginId":   def.ID,
+			"locale":     i18n.LocaleFor(i18n.CurrentLanguage()),
 		},
 	}
 	raw, err := e.engine.RunModuleAction(ctx, def.Source.Name, def.Source.Code, "checkUpdate", [][]byte{arg}, bridge)

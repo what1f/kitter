@@ -156,8 +156,8 @@ func renderSourceRow(store *app.Store, st *settingsState, item domain.SourcePlug
 			kit.IconTile(pluginIconName(item.Icon), 32)
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				kit.Text(item.Name).Style(s.SingleLine(true), s.FontWeight(s.Medium))
-				if item.Description != "" {
-					kit.MutedText(item.Description).Style(s.SingleLine(true))
+				if desc := domain.LocalizedText(item.Description, item.DescriptionI18n, i18n.LocaleFor(i18n.CurrentLanguage())); desc != "" {
+					kit.MutedText(desc).Style(s.SingleLine(true))
 				}
 			})
 

@@ -68,6 +68,15 @@ func scanViaGit(ctx context.Context, input string, kind ScanOriginKind, agentReg
 	}
 	target.Source.Commit = commit
 
+	if target.blobPath != "" {
+		resolvedSubdir, blobErr := resolveBlobSubdir(checkout, target.blobPath)
+		if blobErr != nil {
+			_ = os.RemoveAll(tempDir)
+			return nil, blobErr
+		}
+		target.Source.Subdir = resolvedSubdir
+	}
+
 	discovered, err := DiscoverGitSkills(checkout, target.Source, target.Skill, agentReg)
 	if err != nil {
 		_ = os.RemoveAll(tempDir)
@@ -114,8 +123,12 @@ func CheckoutGit(ctx context.Context, src domain.RemoteSkill, dest string) (stri
 		if err := os.MkdirAll(dest, 0o755); err != nil {
 			return "", err
 		}
+		initStep := []string{"init"}
+		if len(src.Ref) == 64 {
+			initStep = []string{"init", "--object-format=sha256"}
+		}
 		steps := [][]string{
-			{"init"},
+			initStep,
 			{"remote", "add", "origin", src.Repo},
 			{"fetch", "--depth=1", "--no-tags", "--", "origin", src.Ref},
 			{"checkout", "--detach", "FETCH_HEAD"},
@@ -391,4 +404,35 @@ func sortedChildDirs(dir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func resolveBlobSubdir(checkout, blobPath string) (string, error) {
+	if !isSafeRelativePath(blobPath) {
+		return "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+	}
+	repoRoot := filepath.Clean(checkout)
+	target := filepath.Join(repoRoot, filepath.FromSlash(blobPath))
+	fi, err := os.Stat(target)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+	}
+	probe := filepath.Dir(target)
+	for i := 0; i < 256; i++ {
+		if mdInfo, err := os.Stat(filepath.Join(probe, "SKILL.md")); err == nil && mdInfo.Mode().IsRegular() {
+			rel, relErr := filepath.Rel(repoRoot, probe)
+			if relErr != nil || rel == "." {
+				return "", nil
+			}
+			return filepath.ToSlash(rel), nil
+		}
+		if probe == repoRoot {
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		probe = parent
+	}
+	return "", fmt.Errorf("%s: %w", i18n.T("errors.repository_skill_missing"), domain.ErrNotFound)
 }

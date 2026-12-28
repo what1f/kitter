@@ -12,20 +12,23 @@ const (
 
 // SourcePluginDescriptor describes a loaded Source plugin for UI and CLI presentation.
 type SourcePluginDescriptor struct {
-	ID               string          `json:"id"`
-	Name             string          `json:"name"`
-	Description      string          `json:"description,omitempty"`
-	Icon             string          `json:"icon,omitempty"`
-	InputKind        SourceInputKind `json:"input_kind"`
-	InputLabel       string          `json:"input_label,omitempty"`
-	InputPlaceholder string          `json:"input_placeholder,omitempty"`
-	FileExtensions   []string        `json:"file_extensions,omitempty"`
-	SupportsUpdate   bool            `json:"supports_update"`
-	Builtin          bool            `json:"builtin"`
-	Enabled          bool            `json:"enabled"`
-	Order            int             `json:"order"`
-	Path             string          `json:"path,omitempty"`
-	Origin           *PluginOrigin   `json:"origin,omitempty"`
+	ID                   string            `json:"id"`
+	Name                 string            `json:"name"`
+	Description          string            `json:"description,omitempty"`
+	DescriptionI18n      map[string]string `json:"description_i18n,omitempty"`
+	Icon                 string            `json:"icon,omitempty"`
+	InputKind            SourceInputKind   `json:"input_kind"`
+	InputLabel           string            `json:"input_label,omitempty"`
+	InputLabelI18n       map[string]string `json:"input_label_i18n,omitempty"`
+	InputPlaceholder     string            `json:"input_placeholder,omitempty"`
+	InputPlaceholderI18n map[string]string `json:"input_placeholder_i18n,omitempty"`
+	FileExtensions       []string          `json:"file_extensions,omitempty"`
+	SupportsUpdate       bool              `json:"supports_update"`
+	Builtin              bool              `json:"builtin"`
+	Enabled              bool              `json:"enabled"`
+	Order                int               `json:"order"`
+	Path                 string            `json:"path,omitempty"`
+	Origin               *PluginOrigin     `json:"origin,omitempty"`
 }
 
 // SourceCandidate is one discoverable skill returned by a Source plugin scan/fetch.
