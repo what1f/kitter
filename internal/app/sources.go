@@ -12,35 +12,50 @@ import (
 )
 
 // SourcesStore manages loaded Source plugins, ordering, enablement, user plugin lifecycle,
-// and Source-plugin skill scan sessions.
+// tracked rescannable sources, and Source-plugin skill scan sessions.
 type SourcesStore struct {
 	root *Store
 
-	Sources     *ui.Signal[[]domain.SourcePluginDescriptor]
-	Diagnostics *ui.Signal[[]domain.PluginDiagnostic]
-	Busy        *ui.Signal[bool]
-	LastError   *ui.Signal[string]
+	Sources        *ui.Signal[[]domain.SourcePluginDescriptor]
+	TrackedSources *ui.Signal[[]domain.TrackedSource]
+	Diagnostics    *ui.Signal[[]domain.PluginDiagnostic]
+	Busy           *ui.Signal[bool]
+	LastError      *ui.Signal[string]
 }
 
 func newSourcesStore(root *Store) *SourcesStore {
 	return &SourcesStore{
-		root:        root,
-		Sources:     ui.NewSignalFunc[[]domain.SourcePluginDescriptor](nil, nil),
-		Diagnostics: ui.NewSignalFunc[[]domain.PluginDiagnostic](nil, nil),
-		Busy:        ui.NewSignal(false),
-		LastError:   ui.NewSignal(""),
+		root:           root,
+		Sources:        ui.NewSignalFunc[[]domain.SourcePluginDescriptor](nil, nil),
+		TrackedSources: ui.NewSignalFunc[[]domain.TrackedSource](nil, nil),
+		Diagnostics:    ui.NewSignalFunc[[]domain.PluginDiagnostic](nil, nil),
+		Busy:           ui.NewSignal(false),
+		LastError:      ui.NewSignal(""),
 	}
 }
 
-// Refresh syncs Source plugin descriptors and diagnostics from core.Service.
+// Refresh syncs Source plugin descriptors, tracked rescannable sources, and diagnostics from core.Service.
 func (s *SourcesStore) Refresh() error {
 	list := append([]domain.SourcePluginDescriptor(nil), s.root.svc.ListSources()...)
+	tracked := append([]domain.TrackedSource(nil), s.root.svc.ListTrackedSources()...)
 	diags := append([]domain.PluginDiagnostic(nil), s.root.svc.SourceDiagnostics()...)
 	s.root.Post(func() {
 		s.Sources.Set(list)
+		s.TrackedSources.Set(tracked)
 		s.Diagnostics.Set(diags)
 	})
 	return nil
+}
+
+// RefreshTracked updates only TrackedSources from core.Service.
+func (s *SourcesStore) RefreshTracked() {
+	if s == nil || s.root == nil || s.root.svc == nil {
+		return
+	}
+	tracked := append([]domain.TrackedSource(nil), s.root.svc.ListTrackedSources()...)
+	s.root.Post(func() {
+		s.TrackedSources.Set(tracked)
+	})
 }
 
 // EnabledSources returns all currently enabled Source plugins in configured priority order.
@@ -91,6 +106,50 @@ func (s *SourcesStore) ScanSourceAsync(
 		})
 		return nil
 	})
+}
+
+// RescanTrackedSourceAsync rescans a tracked source by key on the Store's background worker.
+func (s *SourcesStore) RescanTrackedSourceAsync(
+	ctx context.Context,
+	sourceKey string,
+	onDone func(*SourceScanSession, domain.TrackedSource, error),
+) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.root.runAsync(func() error {
+		sess, ts, err := s.root.svc.RescanSource(ctx, sourceKey)
+		var wrapped *SourceScanSession
+		if err == nil && sess != nil {
+			wrapped = &SourceScanSession{store: s, sess: sess}
+		}
+		s.root.Post(func() {
+			if onDone != nil {
+				onDone(wrapped, ts, err)
+			}
+		})
+		return nil
+	})
+}
+
+// DismissSourceNewSkills acknowledges pending new skills for sourceKey and refreshes tracked sources.
+func (s *SourcesStore) DismissSourceNewSkills(sourceKey string) <-chan error {
+	return s.runOp(func() error {
+		if err := s.root.svc.DismissSourceNewSkills(sourceKey); err != nil {
+			return err
+		}
+		s.root.syncFromCore()
+		s.RefreshTracked()
+		return nil
+	})
+}
+
+// IsKnownSource reports whether this scan session matched a previously recorded source.
+func (ss *SourceScanSession) IsKnownSource() bool {
+	if ss == nil || ss.sess == nil || ss.sess.Result == nil {
+		return false
+	}
+	return ss.sess.Result.IsKnownSource
 }
 
 // Result returns the underlying SourceFetchResult, or nil if closed/empty.
@@ -147,6 +206,7 @@ func (ss *SourceScanSession) Import(selectedNames []string, groupName string) <-
 		if err := ss.store.root.Skills.Refresh(); err != nil {
 			return err
 		}
+		ss.store.RefreshTracked()
 		_ = ss.store.root.Projects.Refresh()
 		return nil
 	})

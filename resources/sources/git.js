@@ -179,10 +179,12 @@ function parseRefetchInput(raw) {
   return {
     kind: "git",
     isRefetch: true,
+    isRescan: obj.isRescan === true,
     repoUrl,
     webUrl: typeof obj.webUrl === "string" ? obj.webUrl : derived.webUrl,
     label: typeof obj.label === "string" && obj.label ? obj.label : derived.label,
     defaultGroup: typeof obj.defaultGroup === "string" && obj.defaultGroup ? obj.defaultGroup : derived.defaultGroup,
+    displayInput: typeof obj.displayInput === "string" ? obj.displayInput : "",
     ref,
     refType,
     objectFormat,
@@ -749,7 +751,7 @@ export default defineSource({
       scanRoot = resolveBlobScanRoot(ctx, repoDir, parsed.subpath);
     }
     if (!ctx.fs.exists(scanRoot)) {
-      if (parsed.isRefetch) {
+      if (parsed.isRefetch && !parsed.isRescan) {
         return {
           sourceLabel: parsed.label,
           defaultGroupName: parsed.defaultGroup,
@@ -771,6 +773,39 @@ export default defineSource({
       });
     }
 
+    const isPinnedRef = parsed.refType === "commit" || parsed.refType === "tag" || (!!parsed.ref && isGitOID(parsed.ref));
+    const isRescannable = !parsed.skillFilter && !parsed.isBlob && !isPinnedRef && (!parsed.isRefetch || parsed.isRescan);
+    const scopeParts = [];
+    if (parsed.ref) scopeParts.push(`ref=${encodeURIComponent(parsed.ref)}`);
+    if (parsed.subpath) scopeParts.push(`subpath=${encodeURIComponent(parsed.subpath)}`);
+    const scope = isRescannable ? scopeParts.join("&") : "";
+    const rawInput = String(input || "").trim();
+    const derivedDisplay =
+      !parsed.isRefetch && rawInput
+        ? rawInput
+        : parsed.webUrl && parsed.ref && parsed.subpath
+          ? `${parsed.webUrl}/tree/${parsed.ref}/${parsed.subpath}`
+          : parsed.ref
+            ? `${parsed.webUrl || parsed.repoUrl}#${parsed.ref}`
+            : parsed.webUrl || parsed.repoUrl;
+    const displayInput = isRescannable ? derivedDisplay : "";
+
+    const rescanInput = isRescannable
+      ? JSON.stringify({
+          __kitter_git_refetch: true,
+          isRescan: true,
+          repoUrl: parsed.repoUrl,
+          webUrl: parsed.webUrl || "",
+          label: parsed.label || "",
+          defaultGroup: parsed.defaultGroup || "",
+          ref: parsed.ref || "",
+          refType: parsed.refType || "",
+          subpath: parsed.subpath || "",
+          objectFormat: parsed.objectFormat || "",
+          displayInput,
+        })
+      : "";
+
     const candidates = found.map((c) => {
       const rev = getTreeOID(ctx, repoDir, c.subpath, commit);
       const meta = {
@@ -780,6 +815,8 @@ export default defineSource({
       if (parsed.ref) meta.ref = parsed.ref;
       if (parsed.refType) meta.ref_type = parsed.refType;
       if (c.subpath) meta.subpath = c.subpath;
+      if (scope) meta.source_scope = scope;
+      if (!isRescannable && !parsed.isRefetch) meta.non_rescannable = "true";
       return {
         name: c.name,
         description: c.description,
@@ -795,6 +832,9 @@ export default defineSource({
       sourceLabel: parsed.label,
       defaultGroupName: parsed.defaultGroup,
       locator: parsed.repoUrl,
+      scope,
+      displayInput: parsed.displayInput || displayInput,
+      rescanInput,
       revision: commit,
       webUrl: parsed.webUrl,
       candidates,
@@ -854,7 +894,7 @@ export default defineSource({
 
     const savedCommit = meta.commit || skill.revision || "";
     if (savedCommit && remoteCommit === savedCommit) {
-      return { status: "up_to_date", latestRevision: skill.revision || remoteCommit };
+      return { status: "up_to_date", latestRevision: skill.revision || remoteCommit, sourceRevision: remoteCommit };
     }
 
     const subpath = String(meta.subpath || skill.subdir || "").replace(/^\/+|\/+$/g, "");
@@ -872,7 +912,7 @@ export default defineSource({
         ]) {
           const stepRes = ctx.git.run(step, checkDir);
           if (!stepRes.ok) {
-            return { status: "error", error: gitErrorDetail(ctx, stepRes, `git ${step[0]} failed`) };
+            return { status: "error", sourceRevision: remoteCommit, error: gitErrorDetail(ctx, stepRes, `git ${step[0]} failed`) };
           }
         }
         const treeRes = ctx.git.run(["rev-parse", `FETCH_HEAD:${subpath}`], checkDir);
@@ -890,12 +930,12 @@ export default defineSource({
       }
       if (latestOID) {
         if (skill.revision && latestOID === skill.revision) {
-          return { status: "up_to_date", latestRevision: latestOID };
+          return { status: "up_to_date", latestRevision: latestOID, sourceRevision: remoteCommit };
         }
-        return { status: "update_available", latestRevision: latestOID };
+        return { status: "update_available", latestRevision: latestOID, sourceRevision: remoteCommit };
       }
     }
 
-    return { status: "update_available", latestRevision: remoteCommit };
+    return { status: "update_available", latestRevision: remoteCommit, sourceRevision: remoteCommit };
   },
 });

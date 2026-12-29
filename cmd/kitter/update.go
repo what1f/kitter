@@ -37,12 +37,42 @@ func (a *appCtx) cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
+	type newSourceSummary struct {
+		Key       string   `json:"key"`
+		SourceID  string   `json:"source_id"`
+		Label     string   `json:"label"`
+		NewSkills []string `json:"new_skills"`
+	}
+	var newSources []newSourceSummary
+	newCount := 0
+	for _, ts := range svc.ListTrackedSources() {
+		if len(ts.PendingNewSkills) > 0 {
+			newCount += len(ts.PendingNewSkills)
+			newSources = append(newSources, newSourceSummary{
+				Key:       ts.Key,
+				SourceID:  ts.SourceID,
+				Label:     ts.Label,
+				NewSkills: ts.PendingNewSkills,
+			})
+		}
+	}
 	if jsonOut {
+		if newSources == nil {
+			newSources = []newSourceSummary{}
+		}
 		return a.writeJSON(map[string]any{
-			"updates": available,
+			"updates":          available,
+			"new_skills_count": newCount,
+			"new_sources":      newSources,
 		})
 	}
 	fmt.Fprintln(a.stdout, i18n.TN("cli.update_count", available))
+	if newCount > 0 {
+		fmt.Fprintln(a.stdout, i18n.TN("cli.new_skills_found", newCount))
+		for _, ns := range newSources {
+			fmt.Fprintf(a.stdout, "  %s: %s\n", ns.Label, strings.Join(ns.NewSkills, ", "))
+		}
+	}
 	return nil
 }
 

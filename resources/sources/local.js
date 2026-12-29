@@ -66,10 +66,24 @@ export default defineSource({
       };
     });
 
+    let rootSkillStat = null;
+    try {
+      rootSkillStat = ctx.fs.stat(ctx.path.join(rootDir, "SKILL.md"));
+    } catch (_) {}
+    const isCollection = !(rootSkillStat && rootSkillStat.exists && rootSkillStat.isFile);
+    const revision = isCollection
+      ? candidates
+          .map((c) => `${c.subpath || c.name}:${c.revision}`)
+          .sort()
+          .join("|")
+      : "";
     return {
       sourceLabel: baseName,
       defaultGroupName: baseName,
       locator: rootDir,
+      displayInput: isCollection ? rootDir : "",
+      rescanInput: isCollection ? rootDir : "",
+      revision,
       candidates,
     };
   },

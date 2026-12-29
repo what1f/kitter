@@ -359,6 +359,7 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 	}
 
 	outcomes := make([]library.UpdateCheckOutcome, 0, len(pluginRecords))
+	observedSourceRevs := make(map[string]string)
 	for i, rec := range pluginRecords {
 		if onProgress != nil {
 			onProgress(source.UpdateCheckProgress{Scanned: i, Total: len(pluginRecords), Current: rec.Name})
@@ -367,6 +368,9 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 		if cErr != nil || res == nil {
 			continue
 		}
+		if rev := strings.TrimSpace(res.SourceRevision); rev != "" && !isNonRescannableOrigin(rec.Origin) {
+			observedSourceRevs[rec.Origin.Source().Key()] = rev
+		}
 		switch res.Status {
 		case domain.SourceUpdateAvailable:
 			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: true})
@@ -374,15 +378,15 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
 		}
 	}
-	if len(outcomes) == 0 {
-		return legacyAvail, nil
+	pluginAvail := 0
+	if len(outcomes) > 0 {
+		s.mu.Lock()
+		pluginAvail, err = s.lib.ApplyUpdateResults(outcomes)
+		s.mu.Unlock()
+		if err != nil {
+			return legacyAvail, err
+		}
 	}
-
-	s.mu.Lock()
-	pluginAvail, err := s.lib.ApplyUpdateResults(outcomes)
-	s.mu.Unlock()
-	if err != nil {
-		return legacyAvail, err
-	}
+	s.checkTrackedSourcesForNewSkills(ctx, observedSourceRevs)
 	return legacyAvail + pluginAvail, nil
 }

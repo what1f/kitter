@@ -301,6 +301,9 @@ func (s *SkillsStore) Refresh() error {
 	}
 
 	globalMap := s.computeGlobalInstalled(ctx, summaries)
+	if s.root.Sources != nil {
+		s.root.Sources.RefreshTracked()
+	}
 
 	s.root.Post(func() {
 		s.Items.Set(summaries)

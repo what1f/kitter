@@ -75,7 +75,13 @@ func (o SkillOrigin) Source() SkillSource {
 	case OriginBuiltin:
 		return SkillSource{Type: OriginBuiltin}
 	case OriginPlugin:
-		return SkillSource{Type: OriginPlugin, SourceID: o.SourceID, Locator: o.Locator, WebURLValue: o.WebURL}
+		return SkillSource{
+			Type:        OriginPlugin,
+			SourceID:    o.SourceID,
+			Locator:     o.Locator,
+			Scope:       o.Meta["source_scope"],
+			WebURLValue: o.WebURL,
+		}
 	case OriginNpx:
 		return SkillSource{Type: OriginNpx, Repository: o.Repository}
 	case OriginClaudeMarketplace:
@@ -102,6 +108,7 @@ type SkillSource struct {
 	Type        SkillOriginType `json:"type"`
 	SourceID    string          `json:"source_id,omitempty"`
 	Locator     string          `json:"locator,omitempty"`
+	Scope       string          `json:"scope,omitempty"`
 	WebURLValue string          `json:"web_url,omitempty"`
 	Repository  string          `json:"repository,omitempty"`
 	Plugin      string          `json:"plugin,omitempty"`
@@ -114,7 +121,11 @@ func (s SkillSource) Key() string {
 	case OriginBuiltin:
 		return "builtin"
 	case OriginPlugin:
-		return "plugin:" + s.SourceID + ":" + s.Locator
+		base := "plugin:" + s.SourceID + ":" + s.Locator
+		if strings.TrimSpace(s.Scope) != "" {
+			return base + "#" + strings.TrimSpace(s.Scope)
+		}
+		return base
 	case OriginNpx:
 		return "npx:" + s.Repository
 	case OriginClaudeMarketplace:
@@ -208,6 +219,13 @@ func RepositoryLabel(repo string) string {
 // SkillSourceRecord tracks a discovered skill source in registry.json.
 type SkillSourceRecord struct {
 	Source           SkillSource `json:"source"`
+	Label            string      `json:"label,omitempty"`
+	DisplayInput     string      `json:"display_input,omitempty"`
+	RescanInput      string      `json:"rescan_input,omitempty"`
+	NonRescannable   bool        `json:"non_rescannable,omitempty"`
+	LastRevision     string      `json:"last_revision,omitempty"`
+	CheckedRevision  string      `json:"checked_revision,omitempty"`
+	PendingNewSkills []string    `json:"pending_new_skills,omitempty"`
 	DiscoveredSkills []string    `json:"discovered_skills,omitempty"`
 	AddedSkills      []string    `json:"added_skills,omitempty"`
 }

@@ -174,6 +174,8 @@ func dispatch(app *appCtx, cmd string, args []string) error {
 		return app.cmdTrigger(args)
 	case "check":
 		return app.cmdCheck(args)
+	case "rescan":
+		return app.cmdRescan(args)
 	case "update":
 		return app.cmdUpdate(args)
 
@@ -249,6 +251,7 @@ Skill Repository:
   describe <skill> ...   Set or reset a skill's display description
   trigger <skill> ...    Inspect or set a skill's trigger mode (follow|manual|auto)
   check                  Check managed skills for updates
+  rescan                 Rescan tracked sources for newly added skills
   update                 Update selected skills or --all
 
 Install & Projects:

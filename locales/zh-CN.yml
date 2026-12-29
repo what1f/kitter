@@ -3,6 +3,10 @@ add:
   local_mode_link: "链接"
   local_mode_copy: "复制"
   added: "已添加"
+  all_already_added: "该来源中的技能均已添加"
+  dismiss_new: "忽略新增"
+  new_badge: "新增"
+  tracked_sources: "已添加来源"
   added_skills:
     one: "已添加 %{count} 个技能"
     other: "已添加 %{count} 个技能"
@@ -100,6 +104,13 @@ cli:
   no_presets: "没有预设"
   no_skills_found: "没有找到技能"
   no_tags: "没有标签"
+  no_tracked_sources: "没有可扫描的来源"
+  dismissed_sources:
+    one: "已忽略 %{count} 个来源的新增提醒"
+    other: "已忽略 %{count} 个来源的新增提醒"
+  new_skills_found:
+    one: "发现 %{count} 个新技能（运行 `kitter rescan` 查看或导入）："
+    other: "发现 %{count} 个新技能（运行 `kitter rescan` 查看或导入）："
   operations_failed:
     one: "%{count} 个操作失败：%{failures}"
     other: "%{count} 个操作失败：%{failures}"
@@ -576,6 +587,7 @@ skills:
   trigger_timing: "触发时机"
   trigger_timing_updated: "触发时机已更新"
   uninstalled: "尚未安装"
+  rescan_source: "扫描来源新技能"
   update: "更新"
 sources:
   local_import: "本地导入"
@@ -615,6 +627,11 @@ updates:
   available_count:
     one: "发现 %{count} 个可更新的技能"
     other: "发现 %{count} 个可更新的技能"
+  new_skills_available:
+    one: "发现 %{count} 个新技能"
+    other: "发现 %{count} 个新技能"
+  review_new: "查看"
+  review_new_skills: "查看新增技能"
   checking_notice: "正在检查更新…"
   scan_progress: "正在检查更新 %{scanned}/%{total}"
   skill_updated: "技能已更新"
