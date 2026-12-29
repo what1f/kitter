@@ -86,6 +86,7 @@ func (p *ProjectsStore) Refresh() error {
 	lib := p.root.lib
 	tagStore := p.root.tags
 	homeDir := p.root.homeDir
+	dataDir := p.root.dataDir
 	p.root.mu.RUnlock()
 
 	p.mu.Lock()
@@ -129,7 +130,8 @@ func (p *ProjectsStore) Refresh() error {
 	if sel != GlobalProjectPath {
 		targetDir = sel
 	}
-	installed, _ := project.List(ctx, reg, targetDir, lib.LibraryDir())
+	manifestPath := project.ResolveManifestPath(dataDir)
+	installed, _ := project.ListWithManifest(ctx, reg, targetDir, lib.LibraryDir(), manifestPath)
 	broken, _ := project.FindBrokenLinks(ctx, reg, targetDir)
 	projTags := tagStore.Projects.Tags()
 
@@ -361,15 +363,17 @@ func (p *ProjectsStore) RemoveInstallation(inst domain.ProjectSkillInstallation)
 	return p.runMutation(func() error {
 		p.root.mu.RLock()
 		reg := p.root.agents
+		manifestPath := project.ResolveManifestPath(p.root.dataDir)
 		p.root.mu.RUnlock()
 
-		if err := project.RemoveSkill(context.Background(), reg, inst); err != nil {
+		if err := project.RemoveSkillWithManifest(context.Background(), reg, inst, manifestPath); err != nil {
 			return err
 		}
 		if err := p.Refresh(); err != nil {
 			return err
 		}
 		_ = p.root.Skills.Refresh()
+		_ = <-p.RefreshEffective()
 		return nil
 	})
 }

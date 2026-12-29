@@ -353,11 +353,15 @@ func UninstallSkill(
 				}
 			}
 		} else if isLink {
-			if !linkPointsTo(td.path, resolvedSrc) && !(hasRec && rec.Mode == domain.InstallModeSymlink && sameSkillRecord(rec, storage, skillName)) {
-				if resolvedSrc == "" {
-					return nil, fmt.Errorf("%s: %w", i18n.T("errors.link_skill_missing", "path", td.path), domain.ErrNotFound)
+			if !linkPointsTo(td.path, resolvedSrc) {
+				_, targetErr := platform.ResolvePath(td.path)
+				danglingOwned := errors.Is(targetErr, os.ErrNotExist) && hasRec && rec.Mode == domain.InstallModeSymlink && sameSkillRecord(rec, storage, skillName)
+				if !danglingOwned {
+					if resolvedSrc == "" {
+						return nil, fmt.Errorf("%s: %w", i18n.T("errors.link_skill_missing", "path", td.path), domain.ErrNotFound)
+					}
+					return nil, fmt.Errorf("%s: %w", i18n.T("errors.link_target_mismatch", "path", td.path), domain.ErrInvalidArgument)
 				}
-				return nil, fmt.Errorf("%s: %w", i18n.T("errors.link_target_mismatch", "path", td.path), domain.ErrInvalidArgument)
 			}
 			act.Mode = domain.InstallModeSymlink
 		} else if !opts.Force {

@@ -5,9 +5,7 @@ import (
 	"fmt"
 
 	"github.com/what1f/kitter/internal/core"
-	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/domain"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 // BatchOpResult summarizes the outcome of a multi-item mutation.
@@ -78,6 +76,9 @@ func (s *SkillsStore) BatchRemove(storageNames []string) <-chan BatchOpResult {
 		}
 		_ = s.Refresh()
 		_ = s.root.Projects.Refresh()
+		if res.Succeeded > 0 {
+			_ = <-s.root.Projects.RefreshEffective()
+		}
 		_ = s.root.Presets.Refresh()
 		ch <- res
 		return res.FirstErr
@@ -211,6 +212,7 @@ func (s *SkillsStore) BatchInstallWithMode(
 			return err
 		}
 		_ = s.root.Projects.Refresh()
+		_ = <-s.root.Projects.RefreshEffective()
 		return nil
 	})
 }
@@ -235,32 +237,14 @@ func (s *SkillsStore) uninstallBatchFromProject(projectDir string, global bool, 
 			return nil
 		}
 		ctx := context.Background()
-		s.root.mu.Lock()
-		reg := s.root.agents
-		targetDir := projectDir
-		if global {
-			targetDir = s.root.homeDir
-		} else {
-			targetDir = platform.NormalizePath(projectDir)
-		}
 		for _, it := range copied {
-			rec, err := s.root.lib.RecordByStorage(it.Storage)
-			if err != nil {
-				res.Failed++
-				if res.FirstErr == nil {
-					res.FirstErr = err
-				}
-				continue
+			req := core.UninstallSkillsRequest{
+				SkillSelectors: []string{"id:" + it.Storage},
+				ProjectDir:     projectDir,
+				Global:         global,
+				Targets:        it.Targets,
 			}
-			srcDir, err := s.root.lib.SkillPathByStorage(it.Storage)
-			if err != nil {
-				res.Failed++
-				if res.FirstErr == nil {
-					res.FirstErr = err
-				}
-				continue
-			}
-			if err := project.UninstallFromPath(ctx, reg, targetDir, srcDir, rec.Name, it.Targets); err != nil {
+			if _, err := s.root.svc.UninstallWithOptions(ctx, req); err != nil {
 				res.Failed++
 				if res.FirstErr == nil {
 					res.FirstErr = err
@@ -269,9 +253,11 @@ func (s *SkillsStore) uninstallBatchFromProject(projectDir string, global bool, 
 			}
 			res.Succeeded++
 		}
-		s.root.mu.Unlock()
 		_ = s.Refresh()
 		_ = s.root.Projects.Refresh()
+		if res.Succeeded > 0 {
+			_ = <-s.root.Projects.RefreshEffective()
+		}
 		ch <- res
 		return res.FirstErr
 	})

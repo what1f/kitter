@@ -11,6 +11,7 @@ import (
 	"github.com/what1f/kitter/internal/app"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
+	"github.com/what1f/kitter/internal/platform"
 	"github.com/what1f/kitter/internal/ui/ds"
 	"github.com/what1f/kitter/internal/ui/kit"
 )
@@ -78,6 +79,18 @@ func renderProjectSkillsTab(store *app.Store, st *projectsState) {
 	})
 }
 
+func installPathKey(p string) string {
+	if p == "" {
+		return ""
+	}
+	parent := platform.NormalizePath(filepath.Dir(p))
+	base := filepath.Base(p)
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return parent
+	}
+	return filepath.Join(parent, base)
+}
+
 func aggregateEffectiveSkills(
 	store *app.Store,
 	estimates []domain.AgentContextEstimate,
@@ -88,20 +101,44 @@ func aggregateEffectiveSkills(
 	projDir := store.Projects.SelectedProject.Peek()
 	isGlobal := projDir == "" || projDir == app.GlobalProjectPath
 
-	// Build removal map from InstalledSkills (reactively tracked) so managed installs always show & can be removed.
+	// Index current scope's discovered installations by path and by SkillStorage so
+	// duplicate-named skills from different library sources stay isolated.
 	installedSkills := store.Projects.InstalledSkills.Get()
-	installedByName := map[string]domain.ProjectSkill{}
+	installedByPath := make(map[string]domain.ProjectSkillInstallation)
+	targetsByStorage := make(map[string][]domain.InstallTarget)
+	seenStorageTarget := make(map[string]map[domain.InstallTarget]bool)
 	for _, ps := range installedSkills {
-		installedByName[strings.ToLower(ps.Name)] = ps
+		for _, inst := range ps.Installations {
+			if k := installPathKey(inst.Path); k != "" {
+				installedByPath[k] = inst
+			}
+			if inst.Managed && inst.SkillStorage != "" {
+				if seenStorageTarget[inst.SkillStorage] == nil {
+					seenStorageTarget[inst.SkillStorage] = map[domain.InstallTarget]bool{}
+				}
+				if !seenStorageTarget[inst.SkillStorage][inst.Target] {
+					seenStorageTarget[inst.SkillStorage][inst.Target] = true
+					targetsByStorage[inst.SkillStorage] = append(targetsByStorage[inst.SkillStorage], inst.Target)
+				}
+			}
+		}
 	}
 
 	type bucket struct {
-		item      aggregatedProjectSkill
-		rootSet   map[string]bool
-		agentSeen map[domain.AgentID]bool
+		item       aggregatedProjectSkill
+		rootSet    map[string]bool
+		agentSeen  map[domain.AgentID]bool
+		targetSeen map[domain.InstallTarget]bool
 	}
 	buckets := map[string]*bucket{}
 	var order []string
+	addTarget := func(b *bucket, t domain.InstallTarget) {
+		if t == "" || b.targetSeen[t] {
+			return
+		}
+		b.targetSeen[t] = true
+		b.item.targets = append(b.item.targets, t)
+	}
 
 	for _, est := range estimates {
 		if filterAgent != "" && string(est.AgentID) != filterAgent {
@@ -112,7 +149,19 @@ func aggregateEffectiveSkills(
 				continue
 			}
 			rootLabel := shortSkillRoot(sk.Dir, projDir, home, isGlobal)
-			key := strings.ToLower(sk.Name)
+			skPathKey := installPathKey(sk.Dir)
+			inst, hasInst := installedByPath[skPathKey]
+
+			var key, storage string
+			if hasInst && inst.Managed && inst.SkillStorage != "" {
+				storage = inst.SkillStorage
+				key = "storage:" + storage
+			} else if skPathKey != "" {
+				key = "path:" + skPathKey + "\x00" + strings.ToLower(sk.Name)
+			} else {
+				key = "name:" + strings.ToLower(sk.Name)
+			}
+
 			b, ok := buckets[key]
 			if !ok {
 				b = &bucket{
@@ -120,40 +169,28 @@ func aggregateEffectiveSkills(
 						key:        key,
 						name:       sk.Name,
 						manualOnly: sk.Visibility == domain.VisibilityManualOnly,
-						managed:    sk.Managed,
+						managed:    sk.Managed || (hasInst && inst.Managed),
 					},
-					rootSet:   map[string]bool{},
-					agentSeen: map[domain.AgentID]bool{},
-				}
-				if ps, found := installedByName[strings.ToLower(sk.Name)]; found {
-					var matched []domain.InstallTarget
-					if filterAgent == "" {
-						for _, inst := range ps.Installations {
-							matched = append(matched, inst.Target)
-						}
-					} else {
-						for _, inst := range ps.Installations {
-							if string(inst.Target) == filterAgent {
-								matched = append(matched, inst.Target)
-							}
-						}
-						if len(matched) == 0 && sk.Dir != "" {
-							wantDir := filepath.Clean(sk.Dir)
-							for _, inst := range ps.Installations {
-								if filepath.Clean(inst.Path) == wantDir {
-									matched = append(matched, inst.Target)
-								}
-							}
-						}
-					}
-					if len(matched) > 0 {
-						b.item.removable = true
-						b.item.storage = ps.Name
-						b.item.targets = matched
-					}
+					rootSet:    map[string]bool{},
+					agentSeen:  map[domain.AgentID]bool{},
+					targetSeen: map[domain.InstallTarget]bool{},
 				}
 				buckets[key] = b
 				order = append(order, key)
+			}
+			if storage != "" {
+				b.item.managed = true
+				b.item.removable = true
+				b.item.storage = storage
+				if filterAgent == "" {
+					for _, t := range targetsByStorage[storage] {
+						addTarget(b, t)
+					}
+				} else if filterTarget := domain.InstallTarget(filterAgent); seenStorageTarget[storage][filterTarget] {
+					addTarget(b, filterTarget)
+				} else {
+					addTarget(b, inst.Target)
+				}
 			}
 			if rootLabel != "" && !b.rootSet[rootLabel] {
 				b.rootSet[rootLabel] = true
@@ -172,35 +209,44 @@ func aggregateEffectiveSkills(
 	// Ensure managed InstalledSkills appear even if no enabled agent scanned them yet.
 	if filterAgent == "" {
 		for _, ps := range installedSkills {
-			key := strings.ToLower(ps.Name)
-			if _, exists := buckets[key]; exists {
-				continue
-			}
-			b := &bucket{
-				item: aggregatedProjectSkill{
-					key:       key,
-					name:      ps.Name,
-					managed:   true,
-					removable: true,
-					storage:   ps.Name,
-				},
-				rootSet:   map[string]bool{},
-				agentSeen: map[domain.AgentID]bool{},
-			}
 			for _, inst := range ps.Installations {
-				b.item.targets = append(b.item.targets, inst.Target)
+				if !inst.Managed || inst.SkillStorage == "" {
+					continue
+				}
+				key := "storage:" + inst.SkillStorage
+				b, exists := buckets[key]
+				if !exists {
+					b = &bucket{
+						item: aggregatedProjectSkill{
+							key:       key,
+							name:      ps.Name,
+							managed:   true,
+							removable: true,
+							storage:   inst.SkillStorage,
+						},
+						rootSet:    map[string]bool{},
+						agentSeen:  map[domain.AgentID]bool{},
+						targetSeen: map[domain.InstallTarget]bool{},
+					}
+					buckets[key] = b
+					order = append(order, key)
+				}
+				addTarget(b, inst.Target)
 				if rootLbl := shortSkillRoot(inst.Path, projDir, home, isGlobal); rootLbl != "" && !b.rootSet[rootLbl] {
 					b.rootSet[rootLbl] = true
 					b.item.roots = append(b.item.roots, rootLbl)
 				}
 			}
-			buckets[key] = b
-			order = append(order, key)
 		}
 	}
 
 	sort.Slice(order, func(i, j int) bool {
-		return strings.ToLower(buckets[order[i]].item.name) < strings.ToLower(buckets[order[j]].item.name)
+		ni := strings.ToLower(buckets[order[i]].item.name)
+		nj := strings.ToLower(buckets[order[j]].item.name)
+		if ni != nj {
+			return ni < nj
+		}
+		return buckets[order[i]].item.key < buckets[order[j]].item.key
 	})
 	out := make([]aggregatedProjectSkill, 0, len(order))
 	for _, k := range order {

@@ -76,6 +76,7 @@ func (s *SkillsStore) Remove(storageName string) <-chan error {
 			return err
 		}
 		_ = s.root.Projects.Refresh()
+		_ = <-s.root.Projects.RefreshEffective()
 		_ = s.root.Presets.Refresh()
 		return nil
 	})
@@ -285,46 +286,31 @@ func (s *SkillsStore) InstallToTargets(storageName, projectDir string, global bo
 			return err
 		}
 		_ = s.root.Projects.Refresh()
+		_ = <-s.root.Projects.RefreshEffective()
 		return nil
 	})
 }
 
-// UninstallFromProject removes managed links for storageName from projectDir (or global).
-// When targets is empty, links across all known targets are removed.
+// UninstallFromProject removes managed deployments for storageName from projectDir (or global).
+// When targets is empty, managed deployments for storageName across all known targets are removed.
 func (s *SkillsStore) UninstallFromProject(storageName, projectDir string, global bool, targets []domain.InstallTarget) <-chan error {
+	targetsCopy := append([]domain.InstallTarget(nil), targets...)
 	return s.runMutation(func() error {
 		ctx := context.Background()
-		s.root.mu.Lock()
-		rec, err := s.root.lib.RecordByStorage(storageName)
-		if err != nil {
-			s.root.mu.Unlock()
-			return err
+		req := core.UninstallSkillsRequest{
+			SkillSelectors: []string{"id:" + storageName},
+			ProjectDir:     projectDir,
+			Global:         global,
+			Targets:        targetsCopy,
 		}
-		srcDir, err := s.root.lib.SkillPathByStorage(storageName)
-		if err != nil {
-			s.root.mu.Unlock()
-			return err
-		}
-		reg := s.root.agents
-		targetDir := projectDir
-		if global {
-			targetDir = s.root.homeDir
-		} else {
-			targetDir = platform.NormalizePath(projectDir)
-		}
-		if len(targets) == 0 {
-			err = project.UninstallAllFromPath(ctx, reg, targetDir, srcDir, rec.Name)
-		} else {
-			err = project.UninstallFromPath(ctx, reg, targetDir, srcDir, rec.Name, targets)
-		}
-		s.root.mu.Unlock()
-		if err != nil {
+		if _, err := s.root.svc.UninstallWithOptions(ctx, req); err != nil {
 			return err
 		}
 		if err := s.Refresh(); err != nil {
 			return err
 		}
 		_ = s.root.Projects.Refresh()
+		_ = <-s.root.Projects.RefreshEffective()
 		return nil
 	})
 }

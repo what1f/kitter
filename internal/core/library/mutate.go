@@ -286,6 +286,7 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 	affected := l.findAffectedProjects(ctx, skillPath)
 	home, _ := platform.UserHome()
 
+	var managedLinks []string
 	if l.agentReg != nil {
 		roots := make([]string, 0, len(l.Config.RecentProjects)+len(extraProjects)+1)
 		roots = append(roots, l.Config.RecentProjects...)
@@ -295,30 +296,40 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 		}
 		normSkill := platform.NormalizePath(skillPath)
 		for _, proj := range roots {
-			removeManagedLinksForSource(ctx, l.agentReg, proj, home, rec.Name, normSkill)
+			managedLinks = append(managedLinks, collectManagedLinksForSource(ctx, l.agentReg, proj, home, rec.Name, normSkill)...)
 		}
 	}
 
-	if adopted, ok := l.registry.AdoptedSources[storageName]; ok {
-		for _, ref := range adopted.References {
-			if ref.Kind != domain.ReferenceLink {
-				continue
-			}
-			isLink, _ := platform.IsDirLink(ref.Path)
-			if !isLink {
-				continue
-			}
-			if resolved, err := platform.ResolvePath(ref.Path); err == nil && platform.SamePath(resolved, adopted.Source) {
-				_ = platform.RemoveDirLink(ref.Path)
-			}
+	var backupDir, backupEntry string
+	if _, statErr := os.Lstat(skillPath); statErr == nil {
+		tmp, err := os.MkdirTemp(l.Config.LibraryDir, ".kitter-remove-*")
+		if err != nil {
+			return err
 		}
+		backupDir = tmp
+		backupEntry = filepath.Join(tmp, "entry")
+		if err := os.Rename(skillPath, backupEntry); err != nil {
+			_ = os.RemoveAll(backupDir)
+			return err
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
 	}
-
-	if err := removeSkillEntry(skillPath); err != nil {
+	restoreSkill := func() error {
+		if backupEntry == "" {
+			return nil
+		}
+		err := os.Rename(backupEntry, skillPath)
+		if err == nil {
+			_ = os.RemoveAll(backupDir)
+		}
 		return err
 	}
 
 	srcKey := rec.Origin.Source().Key()
+	before := l.registry.clone()
+	beforeCfg := l.Config
+	adopted, hasAdopted := l.registry.AdoptedSources[storageName]
 	delete(l.registry.RemoteSkillSources, rec.IdentityKey())
 	delete(l.registry.Skills, storageName)
 	delete(l.registry.AdoptedSources, storageName)
@@ -336,7 +347,39 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 	for _, proj := range affected {
 		config.TouchProject(&l.Config, proj)
 	}
-	return l.Save()
+	if err := l.Save(); err != nil {
+		l.registry = before
+		l.Config = beforeCfg
+		return errors.Join(err, restoreSkill())
+	}
+	if err := l.removeDeploymentRecordsByStorage(storageName); err != nil {
+		l.registry = before
+		l.Config = beforeCfg
+		return errors.Join(err, l.Save(), restoreSkill())
+	}
+
+	if backupDir != "" {
+		_ = removeSkillEntry(backupEntry)
+		_ = os.RemoveAll(backupDir)
+	}
+	for _, link := range managedLinks {
+		_ = platform.RemoveDirLink(link)
+	}
+	if hasAdopted {
+		for _, ref := range adopted.References {
+			if ref.Kind != domain.ReferenceLink {
+				continue
+			}
+			isLink, _ := platform.IsDirLink(ref.Path)
+			if !isLink {
+				continue
+			}
+			if resolved, err := platform.ResolvePath(ref.Path); err == nil && platform.SamePath(resolved, adopted.Source) {
+				_ = platform.RemoveDirLink(ref.Path)
+			}
+		}
+	}
+	return nil
 }
 
 func (l *Library) storageNameFor(name, identity string) string {
@@ -375,10 +418,11 @@ func (l *Library) findAffectedProjects(ctx context.Context, skillPath string) []
 	return affected
 }
 
-func removeManagedLinksForSource(ctx context.Context, reg *agent.Registry, projectDir, homeDir, name, normSource string) {
+func collectManagedLinksForSource(ctx context.Context, reg *agent.Registry, projectDir, homeDir, name, normSource string) []string {
 	if reg == nil || projectDir == "" || normSource == "" {
-		return
+		return nil
 	}
+	var out []string
 	for _, root := range collectInstallDirs(ctx, reg, projectDir, homeDir) {
 		link := filepath.Join(root, name)
 		isLink, err := platform.IsDirLink(link)
@@ -386,9 +430,10 @@ func removeManagedLinksForSource(ctx context.Context, reg *agent.Registry, proje
 			continue
 		}
 		if resolved, err := platform.ResolvePath(link); err == nil && platform.SamePath(resolved, normSource) {
-			_ = platform.RemoveDirLink(link)
+			out = append(out, link)
 		}
 	}
+	return out
 }
 
 func ensureRepairableDestination(dest string) error {

@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/what1f/kitter/internal/app"
+	"github.com/what1f/kitter/internal/core"
 	"github.com/what1f/kitter/internal/core/updater"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
@@ -447,5 +449,280 @@ func TestAppStoreAdoptionAndSettings(t *testing.T) {
 	}
 	if len(store.Skills.Items.Peek()) < 2 {
 		t.Fatalf("expected skills preserved after data dir move, got %d", len(store.Skills.Items.Peek()))
+	}
+}
+
+func TestDuplicateSkillNameInstallStatusIsolation(t *testing.T) {
+	tmpRoot := t.TempDir()
+	dataDir := filepath.Join(tmpRoot, "data")
+	homeDir := filepath.Join(tmpRoot, "home")
+	projectDir := filepath.Join(tmpRoot, "project")
+	localSrcA := filepath.Join(tmpRoot, "my-skill")
+	localSrcB := filepath.Join(tmpRoot, "goal-workflow")
+	for _, d := range []string{homeDir, projectDir, localSrcA, localSrcB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	t.Setenv("HOME", homeDir)
+
+	writeAppTestSkill(t, localSrcA, "understand", "understand", "Local my-skill understand")
+	writeAppTestSkill(t, localSrcB, "understand", "understand", "Second source understand")
+
+	store, err := app.Open(dataDir,
+		app.WithHomeDir(homeDir),
+		app.WithCurrentVersion("0.1.0"),
+		app.WithDirOpener(func(string) error { return nil }),
+	)
+	if err != nil {
+		t.Fatalf("app.Open failed: %v", err)
+	}
+	defer store.Close()
+
+	if err := <-store.Skills.AddFromLocal(localSrcA, nil, "my-skill", domain.LocalInstallCopy); err != nil {
+		t.Fatalf("AddFromLocal A failed: %v", err)
+	}
+	if err := <-store.Skills.AddFromLocal(localSrcB, nil, "goal-workflow", domain.LocalInstallCopy); err != nil {
+		t.Fatalf("AddFromLocal B failed: %v", err)
+	}
+
+	var storageA, storageB string
+	for _, sk := range store.Skills.Items.Peek() {
+		if sk.Record.Name != "understand" {
+			continue
+		}
+		if strings.Contains(sk.OriginalDescription, "my-skill") {
+			storageA = sk.Record.EffectiveStorageName()
+		} else if strings.Contains(sk.OriginalDescription, "Second source") {
+			storageB = sk.Record.EffectiveStorageName()
+		}
+	}
+	if storageA == "" || storageB == "" || storageA == storageB {
+		t.Fatalf("expected two distinct storage names for duplicate 'understand' skills, got A=%q B=%q", storageA, storageB)
+	}
+
+	// 1. Install ONLY storageA globally (symlink mode). storageB must NOT show as globally installed.
+	if err := <-store.Skills.InstallWithMode(storageA, app.GlobalProjectPath, []domain.InstallTarget{domain.UniversalTarget}, domain.InstallModeSymlink, false); err != nil {
+		t.Fatalf("InstallWithMode A global symlink failed: %v", err)
+	}
+	globalMap := store.Skills.GlobalInstalled.Peek()
+	if !globalMap[storageA] {
+		t.Fatalf("expected %q to be globally installed, map=%+v", storageA, globalMap)
+	}
+	if globalMap[storageB] {
+		t.Fatalf("expected duplicate %q NOT to be globally installed, map=%+v", storageB, globalMap)
+	}
+
+	store.Skills.SetInstallFilter(app.InstallFilterGlobal)
+	filteredGlobal := store.Skills.FilteredItems.Peek()
+	if len(filteredGlobal) != 1 || filteredGlobal[0].Record.EffectiveStorageName() != storageA {
+		t.Fatalf("expected InstallFilterGlobal to return only %q, got %+v", storageA, filteredGlobal)
+	}
+	store.Skills.ClearFilters()
+
+	store.Skills.Select(storageA)
+	detailA := store.Skills.SelectedDetail.Peek()
+	if detailA == nil || len(detailA.Installations) != 1 || !detailA.Installations[0].IsGlobal {
+		t.Fatalf("expected global installation on detailA, got %+v", detailA)
+	}
+	store.Skills.Select(storageB)
+	detailB := store.Skills.SelectedDetail.Peek()
+	if detailB == nil || len(detailB.Installations) != 0 {
+		t.Fatalf("expected 0 installations on detailB, got %+v", detailB)
+	}
+
+	// 2. Install storageA and storageB to different agent targets in the same project (copy mode),
+	// verifying detail targets, project filter with global+project coexistence, ambiguous CLI uninstall,
+	// ProjectsStore SkillStorage metadata, and empty-target id:<storage> uninstall isolation.
+	if err := <-store.Projects.AddProject(projectDir); err != nil {
+		t.Fatalf("AddProject failed: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode(storageA, projectDir, []domain.InstallTarget{"claude-code"}, domain.InstallModeCopy, false); err != nil {
+		t.Fatalf("InstallWithMode A project claude-code failed: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode(storageB, projectDir, []domain.InstallTarget{"cursor"}, domain.InstallModeCopy, false); err != nil {
+		t.Fatalf("InstallWithMode B project cursor failed: %v", err)
+	}
+
+	// storageA is installed both globally and in 1 project; InstallFilterProjects must include both A and B.
+	store.Skills.SetInstallFilter(app.InstallFilterProjects)
+	projFiltered := store.Skills.FilteredItems.Peek()
+	foundProjFilterA, foundProjFilterB := false, false
+	for _, sk := range projFiltered {
+		switch sk.Record.EffectiveStorageName() {
+		case storageA:
+			foundProjFilterA = true
+		case storageB:
+			foundProjFilterB = true
+		}
+	}
+	if !foundProjFilterA || !foundProjFilterB {
+		t.Fatalf("expected InstallFilterProjects to include both A (%v) and B (%v), got %+v", foundProjFilterA, foundProjFilterB, projFiltered)
+	}
+	store.Skills.ClearFilters()
+
+	// ProjectsStore.InstalledSkills must populate distinct SkillStorage values for A and B.
+	if err := store.Projects.Refresh(); err != nil {
+		t.Fatalf("Projects.Refresh failed: %v", err)
+	}
+	seenProjStorages := map[string]domain.InstallTarget{}
+	for _, ps := range store.Projects.InstalledSkills.Peek() {
+		if ps.Name != "understand" {
+			continue
+		}
+		for _, inst := range ps.Installations {
+			if inst.SkillStorage != "" {
+				seenProjStorages[inst.SkillStorage] = inst.Target
+			}
+		}
+	}
+	if seenProjStorages[storageA] != "claude-code" || seenProjStorages[storageB] != "cursor" {
+		t.Fatalf("expected Projects.InstalledSkills to distinguish A->claude-code and B->cursor, got %+v", seenProjStorages)
+	}
+
+	// Ambiguous bare-name uninstall must fail with ErrInvalidArgument and keep both installations intact.
+	ctx := context.Background()
+	svc, err := core.Open(dataDir, core.WithHomeDir(homeDir))
+	if err != nil {
+		t.Fatalf("core.Open failed: %v", err)
+	}
+	if _, err := svc.UninstallWithOptions(ctx, core.UninstallSkillsRequest{
+		SkillSelectors: []string{"understand"},
+		ProjectDir:     projectDir,
+	}); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument for ambiguous bare-name uninstall, got %v", err)
+	}
+
+	store.Skills.Select(storageA)
+	detailA = store.Skills.SelectedDetail.Peek()
+	var projTargetsA []domain.InstallTarget
+	for _, inst := range detailA.Installations {
+		if !inst.IsGlobal {
+			projTargetsA = append(projTargetsA, inst.Targets...)
+		}
+	}
+	if len(projTargetsA) != 1 || projTargetsA[0] != "claude-code" {
+		t.Fatalf("expected detailA project targets [claude-code], got %+v", projTargetsA)
+	}
+
+	store.Skills.Select(storageB)
+	detailB = store.Skills.SelectedDetail.Peek()
+	if len(detailB.Installations) != 1 || detailB.Installations[0].IsGlobal || len(detailB.Installations[0].Targets) != 1 || detailB.Installations[0].Targets[0] != "cursor" {
+		t.Fatalf("expected detailB project targets [cursor] only, got %+v", detailB.Installations)
+	}
+
+	// Uninstall storageB from project with EMPTY targets (all targets); storageA's claude-code installation must remain intact.
+	if err := <-store.Skills.UninstallWithForce(storageB, projectDir, nil, false); err != nil {
+		t.Fatalf("UninstallWithForce B (empty targets) failed: %v", err)
+	}
+	store.Skills.Select(storageB)
+	if got := store.Skills.SelectedDetail.Peek().Installations; len(got) != 0 {
+		t.Fatalf("expected 0 installations for B after uninstall, got %+v", got)
+	}
+	store.Skills.Select(storageA)
+	foundProjA := false
+	for _, inst := range store.Skills.SelectedDetail.Peek().Installations {
+		if !inst.IsGlobal && len(inst.Targets) == 1 && inst.Targets[0] == "claude-code" {
+			foundProjA = true
+		}
+	}
+	if !foundProjA {
+		t.Fatalf("expected storageA claude-code installation to remain intact after uninstalling storageB, got %+v", store.Skills.SelectedDetail.Peek().Installations)
+	}
+
+	// 3. Stale manifest symlink retarget: install storageA to cursor via symlink, manually retarget
+	// the symlink to storageB while leaving stale manifest pointing to storageA.
+	// Uninstalling id:storageA must NOT remove B's symlink, while id:storageB MUST remove it.
+	if err := <-store.Skills.InstallWithMode(storageA, projectDir, []domain.InstallTarget{"cursor"}, domain.InstallModeSymlink, false); err != nil {
+		t.Fatalf("InstallWithMode A project cursor symlink failed: %v", err)
+	}
+	cursorLink := filepath.Join(projectDir, ".cursor", "skills", "understand")
+	if err := platform.RemoveDirLink(cursorLink); err != nil {
+		t.Fatalf("remove cursorLink: %v", err)
+	}
+	if err := platform.CreateDirLink(store.Skills.SkillDir(storageB), cursorLink); err != nil {
+		t.Fatalf("retarget cursorLink to B: %v", err)
+	}
+	if err := <-store.Skills.UninstallWithForce(storageA, projectDir, []domain.InstallTarget{"cursor"}, false); err != nil {
+		t.Fatalf("UninstallWithForce A cursor failed: %v", err)
+	}
+	if _, err := os.Lstat(cursorLink); err != nil {
+		t.Fatalf("expected retargeted B symlink at %s to survive uninstall of A, err=%v", cursorLink, err)
+	}
+	if err := <-store.Skills.UninstallWithForce(storageB, projectDir, []domain.InstallTarget{"cursor"}, false); err != nil {
+		t.Fatalf("UninstallWithForce B cursor failed: %v", err)
+	}
+	if _, err := os.Lstat(cursorLink); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected retargeted B symlink at %s to be removed by uninstall of B, err=%v", cursorLink, err)
+	}
+
+	// 4. Switch storageA global install to copy mode and verify isolation still holds.
+	if err := <-store.Skills.UninstallWithForce(storageA, app.GlobalProjectPath, []domain.InstallTarget{domain.UniversalTarget}, false); err != nil {
+		t.Fatalf("UninstallWithForce A global failed: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode(storageA, app.GlobalProjectPath, []domain.InstallTarget{domain.UniversalTarget}, domain.InstallModeCopy, false); err != nil {
+		t.Fatalf("InstallWithMode A global copy failed: %v", err)
+	}
+	globalMap = store.Skills.GlobalInstalled.Peek()
+	if !globalMap[storageA] || globalMap[storageB] {
+		t.Fatalf("expected global copy install only on A (%q), got map=%+v", storageA, globalMap)
+	}
+
+	// 5. Deleting storageA from library must detach its copy deployment records so a newly imported
+	// same-name skill C that reuses storageA's directory name does NOT inherit A's old copy installs.
+	globalCopyDir := filepath.Join(homeDir, ".agents", "skills", "understand")
+	if err := <-store.Skills.Remove(storageA); err != nil {
+		t.Fatalf("Remove storageA failed: %v", err)
+	}
+	localSrcC := filepath.Join(tmpRoot, "third-source")
+	writeAppTestSkill(t, localSrcC, "understand", "understand", "Third source understand")
+	if err := <-store.Skills.AddFromLocal(localSrcC, nil, "third-source", domain.LocalInstallCopy); err != nil {
+		t.Fatalf("AddFromLocal C failed: %v", err)
+	}
+	var storageC string
+	for _, sk := range store.Skills.Items.Peek() {
+		if sk.Record.Name == "understand" && strings.Contains(sk.OriginalDescription, "Third source") {
+			storageC = sk.Record.EffectiveStorageName()
+			break
+		}
+	}
+	if storageC != storageA {
+		t.Fatalf("expected third-source 'understand' to reuse deleted storage %q, got %q", storageA, storageC)
+	}
+	if store.Skills.GlobalInstalled.Peek()[storageC] {
+		t.Fatalf("expected reused storage %q NOT to inherit deleted skill's global copy install", storageC)
+	}
+	store.Skills.Select(storageC)
+	if got := store.Skills.SelectedDetail.Peek().Installations; len(got) != 0 {
+		t.Fatalf("expected 0 installations on newly imported %q, got %+v", storageC, got)
+	}
+	if _, err := os.Stat(filepath.Join(globalCopyDir, "SKILL.md")); err != nil {
+		t.Fatalf("expected detached old copy at %s to remain untouched on disk: %v", globalCopyDir, err)
+	}
+
+	// 6. Dangling managed symlink recorded in deployments.json must be cleaned up by id:<storage> uninstall.
+	if err := <-store.Skills.InstallWithMode(storageB, projectDir, []domain.InstallTarget{"cursor"}, domain.InstallModeSymlink, false); err != nil {
+		t.Fatalf("InstallWithMode B cursor symlink failed: %v", err)
+	}
+	if err := platform.RemoveDirLink(cursorLink); err != nil {
+		t.Fatalf("remove cursorLink: %v", err)
+	}
+	if err := platform.CreateDirLink(filepath.Join(tmpRoot, "missing-target"), cursorLink); err != nil {
+		t.Fatalf("create dangling cursorLink: %v", err)
+	}
+	if err := <-store.Skills.UninstallWithForce(storageB, projectDir, nil, false); err != nil {
+		t.Fatalf("UninstallWithForce B dangling symlink failed: %v", err)
+	}
+	if _, err := os.Lstat(cursorLink); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected dangling symlink %s to be removed, err=%v", cursorLink, err)
+	}
+	var manifest domain.DeploymentManifest
+	if err := platform.LoadJSON(filepath.Join(dataDir, "deployments.json"), &manifest); err != nil {
+		t.Fatalf("load deployments.json: %v", err)
+	}
+	for _, rec := range manifest.Records {
+		if platform.SamePath(filepath.Dir(rec.Path), filepath.Dir(cursorLink)) && filepath.Base(rec.Path) == filepath.Base(cursorLink) {
+			t.Fatalf("expected dangling symlink manifest record for %s to be removed, still found %+v", cursorLink, rec)
+		}
 	}
 }

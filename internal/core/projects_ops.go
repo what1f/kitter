@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/what1f/kitter/internal/core/config"
 	"github.com/what1f/kitter/internal/core/project"
@@ -297,14 +299,25 @@ func (s *Service) planUninstallMatches(ctx context.Context, req UninstallSkillsR
 		return nil, "", err
 	}
 
-	skillNames := make(map[string]bool, len(req.SkillSelectors))
-	skillStorages := make(map[string]bool, len(req.SkillSelectors))
+	exactStorages := make(map[string]bool, len(req.SkillSelectors))
+	unmanagedNames := make(map[string]bool, len(req.SkillSelectors))
+	rawNames := make(map[string]bool, len(req.SkillSelectors))
 	for _, sel := range req.SkillSelectors {
+		if rawStorage, isExplicitID := strings.CutPrefix(sel, "id:"); isExplicitID {
+			if sk, err := lib.Resolve(ctx, sel); err == nil {
+				exactStorages[sk.Record.EffectiveStorageName()] = true
+			} else if trimmed := strings.TrimSpace(rawStorage); trimmed != "" {
+				exactStorages[trimmed] = true
+			}
+			continue
+		}
 		if sk, err := lib.Resolve(ctx, sel); err == nil {
-			skillNames[sk.Record.Name] = true
-			skillStorages[sk.Record.EffectiveStorageName()] = true
+			exactStorages[sk.Record.EffectiveStorageName()] = true
+			unmanagedNames[sk.Record.Name] = true
+		} else if errors.Is(err, domain.ErrNotFound) {
+			rawNames[sel] = true
 		} else {
-			skillNames[sel] = true
+			return nil, "", err
 		}
 	}
 	pathKeys := make(map[string]bool, len(req.Paths))
@@ -317,15 +330,22 @@ func (s *Service) planUninstallMatches(ctx context.Context, req UninstallSkillsR
 	}
 
 	var matches []matchedRemoval
+	matchedPathKeys := make(map[string]bool)
 	var unmanagedPaths []string
 	var localModPaths []string
 	var localModSkill string
 
 	for _, ps := range installed {
 		for _, inst := range ps.Installations {
-			matched := skillNames[ps.Name] ||
-				(inst.SkillStorage != "" && skillStorages[inst.SkillStorage]) ||
-				pathKeys[project.InstallationKey(inst.Path)]
+			var matched bool
+			switch {
+			case pathKeys[project.InstallationKey(inst.Path)]:
+				matched = true
+			case inst.SkillStorage != "":
+				matched = exactStorages[inst.SkillStorage] || rawNames[ps.Name]
+			default:
+				matched = unmanagedNames[ps.Name] || rawNames[ps.Name]
+			}
 			if !matched {
 				continue
 			}
@@ -345,7 +365,54 @@ func (s *Service) planUninstallMatches(ctx context.Context, req UninstallSkillsR
 					continue
 				}
 			}
+			matchedPathKeys[project.InstallationKey(inst.Path)] = true
 			matches = append(matches, matchedRemoval{skillName: ps.Name, inst: inst})
+		}
+	}
+
+	// Also match dangling managed symlinks recorded in deployments.json so uninstalling
+	// by id:<storage> or --path cleans up broken links and their manifest records.
+	if manifest, mErr := project.LoadManifest(manifestPath); mErr == nil {
+		for _, rec := range project.FindDeploymentsByProject(manifest, destDir) {
+			if rec.Mode != domain.InstallModeSymlink || rec.Path == "" {
+				continue
+			}
+			pk := project.InstallationKey(rec.Path)
+			if matchedPathKeys[pk] {
+				continue
+			}
+			if targetFilter != nil && !targetFilter[rec.Target] {
+				continue
+			}
+			var matched bool
+			switch {
+			case pathKeys[pk]:
+				matched = true
+			case rec.SkillStorage != "":
+				matched = exactStorages[rec.SkillStorage] || rawNames[rec.SkillName]
+			default:
+				matched = rawNames[rec.SkillName]
+			}
+			if !matched {
+				continue
+			}
+			if isLink, _ := platform.IsDirLink(rec.Path); !isLink {
+				continue
+			}
+			if _, resolveErr := platform.ResolvePath(rec.Path); !errors.Is(resolveErr, os.ErrNotExist) {
+				continue
+			}
+			matchedPathKeys[pk] = true
+			matches = append(matches, matchedRemoval{
+				skillName: rec.SkillName,
+				inst: project.SkillInstallation{
+					Target:       rec.Target,
+					Path:         rec.Path,
+					Managed:      true,
+					InstallMode:  domain.InstallModeSymlink,
+					SkillStorage: rec.SkillStorage,
+				},
+			})
 		}
 	}
 

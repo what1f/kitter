@@ -189,9 +189,10 @@ func ListWithManifest(ctx context.Context, reg *agent.Registry, projectDir, libr
 		insts := make([]domain.ProjectSkillInstallation, 0, len(sk.Installations))
 		for _, inst := range sk.Installations {
 			insts = append(insts, domain.ProjectSkillInstallation{
-				Target:  inst.Target,
-				Path:    inst.Path,
-				Managed: inst.Managed,
+				Target:       inst.Target,
+				Path:         inst.Path,
+				Managed:      inst.Managed,
+				SkillStorage: inst.SkillStorage,
 			})
 		}
 		out = append(out, domain.ProjectSkill{Name: sk.Name, Installations: insts})
@@ -268,7 +269,9 @@ func RemoveSkillsWithManifest(ctx context.Context, reg *agent.Registry, installa
 		}
 	}
 	if dirty && manifestPath != "" {
-		_ = SaveManifest(manifestPath, manifest)
+		if err := SaveManifest(manifestPath, manifest); err != nil {
+			report.Failures = append(report.Failures, i18n.T("errors.item_detail", "item", manifestPath, "error", err.Error()))
+		}
 	}
 	return report
 }
@@ -364,8 +367,8 @@ func ProjectsWithSkillWithManifest(ctx context.Context, reg *agent.Registry, can
 	return matched
 }
 
-func collectLibraryLinkedSources(libraryDir string) map[string]bool {
-	out := make(map[string]bool)
+func collectLibraryLinkedSources(libraryDir string) map[string]string {
+	out := make(map[string]string)
 	entries, err := os.ReadDir(libraryDir)
 	if err != nil {
 		return out
@@ -379,7 +382,7 @@ func collectLibraryLinkedSources(libraryDir string) map[string]bool {
 			continue
 		}
 		if resolved, err := platform.ResolvePath(p); err == nil {
-			out[platform.NormalizePath(resolved)] = true
+			out[platform.NormalizePath(resolved)] = entry.Name()
 		}
 	}
 	return out

@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,40 @@ func (l *Library) loadDeploymentManifest() domain.DeploymentManifest {
 		return domain.DeploymentManifest{}
 	}
 	return m
+}
+
+func (l *Library) removeDeploymentRecordsByStorage(storageName string) error {
+	if storageName == "" {
+		return nil
+	}
+	manifestPath := l.resolveManifestPath()
+	if manifestPath == "" {
+		return nil
+	}
+	var m domain.DeploymentManifest
+	if err := platform.LoadJSON(manifestPath, &m); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if len(m.Records) == 0 {
+		return nil
+	}
+	filtered := make([]domain.DeploymentRecord, 0, len(m.Records))
+	removed := false
+	for _, rec := range m.Records {
+		if rec.SkillStorage == storageName {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, rec)
+	}
+	if !removed {
+		return nil
+	}
+	m.Records = filtered
+	return platform.SaveJSON(manifestPath, m)
 }
 
 func (l *Library) collectProjectInstalledSources(ctx context.Context) []map[string]bool {

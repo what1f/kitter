@@ -12,6 +12,7 @@ import (
 	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/core/source"
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 // UngroupedGroupID is the sentinel GroupID filter value for skills without a group.
@@ -148,11 +149,7 @@ func (s *SkillsStore) computeFiltered() []domain.SkillSummary {
 				continue
 			}
 		case InstallFilterProjects:
-			projCount := it.InstalledProjects
-			if isGlobal && projCount > 0 {
-				projCount--
-			}
-			if projCount == 0 {
+			if it.InstalledProjects == 0 {
 				continue
 			}
 		case InstallFilterNotInstalled:
@@ -332,24 +329,17 @@ func (s *SkillsStore) computeGlobalInstalled(ctx context.Context, summaries []do
 	reg := s.root.agents
 	lib := s.root.lib
 	homeDir := s.root.homeDir
+	dataDir := s.root.dataDir
 	s.root.mu.RUnlock()
 
 	out := make(map[string]bool, len(summaries))
 	if reg == nil || lib == nil || homeDir == "" {
 		return out
 	}
-	installed, err := project.List(ctx, reg, homeDir, lib.LibraryDir())
-	if err != nil {
-		return out
-	}
-	byName := make(map[string]bool, len(installed))
-	for _, ps := range installed {
-		if len(ps.Installations) > 0 {
-			byName[ps.Name] = true
-		}
-	}
+	manifestPath := project.ResolveManifestPath(dataDir)
+	sources := project.InstalledSourcesWithManifest(ctx, reg, homeDir, lib.LibraryDir(), manifestPath)
 	for _, sm := range summaries {
-		if byName[sm.Record.Name] {
+		if norm := platform.NormalizePath(sm.Path); norm != "" && sources[norm] {
 			out[sm.Record.EffectiveStorageName()] = true
 		}
 	}
@@ -375,11 +365,21 @@ func (s *SkillsStore) buildDetail(ctx context.Context, summaries []domain.SkillS
 	tagStore := s.root.tags
 	cfg := s.root.cfg
 	homeDir := s.root.homeDir
+	dataDir := s.root.dataDir
 	s.root.mu.RUnlock()
 
+	manifestPath := project.ResolveManifestPath(dataDir)
 	candidates := append([]string{homeDir}, config.ProjectPaths(cfg)...)
-	installed := project.ProjectsWithSkill(ctx, reg, candidates, found.Path, found.Record.Name)
-	installations := buildSkillProjectInstalls(ctx, reg, lib.LibraryDir(), homeDir, installed, found.Record.Name)
+	installed, installations := buildSkillProjectInstalls(
+		ctx,
+		reg,
+		homeDir,
+		candidates,
+		found.Path,
+		found.Record.Name,
+		manifestPath,
+		storage,
+	)
 	files, _ := lib.FilesByStorage(storage)
 	md, _ := lib.ReadFileByStorage(storage, "SKILL.md")
 
