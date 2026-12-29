@@ -20,6 +20,7 @@ var _ preset.SkillLinker = (*ProjectSkillLinker)(nil)
 // core/preset with core/project and core/library for both CLI and GUI.
 type ProjectSkillLinker struct {
 	mu          sync.RWMutex
+	deployMu    *sync.Mutex
 	reg         *agent.Registry
 	lib         *library.Library
 	homeDir     string
@@ -71,14 +72,21 @@ func (l *ProjectSkillLinker) InstallMode() domain.InstallMode {
 	return domain.InstallModeSymlink
 }
 
-func (l *ProjectSkillLinker) snapshot() (*agent.Registry, *library.Library, string, domain.InstallMode) {
+// SetDeployMutex attaches a shared mutex used to serialize deployment manifest writes.
+func (l *ProjectSkillLinker) SetDeployMutex(mu *sync.Mutex) {
+	l.mu.Lock()
+	l.deployMu = mu
+	l.mu.Unlock()
+}
+
+func (l *ProjectSkillLinker) snapshot() (*agent.Registry, *library.Library, string, domain.InstallMode, *sync.Mutex) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	mode := l.installMode
 	if mode == "" && l.lib != nil {
 		mode = l.lib.Config.DefaultInstallMode
 	}
-	return l.reg, l.lib, l.homeDir, domain.NormalizeInstallMode(mode)
+	return l.reg, l.lib, l.homeDir, domain.NormalizeInstallMode(mode), l.deployMu
 }
 
 func linkerManifestPath(lib *library.Library) string {
@@ -117,7 +125,11 @@ func (l *ProjectSkillLinker) InstallToProject(
 	skill domain.SkillSummary,
 	targets []domain.InstallTarget,
 ) error {
-	reg, lib, _, mode := l.snapshot()
+	reg, lib, _, mode, deployMu := l.snapshot()
+	if deployMu != nil {
+		deployMu.Lock()
+		defer deployMu.Unlock()
+	}
 	sourceDir := resolveSkillSourceDir(lib, skill)
 	_, err := project.DeploySkill(ctx, reg, projectDir, sourceDir, skillLinkName(skill), targets, project.InstallOptions{
 		Mode:         mode,
@@ -134,7 +146,11 @@ func (l *ProjectSkillLinker) RemoveFromProject(
 	skill domain.SkillSummary,
 	targets []domain.InstallTarget,
 ) error {
-	reg, lib, _, _ := l.snapshot()
+	reg, lib, _, _, deployMu := l.snapshot()
+	if deployMu != nil {
+		deployMu.Lock()
+		defer deployMu.Unlock()
+	}
 	sourceDir := resolveSkillSourceDir(lib, skill)
 	_, err := project.UninstallSkill(ctx, reg, projectDir, sourceDir, skillLinkName(skill), targets, project.InstallOptions{
 		ManifestPath: linkerManifestPath(lib),
@@ -150,7 +166,7 @@ func (l *ProjectSkillLinker) HasSkill(
 	skill domain.SkillSummary,
 	target domain.InstallTarget,
 ) bool {
-	reg, lib, homeDir, _ := l.snapshot()
+	reg, lib, homeDir, _, _ := l.snapshot()
 	root, ok, err := project.ResolveTargetRoot(ctx, reg, projectDir, homeDir, target)
 	if err != nil || !ok || root == "" {
 		return false

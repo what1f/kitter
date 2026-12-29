@@ -59,6 +59,7 @@ func (p *PresetsStore) Install(id, projectDir string, targets []domain.InstallTa
 			return err
 		}
 		if err != nil {
+			_ = p.refreshAfterSync()
 			return err
 		}
 		p.ClearPendingConflicts()
@@ -82,6 +83,7 @@ func (p *PresetsStore) Sync(id, projectDir string) <-chan error {
 			return err
 		}
 		if err != nil {
+			_ = p.refreshAfterSync()
 			return err
 		}
 		p.ClearPendingConflicts()
@@ -129,6 +131,7 @@ func (p *PresetsStore) SyncWithDecisions(id, projectDir string, decisions preset
 			return err
 		}
 		if err != nil {
+			_ = p.refreshAfterSync()
 			return err
 		}
 		p.ClearPendingConflicts()
@@ -145,6 +148,7 @@ func (p *PresetsStore) Uninstall(id, projectDir string) <-chan error {
 
 		_, _, _, err := p.root.svc.UninstallPreset(ctx, id, normProj, isGlobal)
 		if err != nil {
+			_ = p.refreshAfterSync()
 			return err
 		}
 		p.ClearPendingConflicts()
@@ -184,6 +188,7 @@ func (p *PresetsStore) refreshAfterSync() error {
 	}
 	_ = p.root.Skills.Refresh()
 	_ = p.root.Projects.Refresh()
+	_ = <-p.root.Projects.RefreshEffective()
 	return nil
 }
 

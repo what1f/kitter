@@ -34,8 +34,15 @@ func (l *Library) loadDeploymentManifest() domain.DeploymentManifest {
 	return m
 }
 
-func (l *Library) removeDeploymentRecordsByStorage(storageName string) error {
-	if storageName == "" {
+func linkRecordKey(p string) string {
+	if p == "" {
+		return ""
+	}
+	return filepath.Join(platform.NormalizePath(filepath.Dir(p)), filepath.Base(p))
+}
+
+func (l *Library) syncDeploymentRecordsForRemoval(storageName string, removedLinks []string) error {
+	if storageName == "" && len(removedLinks) == 0 {
 		return nil
 	}
 	manifestPath := l.resolveManifestPath()
@@ -52,16 +59,47 @@ func (l *Library) removeDeploymentRecordsByStorage(storageName string) error {
 	if len(m.Records) == 0 {
 		return nil
 	}
+
+	removedKeys := make(map[string]bool, len(removedLinks))
+	for _, p := range removedLinks {
+		if k := linkRecordKey(p); k != "" {
+			removedKeys[k] = true
+		}
+	}
+	normLib := platform.NormalizePath(l.Config.LibraryDir)
+
 	filtered := make([]domain.DeploymentRecord, 0, len(m.Records))
-	removed := false
+	changed := false
 	for _, rec := range m.Records {
+		if rk := linkRecordKey(rec.Path); rk != "" && removedKeys[rk] {
+			changed = true
+			continue
+		}
 		if rec.SkillStorage == storageName {
-			removed = true
+			if rec.Mode == domain.InstallModeSymlink && rec.Path != "" {
+				if isLink, _ := platform.IsDirLink(rec.Path); isLink {
+					if resolved, rErr := platform.ResolvePath(rec.Path); rErr == nil {
+						normResolved := platform.NormalizePath(resolved)
+						if normLib != "" && platform.IsStrictlyBelow(normLib, normResolved) {
+							if rel, relErr := filepath.Rel(normLib, normResolved); relErr == nil {
+								rebound := strings.Split(filepath.ToSlash(rel), "/")[0]
+								if rebound != "" && rebound != storageName {
+									rec.SkillStorage = rebound
+									filtered = append(filtered, rec)
+									changed = true
+									continue
+								}
+							}
+						}
+					}
+				}
+			}
+			changed = true
 			continue
 		}
 		filtered = append(filtered, rec)
 	}
-	if !removed {
+	if !changed {
 		return nil
 	}
 	m.Records = filtered
@@ -167,4 +205,55 @@ func collectInstallDirs(ctx context.Context, reg *agent.Registry, projectDir, ho
 		}
 	}
 	return dirs
+}
+
+func (l *Library) findAffectedProjects(ctx context.Context, skillPath string) []string {
+	if l.agentReg == nil || len(l.Config.RecentProjects) == 0 {
+		return nil
+	}
+	normSkill := platform.NormalizePath(skillPath)
+	home, _ := platform.UserHome()
+	manifest := l.loadDeploymentManifest()
+	var affected []string
+	for _, proj := range l.Config.RecentProjects {
+		sources := installedSourcesInDir(ctx, l.agentReg, proj, home, l.Config.LibraryDir, manifest)
+		if sources[normSkill] {
+			affected = append(affected, proj)
+		}
+	}
+	return affected
+}
+
+func collectManagedLinksForSource(ctx context.Context, reg *agent.Registry, projectDir, homeDir, normSource string) ([]string, []error) {
+	if reg == nil || projectDir == "" || normSource == "" {
+		return nil, nil
+	}
+	var out []string
+	var errs []error
+	for _, root := range collectInstallDirs(ctx, reg, projectDir, homeDir) {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		for _, entry := range entries {
+			link := filepath.Join(root, entry.Name())
+			isLink, err := platform.IsDirLink(link)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			if !isLink {
+				continue
+			}
+			if resolved, err := platform.ResolvePath(link); err == nil && platform.SamePath(resolved, normSource) {
+				out = append(out, link)
+			}
+		}
+	}
+	return out, errs
 }

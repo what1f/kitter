@@ -725,4 +725,140 @@ func TestDuplicateSkillNameInstallStatusIsolation(t *testing.T) {
 			t.Fatalf("expected dangling symlink manifest record for %s to be removed, still found %+v", cursorLink, rec)
 		}
 	}
+
+	// 7. Renamed duplicate skills: even when both skills are renamed in registry so bare "understand"
+	// returns ErrNotFound from lib.Resolve, uninstalling by bare "understand" (including mixed with
+	// an explicit id:<storage> selector) must return ErrInvalidArgument and keep both symlinks intact.
+	claudeLink := filepath.Join(projectDir, ".claude", "skills", "understand")
+	if err := os.RemoveAll(claudeLink); err != nil {
+		t.Fatalf("clear previous claudeLink copy: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode(storageC, projectDir, []domain.InstallTarget{"claude-code"}, domain.InstallModeSymlink, false); err != nil {
+		t.Fatalf("InstallWithMode C claude-code symlink failed: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode(storageB, projectDir, []domain.InstallTarget{"cursor"}, domain.InstallModeSymlink, false); err != nil {
+		t.Fatalf("InstallWithMode B cursor symlink failed: %v", err)
+	}
+	if err := <-store.Skills.Rename(storageC, "understand-c"); err != nil {
+		t.Fatalf("Rename C failed: %v", err)
+	}
+	if err := <-store.Skills.Rename(storageB, "understand-b"); err != nil {
+		t.Fatalf("Rename B failed: %v", err)
+	}
+	svc2, err := core.Open(dataDir, core.WithHomeDir(homeDir))
+	if err != nil {
+		t.Fatalf("core.Open 2 failed: %v", err)
+	}
+	for _, req := range []core.UninstallSkillsRequest{
+		{SkillSelectors: []string{"understand"}, ProjectDir: projectDir},
+		{SkillSelectors: []string{"understand", "id:" + storageC}, ProjectDir: projectDir},
+		{SkillSelectors: []string{"understand"}, ProjectDir: projectDir, Targets: []domain.InstallTarget{"cursor"}},
+	} {
+		if _, err := svc2.UninstallWithOptions(ctx, req); !errors.Is(err, domain.ErrInvalidArgument) {
+			t.Fatalf("expected ErrInvalidArgument for renamed duplicate request %+v, got %v", req, err)
+		}
+	}
+	if _, err := os.Lstat(claudeLink); err != nil {
+		t.Fatalf("expected claudeLink to survive ambiguous renamed uninstall: %v", err)
+	}
+	if _, err := os.Lstat(cursorLink); err != nil {
+		t.Fatalf("expected cursorLink to survive ambiguous renamed uninstall: %v", err)
+	}
+
+	// 8. Deleting a renamed skill from library must still remove its original-named symlink,
+	// and deleting a skill pointed to by a retargeted symlink in an unregistered project must
+	// also remove that symlink so storage reuse cannot hijack the unregistered project.
+	if err := <-store.Skills.Remove(storageC); err != nil {
+		t.Fatalf("Remove renamed storageC failed: %v", err)
+	}
+	if _, err := os.Lstat(claudeLink); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected original symlink %s of renamed skill to be removed on library delete, err=%v", claudeLink, err)
+	}
+
+	// Retarget an existing symlink recorded under a different storage in an unregistered project to storageB.
+	unregProj := filepath.Join(tmpRoot, "unregistered-proj")
+	if err := os.MkdirAll(unregProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localSrcD := filepath.Join(tmpRoot, "fourth-source")
+	writeAppTestSkill(t, localSrcD, "understand", "understand", "Fourth source understand")
+	if err := <-store.Skills.AddFromLocal(localSrcD, nil, "fourth-source", domain.LocalInstallCopy); err != nil {
+		t.Fatalf("AddFromLocal D failed: %v", err)
+	}
+	var storageD string
+	for _, sk := range store.Skills.Items.Peek() {
+		if sk.Record.Name == "understand" && strings.Contains(sk.OriginalDescription, "Fourth source") {
+			storageD = sk.Record.EffectiveStorageName()
+			break
+		}
+	}
+	if err := <-store.Projects.AddProject(unregProj); err != nil {
+		t.Fatalf("AddProject unregProj: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode(storageD, unregProj, []domain.InstallTarget{"cursor"}, domain.InstallModeSymlink, false); err != nil {
+		t.Fatalf("install D into unregProj: %v", err)
+	}
+	unregLink := filepath.Join(unregProj, ".cursor", "skills", "understand")
+	if err := platform.RemoveDirLink(unregLink); err != nil {
+		t.Fatalf("remove unregLink: %v", err)
+	}
+	if err := platform.CreateDirLink(store.Skills.SkillDir(storageB), unregLink); err != nil {
+		t.Fatalf("retarget unregLink to B: %v", err)
+	}
+	if err := <-store.Projects.RemoveProject(unregProj); err != nil {
+		t.Fatalf("RemoveProject unregProj: %v", err)
+	}
+	if err := <-store.Skills.Remove(storageB); err != nil {
+		t.Fatalf("Remove storageB failed: %v", err)
+	}
+	if _, err := os.Lstat(unregLink); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected retargeted symlink %s in unregistered project to be removed on library delete, err=%v", unregLink, err)
+	}
+	// The stale manifest record originally owned by storageD for unregLink must also be removed.
+	var afterUnregManifest domain.DeploymentManifest
+	if err := platform.LoadJSON(filepath.Join(dataDir, "deployments.json"), &afterUnregManifest); err != nil {
+		t.Fatalf("load deployments.json after removing storageB: %v", err)
+	}
+	for _, rec := range afterUnregManifest.Records {
+		if platform.SamePath(filepath.Dir(rec.Path), filepath.Dir(unregLink)) && filepath.Base(rec.Path) == filepath.Base(unregLink) {
+			t.Fatalf("expected stale manifest record for removed retargeted symlink %s to be deleted, still found %+v", unregLink, rec)
+		}
+	}
+
+	// Also verify reverse batch-delete order (delete original manifest owner D first, then real target E):
+	// deleting D must rebind the manifest entry to E so subsequently deleting E still cleans up the symlink.
+	localSrcE := filepath.Join(tmpRoot, "fifth-source")
+	writeAppTestSkill(t, localSrcE, "understand", "understand", "Fifth source understand")
+	if err := <-store.Skills.AddFromLocal(localSrcE, nil, "fifth-source", domain.LocalInstallCopy); err != nil {
+		t.Fatalf("AddFromLocal E failed: %v", err)
+	}
+	var storageE string
+	for _, sk := range store.Skills.Items.Peek() {
+		if sk.Record.Name == "understand" && strings.Contains(sk.OriginalDescription, "Fifth source") {
+			storageE = sk.Record.EffectiveStorageName()
+			break
+		}
+	}
+	if err := <-store.Projects.AddProject(unregProj); err != nil {
+		t.Fatalf("re-add unregProj: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode(storageD, unregProj, []domain.InstallTarget{"cursor"}, domain.InstallModeSymlink, false); err != nil {
+		t.Fatalf("install D into unregProj (2): %v", err)
+	}
+	if err := platform.RemoveDirLink(unregLink); err != nil {
+		t.Fatalf("remove unregLink (2): %v", err)
+	}
+	if err := platform.CreateDirLink(store.Skills.SkillDir(storageE), unregLink); err != nil {
+		t.Fatalf("retarget unregLink to E: %v", err)
+	}
+	if err := <-store.Projects.RemoveProject(unregProj); err != nil {
+		t.Fatalf("RemoveProject unregProj (2): %v", err)
+	}
+	batchRes := <-store.Skills.BatchRemove([]string{storageD, storageE})
+	if batchRes.Failed != 0 || batchRes.Succeeded != 2 {
+		t.Fatalf("expected BatchRemove([D, E]) to succeed for both, got %+v", batchRes)
+	}
+	if _, err := os.Lstat(unregLink); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected retargeted symlink %s to be removed in [D, E] delete order, err=%v", unregLink, err)
+	}
 }

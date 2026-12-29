@@ -175,11 +175,7 @@ func (s *Service) DeleteGroup(ctx context.Context, id string, deleteSkills bool)
 		return 0, err
 	}
 
-	s.mu.RLock()
-	lib := s.lib
-	s.mu.RUnlock()
-
-	summaries, err := lib.ListSummaries(ctx)
+	summaries, err := s.ListSkills(ctx, "")
 	if err != nil {
 		return 0, err
 	}
@@ -190,11 +186,24 @@ func (s *Service) DeleteGroup(ctx context.Context, id string, deleteSkills bool)
 		}
 	}
 	res := s.RemoveSkillsByStorage(ctx, storages)
+	if len(res.Failures) > 0 {
+		errs := []error{fmt.Errorf("%s", res.Failures[0])}
+		if len(res.Warnings) > 0 {
+			errs = append(errs, fmt.Errorf("%s", res.Warnings[0]))
+		}
+		return res.Removed, errors.Join(errs...)
+	}
 
 	s.mu.Lock()
 	_, err = s.lib.DeleteGroup(ctx, id, false, s.homeDir)
 	s.mu.Unlock()
-	return res.Removed, err
+	if err != nil {
+		return res.Removed, err
+	}
+	if len(res.Warnings) > 0 {
+		return res.Removed, fmt.Errorf("%s", res.Warnings[0])
+	}
+	return res.Removed, nil
 }
 
 // AssignGroupByStorage moves skills into groupID (or clears their group when groupID is nil).
@@ -345,4 +354,59 @@ func (s *Service) ToggleProjectTag(projectDir string, tagID domain.TagID) error 
 	defer s.mu.Unlock()
 	s.tags.Projects.ToggleAssignment(projectDir, tagID)
 	return s.tags.Save()
+}
+
+// BatchUpdateSkillTags assigns addIDs and unassigns removeIDs across storageNames in one save.
+func (s *Service) BatchUpdateSkillTags(storageNames []string, addIDs, removeIDs []domain.TagID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, storage := range storageNames {
+		for _, tid := range addIDs {
+			s.tags.Skills.Assign(storage, tid)
+		}
+		for _, tid := range removeIDs {
+			s.tags.Skills.Unassign(storage, tid)
+		}
+	}
+	return s.tags.Save()
+}
+
+// SkillTagsSnapshot returns a copy of all skill tags and their storage assignments.
+func (s *Service) SkillTagsSnapshot() ([]domain.Tag, map[string][]domain.TagID) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	all := s.tags.Skills.Tags()
+	st := s.tags.Skills.State()
+	assignments := make(map[string][]domain.TagID, len(st.Assignments))
+	for k, ids := range st.Assignments {
+		assignments[k] = append([]domain.TagID(nil), ids...)
+	}
+	return all, assignments
+}
+
+// AssignedSkillTags returns the tags assigned to storageName.
+func (s *Service) AssignedSkillTags(storageName string) []domain.Tag {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tags.Skills.AssignedTags(storageName)
+}
+
+// ProjectTagsSnapshot returns all project tags and a matcher/lookup helper for projects.
+func (s *Service) ProjectTagsSnapshot() ([]domain.Tag, map[string][]domain.Tag) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	all := s.tags.Projects.Tags()
+	st := s.tags.Projects.State()
+	assigned := make(map[string][]domain.Tag, len(st.Assignments))
+	for proj := range st.Assignments {
+		assigned[proj] = s.tags.Projects.AssignedTags(proj)
+	}
+	return all, assigned
+}
+
+// ProjectMatchesTagFilter reports whether projectPath has filterTag or one of its descendants.
+func (s *Service) ProjectMatchesTagFilter(projectPath string, filterTag domain.TagID) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tags.Projects.MatchesFilter(projectPath, filterTag)
 }

@@ -4,15 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/what1f/kitter/internal/core/config"
 	"github.com/what1f/kitter/internal/domain"
-	"github.com/what1f/kitter/internal/ext/agent"
 	"github.com/what1f/kitter/internal/i18n"
 	"github.com/what1f/kitter/internal/platform"
 )
+
+// PostCommitCleanupError indicates that a library removal already committed
+// registry.json and deployments.json, but best-effort cleanup of staged backup
+// files or symlinks returned an error.
+type PostCommitCleanupError struct {
+	Err error
+}
+
+func (e *PostCommitCleanupError) Error() string { return e.Err.Error() }
+func (e *PostCommitCleanupError) Unwrap() error { return e.Err }
 
 // Import imports a skill from sourceDir into the central library as a self-contained
 // managed copy. Local folder imports are always copied with a SHA256 source_hash so
@@ -285,8 +296,21 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 	skillPath := filepath.Join(l.Config.LibraryDir, storageName)
 	affected := l.findAffectedProjects(ctx, skillPath)
 	home, _ := platform.UserHome()
+	normSkill := platform.NormalizePath(skillPath)
 
 	var managedLinks []string
+	var scanErrs []error
+	seenLink := make(map[string]bool)
+	addLink := func(p string) {
+		if p == "" {
+			return
+		}
+		key := filepath.Join(platform.NormalizePath(filepath.Dir(p)), filepath.Base(p))
+		if !seenLink[key] {
+			seenLink[key] = true
+			managedLinks = append(managedLinks, p)
+		}
+	}
 	if l.agentReg != nil {
 		roots := make([]string, 0, len(l.Config.RecentProjects)+len(extraProjects)+1)
 		roots = append(roots, l.Config.RecentProjects...)
@@ -294,9 +318,37 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 		if home != "" {
 			roots = append(roots, home)
 		}
-		normSkill := platform.NormalizePath(skillPath)
 		for _, proj := range roots {
-			managedLinks = append(managedLinks, collectManagedLinksForSource(ctx, l.agentReg, proj, home, rec.Name, normSkill)...)
+			links, errs := collectManagedLinksForSource(ctx, l.agentReg, proj, home, normSkill)
+			for _, link := range links {
+				addLink(link)
+			}
+			scanErrs = append(scanErrs, errs...)
+		}
+	}
+	for _, drec := range l.loadDeploymentManifest().Records {
+		if drec.Mode != domain.InstallModeSymlink || drec.Path == "" {
+			continue
+		}
+		isLink, lErr := platform.IsDirLink(drec.Path)
+		if lErr != nil {
+			if drec.SkillStorage == storageName && !errors.Is(lErr, os.ErrNotExist) {
+				scanErrs = append(scanErrs, lErr)
+			}
+			continue
+		}
+		if !isLink {
+			continue
+		}
+		resolved, rErr := platform.ResolvePath(drec.Path)
+		if rErr == nil && platform.SamePath(resolved, normSkill) {
+			addLink(drec.Path)
+		} else if drec.SkillStorage == storageName {
+			if errors.Is(rErr, os.ErrNotExist) {
+				addLink(drec.Path)
+			} else if rErr != nil {
+				scanErrs = append(scanErrs, rErr)
+			}
 		}
 	}
 
@@ -329,6 +381,10 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 	srcKey := rec.Origin.Source().Key()
 	before := l.registry.clone()
 	beforeCfg := l.Config
+	// Clone mutable config collections before TouchProject so callers sharing
+	// the original Config map/slice are never mutated if removal rolls back.
+	l.Config.RecentProjects = slices.Clone(l.Config.RecentProjects)
+	l.Config.ProjectActivity = maps.Clone(l.Config.ProjectActivity)
 	adopted, hasAdopted := l.registry.AdoptedSources[storageName]
 	delete(l.registry.RemoteSkillSources, rec.IdentityKey())
 	delete(l.registry.Skills, storageName)
@@ -350,20 +406,27 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 	if err := l.Save(); err != nil {
 		l.registry = before
 		l.Config = beforeCfg
-		return errors.Join(err, restoreSkill())
+		return errors.Join(err, config.SaveTo(l.dataDir, beforeCfg), restoreSkill())
 	}
-	if err := l.removeDeploymentRecordsByStorage(storageName); err != nil {
+	if err := l.syncDeploymentRecordsForRemoval(storageName, managedLinks); err != nil {
 		l.registry = before
 		l.Config = beforeCfg
 		return errors.Join(err, l.Save(), restoreSkill())
 	}
 
+	cleanupErrs := append([]error(nil), scanErrs...)
 	if backupDir != "" {
-		_ = removeSkillEntry(backupEntry)
-		_ = os.RemoveAll(backupDir)
+		if err := removeSkillEntry(backupEntry); err != nil {
+			cleanupErrs = append(cleanupErrs, err)
+		}
+		if err := os.RemoveAll(backupDir); err != nil {
+			cleanupErrs = append(cleanupErrs, err)
+		}
 	}
 	for _, link := range managedLinks {
-		_ = platform.RemoveDirLink(link)
+		if err := platform.RemoveDirLink(link); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, platform.ErrNotDirLink) {
+			cleanupErrs = append(cleanupErrs, err)
+		}
 	}
 	if hasAdopted {
 		for _, ref := range adopted.References {
@@ -375,9 +438,14 @@ func (l *Library) RemoveByStorage(ctx context.Context, storageName string, extra
 				continue
 			}
 			if resolved, err := platform.ResolvePath(ref.Path); err == nil && platform.SamePath(resolved, adopted.Source) {
-				_ = platform.RemoveDirLink(ref.Path)
+				if err := platform.RemoveDirLink(ref.Path); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, platform.ErrNotDirLink) {
+					cleanupErrs = append(cleanupErrs, err)
+				}
 			}
 		}
+	}
+	if len(cleanupErrs) > 0 {
+		return &PostCommitCleanupError{Err: errors.Join(cleanupErrs...)}
 	}
 	return nil
 }
@@ -399,41 +467,6 @@ func (l *Library) storageNameFor(name, identity string) string {
 		}
 		candidate = fmt.Sprintf("%s-%d", base, idx)
 	}
-}
-
-func (l *Library) findAffectedProjects(ctx context.Context, skillPath string) []string {
-	if l.agentReg == nil || len(l.Config.RecentProjects) == 0 {
-		return nil
-	}
-	normSkill := platform.NormalizePath(skillPath)
-	home, _ := platform.UserHome()
-	manifest := l.loadDeploymentManifest()
-	var affected []string
-	for _, proj := range l.Config.RecentProjects {
-		sources := installedSourcesInDir(ctx, l.agentReg, proj, home, l.Config.LibraryDir, manifest)
-		if sources[normSkill] {
-			affected = append(affected, proj)
-		}
-	}
-	return affected
-}
-
-func collectManagedLinksForSource(ctx context.Context, reg *agent.Registry, projectDir, homeDir, name, normSource string) []string {
-	if reg == nil || projectDir == "" || normSource == "" {
-		return nil
-	}
-	var out []string
-	for _, root := range collectInstallDirs(ctx, reg, projectDir, homeDir) {
-		link := filepath.Join(root, name)
-		isLink, err := platform.IsDirLink(link)
-		if err != nil || !isLink {
-			continue
-		}
-		if resolved, err := platform.ResolvePath(link); err == nil && platform.SamePath(resolved, normSource) {
-			out = append(out, link)
-		}
-	}
-	return out
 }
 
 func ensureRepairableDestination(dest string) error {

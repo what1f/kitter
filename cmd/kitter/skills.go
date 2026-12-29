@@ -3,11 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
+	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/core/tags"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/i18n"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 func (a *appCtx) cmdList(args []string) error {
@@ -207,6 +210,7 @@ func (a *appCtx) cmdRemove(args []string) error {
 			return err
 		}
 		targetStorages := make(map[string]string, len(skills))
+		storageByNormPath := make(map[string]string, len(skills))
 		actions := make([]DryRunAction, 0, len(skills))
 		for _, sk := range skills {
 			if sk.Record.Origin.IsBuiltin() {
@@ -219,6 +223,9 @@ func (a *appCtx) cmdRemove(args []string) error {
 			}
 			storage := sk.Record.EffectiveStorageName()
 			targetStorages[storage] = sk.Record.Name
+			if norm := platform.NormalizePath(sk.Path); norm != "" {
+				storageByNormPath[norm] = storage
+			}
 			actions = append(actions, DryRunAction{
 				Op:     "remove",
 				Target: sk.Path,
@@ -226,6 +233,9 @@ func (a *appCtx) cmdRemove(args []string) error {
 			})
 		}
 		roots := append([]string{svc.HomeDir()}, svc.RememberedProjects()...)
+		if ps := svc.PresetStore(); ps != nil {
+			roots = append(roots, ps.Projects()...)
+		}
 		seenPath := make(map[string]bool)
 		for _, root := range roots {
 			if root == "" {
@@ -237,17 +247,69 @@ func (a *appCtx) cmdRemove(args []string) error {
 			}
 			for _, ps := range installed {
 				for _, inst := range ps.Installations {
-					if !inst.Managed || seenPath[inst.Path] {
+					pk := project.InstallationKey(inst.Path)
+					if !inst.Managed || seenPath[pk] {
 						continue
 					}
 					if name, ok := targetStorages[inst.SkillStorage]; ok {
-						seenPath[inst.Path] = true
+						seenPath[pk] = true
+						op := "unlink"
+						detail := fmt.Sprintf("%s, target=%s", name, inst.Target)
+						if inst.InstallMode == domain.InstallModeCopy {
+							op = "detach"
+							detail += " (copy kept)"
+						}
 						actions = append(actions, DryRunAction{
-							Op:     "unlink",
+							Op:     op,
 							Target: inst.Path,
-							Detail: fmt.Sprintf("%s, target=%s", name, inst.Target),
+							Detail: detail,
 						})
 					}
+				}
+			}
+		}
+		if manifest, mErr := project.LoadManifest(project.ResolveManifestPath(a.dataDir)); mErr == nil {
+			for _, rec := range manifest.Records {
+				if rec.Path == "" {
+					continue
+				}
+				pk := project.InstallationKey(rec.Path)
+				if seenPath[pk] {
+					continue
+				}
+				if rec.Mode == domain.InstallModeCopy {
+					if name, ok := targetStorages[rec.SkillStorage]; ok {
+						seenPath[pk] = true
+						actions = append(actions, DryRunAction{
+							Op:     "detach",
+							Target: rec.Path,
+							Detail: fmt.Sprintf("%s, target=%s (copy kept)", name, rec.Target),
+						})
+					}
+					continue
+				}
+				if rec.Mode != domain.InstallModeSymlink {
+					continue
+				}
+				if isLink, _ := platform.IsDirLink(rec.Path); !isLink {
+					continue
+				}
+				resolved, rErr := platform.ResolvePath(rec.Path)
+				var matchedName string
+				if rErr == nil {
+					if st, ok := storageByNormPath[platform.NormalizePath(resolved)]; ok {
+						matchedName = targetStorages[st]
+					}
+				} else if errors.Is(rErr, os.ErrNotExist) {
+					matchedName = targetStorages[rec.SkillStorage]
+				}
+				if matchedName != "" {
+					seenPath[pk] = true
+					actions = append(actions, DryRunAction{
+						Op:     "unlink",
+						Target: rec.Path,
+						Detail: fmt.Sprintf("%s, target=%s", matchedName, rec.Target),
+					})
 				}
 			}
 		}
@@ -263,10 +325,17 @@ func (a *appCtx) cmdRemove(args []string) error {
 		if failures == nil {
 			failures = []string{}
 		}
-		return a.writeJSON(map[string]any{
+		payload := map[string]any{
 			"removed":  res.Removed,
 			"failures": failures,
-		})
+		}
+		if len(res.Warnings) > 0 {
+			payload["warnings"] = res.Warnings
+		}
+		return a.writeJSON(payload)
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(a.stderr, "warning: %s\n", w)
 	}
 	return finishBatch(a.stdout, a.stderr, "cli.removed_skills", res.Removed, res.Failures)
 }

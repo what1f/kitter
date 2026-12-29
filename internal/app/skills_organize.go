@@ -15,13 +15,8 @@ func (s *SkillsStore) MoveManyToGroup(storageNames []string, groupID *string) <-
 		gidCopy = &v
 	}
 	return s.root.runAsync(func() error {
-		s.root.mu.RLock()
-		lib := s.root.lib
-		s.root.mu.RUnlock()
-		for _, storage := range names {
-			if err := lib.MoveToGroup(storage, gidCopy); err != nil {
-				return err
-			}
+		if err := s.root.svc.AssignGroupByStorage(names, gidCopy); err != nil {
+			return err
 		}
 		return s.Refresh()
 	})
@@ -30,10 +25,7 @@ func (s *SkillsStore) MoveManyToGroup(storageNames []string, groupID *string) <-
 // MoveGroup reorders group id before or after targetID.
 func (s *SkillsStore) MoveGroup(id, targetID string, after bool) <-chan error {
 	return s.root.runAsync(func() error {
-		s.root.mu.RLock()
-		lib := s.root.lib
-		s.root.mu.RUnlock()
-		if _, err := lib.MoveGroup(id, targetID, after); err != nil {
+		if _, err := s.root.svc.MoveGroup(id, targetID, after); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -43,19 +35,8 @@ func (s *SkillsStore) MoveGroup(id, targetID string, after bool) <-chan error {
 // MoveTag reorders tag id before or after targetID among siblings.
 func (s *SkillsStore) MoveTag(id, targetID domain.TagID, after bool) <-chan error {
 	return s.root.runAsync(func() error {
-		s.root.mu.RLock()
-		tagStore := s.root.tags
-		s.root.mu.RUnlock()
-		var moved bool
-		if after {
-			moved = tagStore.Skills.MoveAfter(id, targetID)
-		} else {
-			moved = tagStore.Skills.MoveBefore(id, targetID)
-		}
-		if !moved {
-			return nil
-		}
-		if err := tagStore.Save(); err != nil {
+		moved, err := s.root.svc.MoveSkillTag(id, targetID, after)
+		if err != nil || !moved {
 			return err
 		}
 		return s.Refresh()
@@ -64,10 +45,7 @@ func (s *SkillsStore) MoveTag(id, targetID domain.TagID, after bool) <-chan erro
 
 // ReadSkillFile reads a relative file inside a stored skill directory.
 func (s *SkillsStore) ReadSkillFile(storageName, relPath string) (string, error) {
-	s.root.mu.RLock()
-	lib := s.root.lib
-	s.root.mu.RUnlock()
-	return lib.ReadFileByStorage(storageName, relPath)
+	return s.root.svc.ReadSkillFileByStorage(storageName, relPath)
 }
 
 // SkillDir returns the on-disk directory path for a stored skill.

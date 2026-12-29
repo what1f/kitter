@@ -46,11 +46,10 @@ func (s *SkillsStore) BatchRemove(storageNames []string) <-chan BatchOpResult {
 			ch <- res
 			return nil
 		}
-		s.root.mu.RLock()
-		lib := s.root.lib
+		ctx := context.Background()
 		var targets []string
 		for _, n := range names {
-			rec, err := lib.RecordByStorage(n)
+			rec, _, err := s.root.svc.SkillRecordPathByStorage(n)
 			if err != nil {
 				res.Failed++
 				if res.FirstErr == nil {
@@ -64,21 +63,25 @@ func (s *SkillsStore) BatchRemove(storageNames []string) <-chan BatchOpResult {
 			}
 			targets = append(targets, n)
 		}
-		s.root.mu.RUnlock()
 
 		if len(targets) > 0 {
-			rmRes := s.root.svc.RemoveSkillsByStorage(context.Background(), targets)
+			rmRes := s.root.svc.RemoveSkillsByStorage(ctx, targets)
+			s.root.syncFromCore()
 			res.Succeeded = rmRes.Removed
 			res.Failed += len(rmRes.Failures)
 			if len(rmRes.Failures) > 0 && res.FirstErr == nil {
 				res.FirstErr = fmt.Errorf("%s", rmRes.Failures[0])
 			}
+			if len(rmRes.Warnings) > 0 {
+				if res.FirstErr == nil {
+					res.FirstErr = fmt.Errorf("%s", rmRes.Warnings[0])
+				}
+				s.root.Notify(ToastError, rmRes.Warnings[0], "")
+			}
 		}
 		_ = s.Refresh()
 		_ = s.root.Projects.Refresh()
-		if res.Succeeded > 0 {
-			_ = <-s.root.Projects.RefreshEffective()
-		}
+		_ = <-s.root.Projects.RefreshEffective()
 		_ = s.root.Presets.Refresh()
 		ch <- res
 		return res.FirstErr
@@ -102,10 +105,8 @@ func (s *SkillsStore) BatchMoveToGroup(storageNames []string, groupID *string) <
 			ch <- res
 			return nil
 		}
-		s.root.mu.Lock()
-		lib := s.root.lib
 		for _, storage := range names {
-			rec, err := lib.RecordByStorage(storage)
+			rec, _, err := s.root.svc.SkillRecordPathByStorage(storage)
 			if err != nil {
 				res.Failed++
 				if res.FirstErr == nil {
@@ -117,7 +118,7 @@ func (s *SkillsStore) BatchMoveToGroup(storageNames []string, groupID *string) <
 				res.Skipped++
 				continue
 			}
-			if err := lib.MoveToGroupByStorage(storage, gidCopy); err != nil {
+			if err := s.root.svc.AssignGroupByStorage([]string{storage}, gidCopy); err != nil {
 				res.Failed++
 				if res.FirstErr == nil {
 					res.FirstErr = err
@@ -126,7 +127,6 @@ func (s *SkillsStore) BatchMoveToGroup(storageNames []string, groupID *string) <
 			}
 			res.Succeeded++
 		}
-		s.root.mu.Unlock()
 		_ = s.Refresh()
 		ch <- res
 		return res.FirstErr
@@ -143,18 +143,7 @@ func (s *SkillsStore) BatchAssignTags(storageNames []string, addIDs, removeIDs [
 		if len(names) == 0 || (len(adds) == 0 && len(rems) == 0) {
 			return nil
 		}
-		s.root.mu.Lock()
-		for _, storage := range names {
-			for _, tid := range adds {
-				s.root.tags.Skills.Assign(storage, tid)
-			}
-			for _, tid := range rems {
-				s.root.tags.Skills.Unassign(storage, tid)
-			}
-		}
-		err := s.root.tags.Save()
-		s.root.mu.Unlock()
-		if err != nil {
+		if err := s.root.svc.BatchUpdateSkillTags(names, adds, rems); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -177,23 +166,17 @@ func (s *SkillsStore) BatchInstallWithMode(
 		}
 		ctx := context.Background()
 		s.root.mu.RLock()
-		lib := s.root.lib
 		homeDir := s.root.homeDir
+		s.root.mu.RUnlock()
+
 		skills := make([]domain.SkillSummary, 0, len(names))
 		for _, storage := range names {
-			rec, err := lib.RecordByStorage(storage)
+			rec, srcDir, err := s.root.svc.SkillRecordPathByStorage(storage)
 			if err != nil {
-				s.root.mu.RUnlock()
-				return err
-			}
-			srcDir, err := lib.SkillPathByStorage(storage)
-			if err != nil {
-				s.root.mu.RUnlock()
 				return err
 			}
 			skills = append(skills, domain.SkillSummary{Record: rec, Path: srcDir})
 		}
-		s.root.mu.RUnlock()
 
 		isGlobal := isGlobalProjectDir(projectDir, homeDir)
 		req := core.InstallSkillsRequest{
@@ -204,16 +187,18 @@ func (s *SkillsStore) BatchInstallWithMode(
 			Mode:       mode,
 			Force:      force,
 		}
-		if _, err := s.root.svc.InstallWithOptions(ctx, req); err != nil {
+		_, err := s.root.svc.InstallWithOptions(ctx, req)
+		if isPreFlightInstallConflict(err) {
 			return err
 		}
 		s.root.syncFromCore()
-		if err := s.Refresh(); err != nil {
-			return err
-		}
+		refreshErr := s.Refresh()
 		_ = s.root.Projects.Refresh()
 		_ = <-s.root.Projects.RefreshEffective()
-		return nil
+		if err != nil {
+			return err
+		}
+		return refreshErr
 	})
 }
 
@@ -255,9 +240,7 @@ func (s *SkillsStore) uninstallBatchFromProject(projectDir string, global bool, 
 		}
 		_ = s.Refresh()
 		_ = s.root.Projects.Refresh()
-		if res.Succeeded > 0 {
-			_ = <-s.root.Projects.RefreshEffective()
-		}
+		_ = <-s.root.Projects.RefreshEffective()
 		ch <- res
 		return res.FirstErr
 	})

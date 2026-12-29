@@ -6,7 +6,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/what1f/kitter/internal/core/config"
 	"github.com/what1f/kitter/internal/core/library"
 	"github.com/what1f/kitter/internal/core/preset"
 	"github.com/what1f/kitter/internal/core/tags"
@@ -53,20 +52,14 @@ func (s *Store) ClearToast() {
 
 // RefreshAll reloads persisted configuration, themes, and all sub-store signals.
 func (s *Store) RefreshAll() error {
-	s.mu.Lock()
-	dataDir := s.dataDir
-	cfg, err := config.LoadFrom(dataDir)
-	if err == nil {
-		s.cfg = cfg
-		if s.lib != nil {
-			s.lib.Config = cfg
-		}
-	}
-	curCfg := s.cfg
-	s.mu.Unlock()
+	curCfg, err := s.svc.ReloadConfig()
 	if err != nil {
 		return err
 	}
+	s.syncFromCore()
+	s.mu.RLock()
+	dataDir := s.dataDir
+	s.mu.RUnlock()
 
 	platform.SetNetworkProxy(curCfg.NetworkProxy)
 	i18n.SetLanguage(curCfg.Language)
@@ -103,20 +96,11 @@ func (s *Store) RefreshAll() error {
 
 // SetLanguage updates the persisted language, syncs i18n, and bumps LocaleVersion.
 func (s *Store) SetLanguage(lang domain.Language) error {
-	s.mu.Lock()
-	cfg := s.cfg
-	cfg.Language = lang
-	if err := config.SaveTo(s.dataDir, cfg); err != nil {
-		s.mu.Unlock()
+	if err := s.svc.SetLanguage(lang); err != nil {
 		return err
 	}
-	s.cfg = cfg
-	if s.lib != nil {
-		s.lib.Config = cfg
-	}
-	s.mu.Unlock()
+	s.syncFromCore()
 
-	i18n.SetLanguage(lang)
 	s.mu.RLock()
 	syncFn := s.localeSync
 	s.mu.RUnlock()
@@ -132,18 +116,10 @@ func (s *Store) SetLanguage(lang domain.Language) error {
 
 // SetThemeMode updates and persists the light/dark/system appearance mode.
 func (s *Store) SetThemeMode(mode domain.ThemeMode) error {
-	s.mu.Lock()
-	cfg := s.cfg
-	cfg.Theme = mode
-	if err := config.SaveTo(s.dataDir, cfg); err != nil {
-		s.mu.Unlock()
+	if err := s.svc.SetThemeMode(mode); err != nil {
 		return err
 	}
-	s.cfg = cfg
-	if s.lib != nil {
-		s.lib.Config = cfg
-	}
-	s.mu.Unlock()
+	s.syncFromCore()
 
 	s.Post(func() {
 		s.ThemeMode.Set(mode)
@@ -156,24 +132,17 @@ func (s *Store) SetThemeStyle(styleID string) error {
 	if styleID == "" {
 		styleID = domain.DefaultThemeStyle
 	}
-	s.mu.Lock()
+	s.mu.RLock()
 	dataDir := s.dataDir
+	s.mu.RUnlock()
 	resolved, err := theme.Load(dataDir, styleID)
 	if err != nil {
-		s.mu.Unlock()
 		return err
 	}
-	cfg := s.cfg
-	cfg.ThemeStyle = resolved.ID
-	if err := config.SaveTo(dataDir, cfg); err != nil {
-		s.mu.Unlock()
+	if err := s.svc.SetThemeStyle(resolved.ID); err != nil {
 		return err
 	}
-	s.cfg = cfg
-	if s.lib != nil {
-		s.lib.Config = cfg
-	}
-	s.mu.Unlock()
+	s.syncFromCore()
 
 	s.Post(func() {
 		s.ThemeStyle.Set(resolved.ID)
