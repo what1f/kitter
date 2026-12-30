@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -27,11 +28,9 @@ func (s *Service) ListSkills(ctx context.Context, tagSelector string) ([]domain.
 		ctx = context.Background()
 	}
 	s.mu.RLock()
-	lib := s.lib
-	tagStore := s.tags
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
-	skills, err := lib.ListSummaries(ctx)
+	skills, err := s.lib.ListSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -39,13 +38,13 @@ func (s *Service) ListSkills(ctx context.Context, tagSelector string) ([]domain.
 		return skills, nil
 	}
 
-	tagID, err := ResolveTagSelector(tagStore.Skills, tagSelector)
+	tagID, err := ResolveTagSelector(s.tags.Skills, tagSelector)
 	if err != nil {
 		return nil, err
 	}
 	filtered := make([]domain.SkillSummary, 0, len(skills))
 	for _, sk := range skills {
-		if tagStore.Skills.MatchesFilter(sk.Record.EffectiveStorageName(), tagID) {
+		if s.tags.Skills.MatchesFilter(sk.Record.EffectiveStorageName(), tagID) {
 			filtered = append(filtered, sk)
 		}
 	}
@@ -58,9 +57,8 @@ func (s *Service) ResolveSkill(ctx context.Context, selector string) (domain.Ski
 		ctx = context.Background()
 	}
 	s.mu.RLock()
-	lib := s.lib
-	s.mu.RUnlock()
-	return lib.Resolve(ctx, selector)
+	defer s.mu.RUnlock()
+	return s.lib.Resolve(ctx, selector)
 }
 
 // ResolveSkills resolves multiple selectors, deduplicating by storage name while preserving order.
@@ -69,13 +67,12 @@ func (s *Service) ResolveSkills(ctx context.Context, selectors []string) ([]doma
 		ctx = context.Background()
 	}
 	s.mu.RLock()
-	lib := s.lib
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
 	seen := make(map[string]bool, len(selectors))
 	out := make([]domain.SkillSummary, 0, len(selectors))
 	for _, sel := range selectors {
-		sk, err := lib.Resolve(ctx, sel)
+		sk, err := s.lib.Resolve(ctx, sel)
 		if err != nil {
 			return nil, err
 		}
@@ -112,12 +109,41 @@ func (s *Service) ReadSkillFile(ctx context.Context, selector, relPath string) (
 	return lib.ReadFileByStorage(sk.Record.EffectiveStorageName(), relPath)
 }
 
+// SkillRecordPathByStorage returns the persisted SkillRecord and on-disk library path
+// for storageName without scanning recent projects.
+func (s *Service) SkillRecordPathByStorage(storageName string) (domain.SkillRecord, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, err := s.lib.RecordByStorage(storageName)
+	if err != nil {
+		return domain.SkillRecord{}, "", err
+	}
+	dir, err := s.lib.SkillPathByStorage(storageName)
+	if err != nil {
+		return domain.SkillRecord{}, "", err
+	}
+	return rec, dir, nil
+}
+
+// SkillFilesByStorage lists relative file paths inside a stored skill directory.
+func (s *Service) SkillFilesByStorage(storageName string) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib.FilesByStorage(storageName)
+}
+
 // ReadSkillFileByStorage reads a single UTF-8 file from a skill by storage name.
 func (s *Service) ReadSkillFileByStorage(storageName, relPath string) (string, error) {
 	s.mu.RLock()
-	lib := s.lib
-	s.mu.RUnlock()
-	return lib.ReadFileByStorage(storageName, relPath)
+	defer s.mu.RUnlock()
+	return s.lib.ReadFileByStorage(storageName, relPath)
+}
+
+// IsLinkedSkillSource reports whether storageName in the library is a directory link.
+func (s *Service) IsLinkedSkillSource(storageName string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib.IsLinkedSource(storageName)
 }
 
 func (s *Service) scanLegacySource(ctx context.Context, kind, target string) (*source.SkillScan, error) {
@@ -190,9 +216,12 @@ func (s *Service) ImportFromScan(scan *source.SkillScan, selected []string, grou
 }
 
 // SkillRemoveResult reports batch skill removal outcomes.
+// Removed and Failures are mutually exclusive; Warnings holds non-fatal
+// post-commit cleanup errors (such as failing to delete a leftover symlink).
 type SkillRemoveResult struct {
 	Removed  int
 	Failures []string
+	Warnings []string
 }
 
 // RemoveSkills removes skills selected by display name or "id:<storage>" along with
@@ -217,6 +246,8 @@ func (s *Service) RemoveSkillsByStorage(ctx context.Context, storageNames []stri
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.deployMu.Lock()
+	defer s.deployMu.Unlock()
 
 	var result SkillRemoveResult
 	extraProjects := append([]string{s.homeDir}, s.presets.Projects()...)
@@ -236,9 +267,14 @@ func (s *Service) RemoveSkillsByStorage(ctx context.Context, storageNames []stri
 		}
 
 		if err := s.lib.RemoveByStorage(ctx, storage, extraProjects...); err != nil {
-			result.Failures = append(result.Failures, fmt.Sprintf("%s: %v", rec.Name, err))
-			continue
+			var cleanupErr *library.PostCommitCleanupError
+			if !errors.As(err, &cleanupErr) {
+				result.Failures = append(result.Failures, fmt.Sprintf("%s: %v", rec.Name, err))
+				continue
+			}
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %v", rec.Name, err))
 		}
+		s.cfg = s.lib.Config
 		s.tags.Skills.RemoveItem(storage)
 		_ = s.tags.Save()
 		_ = s.presets.ForgetSkill(storage)
@@ -322,6 +358,13 @@ func (s *Service) SetTriggerMode(ctx context.Context, selector string, mode doma
 		return TriggerInfo{}, err
 	}
 	return s.GetTriggerMode(ctx, "id:"+storage)
+}
+
+// TriggerModeByStorage returns the configured trigger mode override for storageName.
+func (s *Service) TriggerModeByStorage(storageName string) domain.TriggerMode {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib.TriggerMode(storageName)
 }
 
 // SetTriggerModeByStorage updates a skill's trigger mode by storage name.

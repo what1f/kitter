@@ -81,11 +81,10 @@ func newProjectsStore(root *Store) *ProjectsStore {
 func (p *ProjectsStore) Refresh() error {
 	ctx := context.Background()
 	p.root.mu.RLock()
-	cfg := p.root.cfg
+	cfg := p.root.cfg.Clone()
 	reg := p.root.agents
-	lib := p.root.lib
-	tagStore := p.root.tags
 	homeDir := p.root.homeDir
+	dataDir := p.root.dataDir
 	p.root.mu.RUnlock()
 
 	p.mu.Lock()
@@ -93,6 +92,7 @@ func (p *ProjectsStore) Refresh() error {
 	filterTag := p.filterTagID
 	p.mu.Unlock()
 
+	projTags, assignedByProj := p.root.svc.ProjectTagsSnapshot()
 	paths := config.ProjectPaths(cfg)
 	entries := make([]ProjectEntry, 0, len(paths)+1)
 	entries = append(entries, ProjectEntry{
@@ -103,7 +103,7 @@ func (p *ProjectsStore) Refresh() error {
 
 	selValid := sel == GlobalProjectPath
 	for _, projPath := range paths {
-		if filterTag != 0 && !tagStore.Projects.MatchesFilter(projPath, filterTag) {
+		if filterTag != 0 && !p.root.svc.ProjectMatchesTagFilter(projPath, filterTag) {
 			continue
 		}
 		if platform.SamePath(projPath, sel) {
@@ -114,7 +114,7 @@ func (p *ProjectsStore) Refresh() error {
 			Path:         projPath,
 			Name:         filepath.Base(projPath),
 			IsGlobal:     false,
-			Tags:         tagStore.Projects.AssignedTags(projPath),
+			Tags:         assignedByProj[projPath],
 			LastActivity: cfg.ProjectActivity[projPath],
 		})
 	}
@@ -129,9 +129,9 @@ func (p *ProjectsStore) Refresh() error {
 	if sel != GlobalProjectPath {
 		targetDir = sel
 	}
-	installed, _ := project.List(ctx, reg, targetDir, lib.LibraryDir())
+	manifestPath := project.ResolveManifestPath(dataDir)
+	installed, _ := project.ListWithManifest(ctx, reg, targetDir, p.root.svc.LibraryDir(), manifestPath)
 	broken, _ := project.FindBrokenLinks(ctx, reg, targetDir)
-	projTags := tagStore.Projects.Tags()
 
 	p.root.Post(func() {
 		p.Projects.Set(entries)
@@ -224,9 +224,9 @@ func (p *ProjectsStore) RefreshEffective() <-chan error {
 
 		p.root.mu.RLock()
 		eng := p.root.effective
-		libDir := p.root.lib.LibraryDir()
 		homeDir := p.root.homeDir
 		p.root.mu.RUnlock()
+		libDir := p.root.svc.LibraryDir()
 
 		projectDir := ""
 		evalView := view
@@ -277,26 +277,21 @@ func (p *ProjectsStore) RefreshEffective() <-chan error {
 // AddProject registers projectDir in config.json, selects it, and refreshes state.
 func (p *ProjectsStore) AddProject(projectDir string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		cfg, err := project.RegisterProject(p.root.dataDir, projectDir)
-		if err == nil {
-			p.root.cfg = cfg
-			p.root.lib.Config = cfg
-		}
-		p.root.mu.Unlock()
+		canon, err := p.root.svc.AddProject(projectDir)
 		if err != nil {
 			return err
 		}
+		p.root.syncFromCore()
 
-		norm := platform.NormalizePath(projectDir)
 		p.mu.Lock()
-		p.selectedProject = norm
+		p.selectedProject = canon
 		p.mu.Unlock()
 
 		if err := p.Refresh(); err != nil {
 			return err
 		}
 		_ = p.root.Skills.Refresh()
+		_ = <-p.RefreshEffective()
 		return nil
 	})
 }
@@ -305,30 +300,31 @@ func (p *ProjectsStore) AddProject(projectDir string) <-chan error {
 func (p *ProjectsStore) RemoveProject(projectDir string) <-chan error {
 	return p.runMutation(func() error {
 		norm := platform.NormalizePath(projectDir)
-		p.root.mu.Lock()
-		cfg, err := project.UnregisterProject(p.root.dataDir, norm)
-		if err == nil {
-			p.root.cfg = cfg
-			p.root.lib.Config = cfg
-			p.root.tags.Projects.RemoveItem(norm)
-			_ = p.root.tags.Save()
+		err := p.root.svc.RemoveProject(norm)
+		p.root.syncFromCore()
+
+		stillRemembered := false
+		for _, proj := range p.root.svc.RememberedProjects() {
+			if platform.SamePath(proj, norm) {
+				stillRemembered = true
+				break
+			}
 		}
-		p.root.mu.Unlock()
+		if !stillRemembered {
+			p.mu.Lock()
+			if platform.SamePath(p.selectedProject, norm) {
+				p.selectedProject = GlobalProjectPath
+			}
+			p.mu.Unlock()
+		}
+
+		refreshErr := p.Refresh()
+		_ = p.root.Skills.Refresh()
+		_ = <-p.RefreshEffective()
 		if err != nil {
 			return err
 		}
-
-		p.mu.Lock()
-		if platform.SamePath(p.selectedProject, norm) {
-			p.selectedProject = GlobalProjectPath
-		}
-		p.mu.Unlock()
-
-		if err := p.Refresh(); err != nil {
-			return err
-		}
-		_ = p.root.Skills.Refresh()
-		return nil
+		return refreshErr
 	})
 }
 
@@ -359,18 +355,14 @@ func (p *ProjectsStore) BatchUninstallSkills(items []ProjectSkillRemoval) <-chan
 // RemoveInstallation deletes one specific project skill installation (managed or unmanaged).
 func (p *ProjectsStore) RemoveInstallation(inst domain.ProjectSkillInstallation) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.RLock()
-		reg := p.root.agents
-		p.root.mu.RUnlock()
-
-		if err := project.RemoveSkill(context.Background(), reg, inst); err != nil {
-			return err
-		}
-		if err := p.Refresh(); err != nil {
-			return err
-		}
+		err := p.root.svc.RemoveInstallation(context.Background(), inst)
+		refreshErr := p.Refresh()
 		_ = p.root.Skills.Refresh()
-		return nil
+		_ = <-p.RefreshEffective()
+		if err != nil {
+			return err
+		}
+		return refreshErr
 	})
 }
 
@@ -384,8 +376,6 @@ func (p *ProjectsStore) RepairBrokenLinks(removeUnrepairable bool) <-chan error 
 		p.mu.Unlock()
 
 		p.root.mu.RLock()
-		reg := p.root.agents
-		lib := p.root.lib
 		homeDir := p.root.homeDir
 		p.root.mu.RUnlock()
 
@@ -394,14 +384,14 @@ func (p *ProjectsStore) RepairBrokenLinks(removeUnrepairable bool) <-chan error 
 			targetDir = sel
 		}
 
-		if _, err := project.RepairBrokenLinks(ctx, reg, targetDir, lib.LibraryDir(), removeUnrepairable); err != nil {
-			return err
-		}
-		if err := p.Refresh(); err != nil {
-			return err
-		}
+		_, err := p.root.svc.RepairBrokenLinks(ctx, targetDir, removeUnrepairable)
+		refreshErr := p.Refresh()
 		_ = p.root.Skills.Refresh()
-		return nil
+		_ = <-p.RefreshEffective()
+		if err != nil {
+			return err
+		}
+		return refreshErr
 	})
 }
 
@@ -414,7 +404,6 @@ func (p *ProjectsStore) CleanBrokenLinks() <-chan error {
 		p.mu.Unlock()
 
 		p.root.mu.RLock()
-		reg := p.root.agents
 		homeDir := p.root.homeDir
 		p.root.mu.RUnlock()
 
@@ -423,27 +412,21 @@ func (p *ProjectsStore) CleanBrokenLinks() <-chan error {
 			targetDir = sel
 		}
 
-		if _, err := project.CleanBrokenLinks(ctx, reg, targetDir); err != nil {
-			return err
-		}
-		if err := p.Refresh(); err != nil {
-			return err
-		}
+		_, err := p.root.svc.CleanBrokenLinks(ctx, targetDir)
+		refreshErr := p.Refresh()
 		_ = p.root.Skills.Refresh()
-		return nil
+		_ = <-p.RefreshEffective()
+		if err != nil {
+			return err
+		}
+		return refreshErr
 	})
 }
 
 // CreateProjectTag adds a new tag in the project tag namespace.
 func (p *ProjectsStore) CreateProjectTag(name string, parent *domain.TagID) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		_, err := p.root.tags.Projects.Add(name, parent)
-		if err == nil {
-			err = p.root.tags.Save()
-		}
-		p.root.mu.Unlock()
-		if err != nil {
+		if _, err := p.root.svc.CreateProjectTag(name, parent); err != nil {
 			return err
 		}
 		return p.Refresh()
@@ -454,11 +437,7 @@ func (p *ProjectsStore) CreateProjectTag(name string, parent *domain.TagID) <-ch
 func (p *ProjectsStore) ToggleProjectTag(projectDir string, tagID domain.TagID) <-chan error {
 	return p.runMutation(func() error {
 		norm := platform.NormalizePath(projectDir)
-		p.root.mu.Lock()
-		p.root.tags.Projects.ToggleAssignment(norm, tagID)
-		err := p.root.tags.Save()
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.ToggleProjectTag(norm, tagID); err != nil {
 			return err
 		}
 		return p.Refresh()

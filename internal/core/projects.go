@@ -339,6 +339,9 @@ func (s *Service) RepairBrokenLinks(ctx context.Context, projectDir string, remo
 	libDir := s.lib.LibraryDir()
 	manifestPath := project.ResolveManifestPath(s.dataDir)
 	s.mu.RUnlock()
+
+	s.deployMu.Lock()
+	defer s.deployMu.Unlock()
 	return project.RepairBrokenLinksWithManifest(ctx, reg, projectDir, libDir, manifestPath, removeUnrepairable)
 }
 
@@ -351,5 +354,77 @@ func (s *Service) CleanBrokenLinks(ctx context.Context, projectDir string) (proj
 	reg := s.agents
 	manifestPath := project.ResolveManifestPath(s.dataDir)
 	s.mu.RUnlock()
+
+	s.deployMu.Lock()
+	defer s.deployMu.Unlock()
 	return project.CleanBrokenLinksWithManifest(ctx, reg, projectDir, manifestPath)
+}
+
+// RemoveInstallation removes a single explicitly selected installation entry and updates the manifest.
+func (s *Service) RemoveInstallation(ctx context.Context, inst domain.ProjectSkillInstallation) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.RLock()
+	reg := s.agents
+	manifestPath := project.ResolveManifestPath(s.dataDir)
+	s.mu.RUnlock()
+
+	s.deployMu.Lock()
+	defer s.deployMu.Unlock()
+	return project.RemoveSkillWithManifest(ctx, reg, inst, manifestPath)
+}
+
+// UninstallSkillByStorage removes managed symlink or copy deployments of storageName in projectDir.
+func (s *Service) UninstallSkillByStorage(ctx context.Context, projectDir, storageName string, targets []domain.InstallTarget) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.RLock()
+	reg := s.agents
+	manifestPath := project.ResolveManifestPath(s.dataDir)
+	rec, err := s.lib.RecordByStorage(storageName)
+	var srcDir string
+	if err == nil {
+		srcDir, err = s.lib.SkillPathByStorage(storageName)
+	}
+	s.mu.RUnlock()
+	if err != nil {
+		return err
+	}
+
+	s.deployMu.Lock()
+	defer s.deployMu.Unlock()
+	_, err = project.UninstallSkill(ctx, reg, projectDir, srcDir, rec.Name, targets, project.InstallOptions{
+		ManifestPath: manifestPath,
+		SkillStorage: storageName,
+	})
+	return err
+}
+
+// RefreshCopyDeployments updates all unmodified copy-mode deployments of storageName
+// after the library copy has been updated.
+func (s *Service) RefreshCopyDeployments(ctx context.Context, storageName string, force bool) ([]project.DeployAction, error) {
+	s.mu.RLock()
+	manifestPath := project.ResolveManifestPath(s.dataDir)
+	rec, err := s.lib.RecordByStorage(storageName)
+	var srcDir string
+	if err == nil {
+		srcDir, err = s.lib.SkillPathByStorage(storageName)
+	}
+	s.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+
+	s.deployMu.Lock()
+	defer s.deployMu.Unlock()
+	return project.RefreshCopyDeployments(manifestPath, storageName, rec.Name, srcDir, force)
+}
+
+func resolveScopeDestDir(isGlobal bool, projectDir, homeDir string) (string, error) {
+	if isGlobal {
+		return homeDir, nil
+	}
+	return CanonicalProjectDir(projectDir)
 }
