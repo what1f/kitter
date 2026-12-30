@@ -771,7 +771,14 @@ export default defineSource({
       });
     }
 
-    const candidates = found.map((c) => {
+    const byName = new Map();
+    for (const skill of found) {
+      if (!byName.has(skill.name) || skill.subpath === `skills/${skill.name}`) {
+        byName.set(skill.name, skill);
+      }
+    }
+
+    const candidates = Array.from(byName.values(), (c) => {
       const rev = getTreeOID(ctx, repoDir, c.subpath, commit);
       const meta = {
         repo_url: parsed.repoUrl,
