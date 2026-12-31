@@ -303,19 +303,18 @@ func InstalledSkills(
 					if rel, relErr := filepath.Rel(normLib, normResolved); relErr == nil {
 						storage = strings.Split(filepath.ToSlash(rel), "/")[0]
 					}
-				} else if linkedSources[normResolved] && isLink {
+				} else if linkedStorage, ok := linkedSources[normResolved]; ok && isLink {
 					managed = true
 					mode = domain.InstallModeSymlink
+					storage = linkedStorage
 				}
 			}
 			if !managed && hasRec {
 				if rec.Mode == domain.InstallModeCopy && !isLink {
 					managed, mode, storage, deployedHash = true, domain.InstallModeCopy, rec.SkillStorage, rec.DeployedHash
-				} else if rec.Mode == domain.InstallModeSymlink && isLink {
-					managed, mode, storage = true, domain.InstallModeSymlink, rec.SkillStorage
 				}
 			} else if managed && hasRec {
-				if rec.SkillStorage != "" {
+				if storage == "" && rec.SkillStorage != "" {
 					storage = rec.SkillStorage
 				}
 				if rec.DeployedHash != "" && mode == domain.InstallModeCopy {

@@ -1,5 +1,10 @@
 package domain
 
+import (
+	"maps"
+	"slices"
+)
+
 // Language is the persisted UI/CLI locale preference.
 type Language string
 
@@ -35,6 +40,14 @@ type AppConfig struct {
 	CollapsedSkillGroupsInit bool              `json:"collapsed_skill_groups_initialized"`
 	LibraryFallbackActive    string            `json:"-"`
 	LibraryFallbackStored    string            `json:"-"`
+}
+
+// Clone returns a deep copy of AppConfig so callers cannot race on shared slices or maps.
+func (c AppConfig) Clone() AppConfig {
+	c.RecentProjects = slices.Clone(c.RecentProjects)
+	c.ProjectActivity = maps.Clone(c.ProjectActivity)
+	c.CollapsedSkillGroups = slices.Clone(c.CollapsedSkillGroups)
+	return c
 }
 
 // DefaultAppConfig returns a clean default configuration rooted at dataDir.

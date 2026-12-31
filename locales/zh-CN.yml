@@ -350,6 +350,7 @@ errors:
   unmanaged_confirmation: "所选位置包含外部链接或直接保存的文件；确认后使用 --include-unmanaged：%{paths}"
   unmanaged_delete_protected: "不会删除非 Kitter 管理的目录：%{path}"
   update_check_detail: "部分技能检查失败：%{failures}"
+  update_check_empty_result: "更新检查返回为空"
   update_check_failed: "无法检查更新：%{skills}"
   update_selection_required: "请指定至少一个 skill，或使用 --all"
   update_source_missing: "这个技能没有可用的更新来源"

@@ -3,30 +3,19 @@ package app
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/what1f/kitter/internal/core"
-	"github.com/what1f/kitter/internal/core/config"
-	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/core/source"
 	"github.com/what1f/kitter/internal/domain"
-	"github.com/what1f/kitter/internal/platform"
 )
 
 // ToggleGroupCollapsed toggles and persists collapsed UI state for groupID.
 func (s *SkillsStore) ToggleGroupCollapsed(groupID string) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		cfg := s.root.cfg
-		cur := slices.Contains(cfg.CollapsedSkillGroups, groupID)
-		config.SetCollapsedGroup(&cfg, groupID, !cur)
-		if err := config.SaveTo(s.root.dataDir, cfg); err != nil {
-			s.root.mu.Unlock()
+		if err := s.root.svc.ToggleGroupCollapsed(groupID); err != nil {
 			return err
 		}
-		s.root.cfg = cfg
-		s.root.lib.Config = cfg
-		s.root.mu.Unlock()
+		s.root.syncFromCore()
 		return s.Refresh()
 	})
 }
@@ -69,25 +58,25 @@ func (s *SkillsStore) AddFromRemote(input string, selected []string, groupName s
 func (s *SkillsStore) Remove(storageName string) <-chan error {
 	return s.runMutation(func() error {
 		res := s.root.svc.RemoveSkillsByStorage(context.Background(), []string{storageName})
+		s.root.syncFromCore()
+		refreshErr := s.Refresh()
+		_ = s.root.Projects.Refresh()
+		_ = <-s.root.Projects.RefreshEffective()
+		_ = s.root.Presets.Refresh()
 		if len(res.Failures) > 0 {
 			return fmt.Errorf("%s", res.Failures[0])
 		}
-		if err := s.Refresh(); err != nil {
-			return err
+		if len(res.Warnings) > 0 {
+			return fmt.Errorf("%s", res.Warnings[0])
 		}
-		_ = s.root.Projects.Refresh()
-		_ = s.root.Presets.Refresh()
-		return nil
+		return refreshErr
 	})
 }
 
 // Rename changes the display name of storageName while keeping its storage directory stable.
 func (s *SkillsStore) Rename(storageName, newName string) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		_, err := s.root.lib.RenameByStorage(storageName, newName)
-		s.root.mu.Unlock()
-		if err != nil {
+		if _, err := s.root.svc.RenameSkillByStorage(storageName, newName); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -97,10 +86,8 @@ func (s *SkillsStore) Rename(storageName, newName string) <-chan error {
 // SetCustomDescription sets or clears (when blank) the Kitter-only display description.
 func (s *SkillsStore) SetCustomDescription(storageName, description string) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		err := s.root.lib.SetCustomDescriptionByStorage(storageName, description)
-		s.root.mu.Unlock()
-		if err != nil {
+		desc := description
+		if err := s.root.svc.DescribeSkillByStorage(storageName, &desc); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -110,10 +97,7 @@ func (s *SkillsStore) SetCustomDescription(storageName, description string) <-ch
 // SetTriggerMode switches the trigger mode override for storageName.
 func (s *SkillsStore) SetTriggerMode(storageName string, mode domain.TriggerMode) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		err := s.root.lib.SetTriggerModeByStorage(storageName, mode)
-		s.root.mu.Unlock()
-		if err != nil {
+		if err := s.root.svc.SetTriggerModeByStorage(storageName, mode); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -123,10 +107,7 @@ func (s *SkillsStore) SetTriggerMode(storageName string, mode domain.TriggerMode
 // MoveToGroup moves storageName to groupID (nil moves to ungrouped).
 func (s *SkillsStore) MoveToGroup(storageName string, groupID *string) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		err := s.root.lib.MoveToGroupByStorage(storageName, groupID)
-		s.root.mu.Unlock()
-		if err != nil {
+		if err := s.root.svc.AssignGroupByStorage([]string{storageName}, groupID); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -136,10 +117,7 @@ func (s *SkillsStore) MoveToGroup(storageName string, groupID *string) <-chan er
 // CreateGroup creates a new skill group.
 func (s *SkillsStore) CreateGroup(name string) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		_, err := s.root.lib.CreateGroup(name)
-		s.root.mu.Unlock()
-		if err != nil {
+		if _, err := s.root.svc.CreateGroup(name); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -149,10 +127,7 @@ func (s *SkillsStore) CreateGroup(name string) <-chan error {
 // RenameGroup renames an existing skill group.
 func (s *SkillsStore) RenameGroup(id, name string) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		err := s.root.lib.RenameGroup(id, name)
-		s.root.mu.Unlock()
-		if err != nil {
+		if err := s.root.svc.RenameGroup(id, name); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -162,39 +137,43 @@ func (s *SkillsStore) RenameGroup(id, name string) <-chan error {
 // DeleteGroup removes a skill group, optionally deleting member skills via core.Service.
 func (s *SkillsStore) DeleteGroup(id string, deleteSkills bool) <-chan error {
 	return s.runMutation(func() error {
-		if _, err := s.root.svc.DeleteGroup(context.Background(), id, deleteSkills); err != nil {
-			return err
+		_, err := s.root.svc.DeleteGroup(context.Background(), id, deleteSkills)
+		s.root.syncFromCore()
+		groupStillExists := false
+		for _, g := range s.root.svc.ListGroups() {
+			if g.ID == id {
+				groupStillExists = true
+				break
+			}
 		}
-		s.mu.Lock()
-		clearFilter := s.groupFilter == id
-		if clearFilter {
-			s.groupFilter = ""
+		if !groupStillExists {
+			s.mu.Lock()
+			clearFilter := s.groupFilter == id
+			if clearFilter {
+				s.groupFilter = ""
+			}
+			s.mu.Unlock()
+			if clearFilter {
+				s.root.Post(func() { s.GroupID.Set("") })
+			}
 		}
-		s.mu.Unlock()
-		if clearFilter {
-			s.root.Post(func() { s.GroupID.Set("") })
-		}
-		if err := s.Refresh(); err != nil {
-			return err
-		}
+		refreshErr := s.Refresh()
 		if deleteSkills {
 			_ = s.root.Projects.Refresh()
+			_ = <-s.root.Projects.RefreshEffective()
 			_ = s.root.Presets.Refresh()
 		}
-		return nil
+		if err != nil {
+			return err
+		}
+		return refreshErr
 	})
 }
 
 // CreateTag adds a new skill tag (root when parent is nil).
 func (s *SkillsStore) CreateTag(name string, parent *domain.TagID) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		_, err := s.root.tags.Skills.Add(name, parent)
-		if err == nil {
-			err = s.root.tags.Save()
-		}
-		s.root.mu.Unlock()
-		if err != nil {
+		if _, err := s.root.svc.CreateSkillTag(name, parent); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -204,13 +183,7 @@ func (s *SkillsStore) CreateTag(name string, parent *domain.TagID) <-chan error 
 // RenameTag renames an existing skill tag.
 func (s *SkillsStore) RenameTag(id domain.TagID, name string) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		err := s.root.tags.Skills.Rename(id, name)
-		if err == nil {
-			err = s.root.tags.Save()
-		}
-		s.root.mu.Unlock()
-		if err != nil {
+		if err := s.root.svc.RenameSkillTag(id, name); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -220,11 +193,7 @@ func (s *SkillsStore) RenameTag(id domain.TagID, name string) <-chan error {
 // DeleteTag removes a skill tag and its assignments.
 func (s *SkillsStore) DeleteTag(id domain.TagID) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		s.root.tags.Skills.Delete(id)
-		err := s.root.tags.Save()
-		s.root.mu.Unlock()
-		if err != nil {
+		if err := s.root.svc.DeleteSkillTag(id); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -234,11 +203,7 @@ func (s *SkillsStore) DeleteTag(id domain.TagID) <-chan error {
 // ToggleTag flips assignment of tagID on storageName and persists tags.json.
 func (s *SkillsStore) ToggleTag(storageName string, tagID domain.TagID) <-chan error {
 	return s.runMutation(func() error {
-		s.root.mu.Lock()
-		s.root.tags.Skills.ToggleAssignment(storageName, tagID)
-		err := s.root.tags.Save()
-		s.root.mu.Unlock()
-		if err != nil {
+		if err := s.root.svc.ToggleSkillTag(storageName, tagID); err != nil {
 			return err
 		}
 		return s.Refresh()
@@ -247,85 +212,55 @@ func (s *SkillsStore) ToggleTag(storageName string, tagID domain.TagID) <-chan e
 
 // InstallToTargets links storageName into projectDir (or user home when global is true).
 func (s *SkillsStore) InstallToTargets(storageName, projectDir string, global bool, targets []domain.InstallTarget) <-chan error {
+	targetsCopy := append([]domain.InstallTarget(nil), targets...)
 	return s.runMutation(func() error {
 		ctx := context.Background()
-		s.root.mu.Lock()
-		rec, err := s.root.lib.RecordByStorage(storageName)
+		rec, srcDir, err := s.root.svc.SkillRecordPathByStorage(storageName)
 		if err != nil {
-			s.root.mu.Unlock()
 			return err
 		}
-		srcDir, err := s.root.lib.SkillPathByStorage(storageName)
-		if err != nil {
-			s.root.mu.Unlock()
+		req := core.InstallSkillsRequest{
+			Skills:     []domain.SkillSummary{{Record: rec, Path: srcDir}},
+			ProjectDir: projectDir,
+			Global:     global,
+			Targets:    targetsCopy,
+			Mode:       domain.InstallModeSymlink,
+		}
+		_, err = s.root.svc.InstallWithOptions(ctx, req)
+		if isPreFlightInstallConflict(err) {
 			return err
 		}
-		reg := s.root.agents
-		targetDir := projectDir
-		if global {
-			targetDir = s.root.homeDir
-		} else {
-			targetDir = platform.NormalizePath(projectDir)
-		}
-		if err := project.InstallFromPath(ctx, reg, targetDir, srcDir, rec.Name, targets); err != nil {
-			s.root.mu.Unlock()
-			return err
-		}
-		if !global {
-			config.TouchProject(&s.root.cfg, targetDir)
-			if err := config.SaveTo(s.root.dataDir, s.root.cfg); err != nil {
-				s.root.mu.Unlock()
-				return err
-			}
-			s.root.lib.Config = s.root.cfg
-		}
-		s.root.mu.Unlock()
-
-		if err := s.Refresh(); err != nil {
-			return err
-		}
+		s.root.syncFromCore()
+		refreshErr := s.Refresh()
 		_ = s.root.Projects.Refresh()
-		return nil
+		_ = <-s.root.Projects.RefreshEffective()
+		if err != nil {
+			return err
+		}
+		return refreshErr
 	})
 }
 
-// UninstallFromProject removes managed links for storageName from projectDir (or global).
-// When targets is empty, links across all known targets are removed.
+// UninstallFromProject removes managed deployments for storageName from projectDir (or global).
+// When targets is empty, managed deployments for storageName across all known targets are removed.
 func (s *SkillsStore) UninstallFromProject(storageName, projectDir string, global bool, targets []domain.InstallTarget) <-chan error {
+	targetsCopy := append([]domain.InstallTarget(nil), targets...)
 	return s.runMutation(func() error {
 		ctx := context.Background()
-		s.root.mu.Lock()
-		rec, err := s.root.lib.RecordByStorage(storageName)
-		if err != nil {
-			s.root.mu.Unlock()
-			return err
+		req := core.UninstallSkillsRequest{
+			SkillSelectors: []string{"id:" + storageName},
+			ProjectDir:     projectDir,
+			Global:         global,
+			Targets:        targetsCopy,
 		}
-		srcDir, err := s.root.lib.SkillPathByStorage(storageName)
-		if err != nil {
-			s.root.mu.Unlock()
-			return err
-		}
-		reg := s.root.agents
-		targetDir := projectDir
-		if global {
-			targetDir = s.root.homeDir
-		} else {
-			targetDir = platform.NormalizePath(projectDir)
-		}
-		if len(targets) == 0 {
-			err = project.UninstallAllFromPath(ctx, reg, targetDir, srcDir, rec.Name)
-		} else {
-			err = project.UninstallFromPath(ctx, reg, targetDir, srcDir, rec.Name, targets)
-		}
-		s.root.mu.Unlock()
-		if err != nil {
-			return err
-		}
-		if err := s.Refresh(); err != nil {
-			return err
-		}
+		_, err := s.root.svc.UninstallWithOptions(ctx, req)
+		refreshErr := s.Refresh()
 		_ = s.root.Projects.Refresh()
-		return nil
+		_ = <-s.root.Projects.RefreshEffective()
+		if err != nil {
+			return err
+		}
+		return refreshErr
 	})
 }
 
@@ -343,6 +278,7 @@ func (s *SkillsStore) CheckUpdates() <-chan error {
 		})
 		if err != nil {
 			s.reportError(err)
+			_ = s.Refresh()
 			return err
 		}
 		return s.Refresh()

@@ -33,17 +33,14 @@ func (a *appCtx) cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	available, err := svc.CheckSkillUpdates(a.ctx, nil)
-	if err != nil {
-		return err
-	}
+	available, checkErr := svc.CheckSkillUpdates(a.ctx, nil)
 	type newSourceSummary struct {
 		Key       string   `json:"key"`
 		SourceID  string   `json:"source_id"`
 		Label     string   `json:"label"`
 		NewSkills []string `json:"new_skills"`
 	}
-	var newSources []newSourceSummary
+	newSources := []newSourceSummary{}
 	newCount := 0
 	for _, ts := range svc.ListTrackedSources() {
 		if len(ts.PendingNewSkills) > 0 {
@@ -57,23 +54,29 @@ func (a *appCtx) cmdCheck(args []string) error {
 		}
 	}
 	if jsonOut {
-		if newSources == nil {
-			newSources = []newSourceSummary{}
-		}
-		return a.writeJSON(map[string]any{
+		out := map[string]any{
 			"updates":          available,
 			"new_skills_count": newCount,
 			"new_sources":      newSources,
-		})
+		}
+		if checkErr != nil {
+			out["failures"] = []string{checkErr.Error()}
+		}
+		if err := a.writeJSON(out); err != nil {
+			return err
+		}
+		return checkErr
 	}
-	fmt.Fprintln(a.stdout, i18n.TN("cli.update_count", available))
+	if checkErr == nil || available > 0 {
+		fmt.Fprintln(a.stdout, i18n.TN("cli.update_count", available))
+	}
 	if newCount > 0 {
 		fmt.Fprintln(a.stdout, i18n.TN("cli.new_skills_found", newCount))
 		for _, ns := range newSources {
 			fmt.Fprintf(a.stdout, "  %s: %s\n", ns.Label, strings.Join(ns.NewSkills, ", "))
 		}
 	}
-	return nil
+	return checkErr
 }
 
 func (a *appCtx) cmdUpdate(args []string) error {

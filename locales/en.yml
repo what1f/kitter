@@ -350,6 +350,7 @@ errors:
   unmanaged_confirmation: "Selected locations contain external links or directly stored files; confirm with --include-unmanaged: %{paths}"
   unmanaged_delete_protected: "Will not delete a folder not managed by Kitter: %{path}"
   update_check_detail: "Some skills could not be checked for updates: %{failures}"
+  update_check_empty_result: "Empty update check result"
   update_check_failed: "Could not check updates for: %{skills}"
   update_selection_required: "Specify at least one skill, or use --all"
   update_source_missing: "No update source is available for this skill"

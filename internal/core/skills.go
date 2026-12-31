@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -27,11 +28,9 @@ func (s *Service) ListSkills(ctx context.Context, tagSelector string) ([]domain.
 		ctx = context.Background()
 	}
 	s.mu.RLock()
-	lib := s.lib
-	tagStore := s.tags
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
-	skills, err := lib.ListSummaries(ctx)
+	skills, err := s.lib.ListSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -39,13 +38,13 @@ func (s *Service) ListSkills(ctx context.Context, tagSelector string) ([]domain.
 		return skills, nil
 	}
 
-	tagID, err := ResolveTagSelector(tagStore.Skills, tagSelector)
+	tagID, err := ResolveTagSelector(s.tags.Skills, tagSelector)
 	if err != nil {
 		return nil, err
 	}
 	filtered := make([]domain.SkillSummary, 0, len(skills))
 	for _, sk := range skills {
-		if tagStore.Skills.MatchesFilter(sk.Record.EffectiveStorageName(), tagID) {
+		if s.tags.Skills.MatchesFilter(sk.Record.EffectiveStorageName(), tagID) {
 			filtered = append(filtered, sk)
 		}
 	}
@@ -58,9 +57,8 @@ func (s *Service) ResolveSkill(ctx context.Context, selector string) (domain.Ski
 		ctx = context.Background()
 	}
 	s.mu.RLock()
-	lib := s.lib
-	s.mu.RUnlock()
-	return lib.Resolve(ctx, selector)
+	defer s.mu.RUnlock()
+	return s.lib.Resolve(ctx, selector)
 }
 
 // ResolveSkills resolves multiple selectors, deduplicating by storage name while preserving order.
@@ -69,13 +67,12 @@ func (s *Service) ResolveSkills(ctx context.Context, selectors []string) ([]doma
 		ctx = context.Background()
 	}
 	s.mu.RLock()
-	lib := s.lib
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
 	seen := make(map[string]bool, len(selectors))
 	out := make([]domain.SkillSummary, 0, len(selectors))
 	for _, sel := range selectors {
-		sk, err := lib.Resolve(ctx, sel)
+		sk, err := s.lib.Resolve(ctx, sel)
 		if err != nil {
 			return nil, err
 		}
@@ -112,12 +109,41 @@ func (s *Service) ReadSkillFile(ctx context.Context, selector, relPath string) (
 	return lib.ReadFileByStorage(sk.Record.EffectiveStorageName(), relPath)
 }
 
+// SkillRecordPathByStorage returns the persisted SkillRecord and on-disk library path
+// for storageName without scanning recent projects.
+func (s *Service) SkillRecordPathByStorage(storageName string) (domain.SkillRecord, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, err := s.lib.RecordByStorage(storageName)
+	if err != nil {
+		return domain.SkillRecord{}, "", err
+	}
+	dir, err := s.lib.SkillPathByStorage(storageName)
+	if err != nil {
+		return domain.SkillRecord{}, "", err
+	}
+	return rec, dir, nil
+}
+
+// SkillFilesByStorage lists relative file paths inside a stored skill directory.
+func (s *Service) SkillFilesByStorage(storageName string) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib.FilesByStorage(storageName)
+}
+
 // ReadSkillFileByStorage reads a single UTF-8 file from a skill by storage name.
 func (s *Service) ReadSkillFileByStorage(storageName, relPath string) (string, error) {
 	s.mu.RLock()
-	lib := s.lib
-	s.mu.RUnlock()
-	return lib.ReadFileByStorage(storageName, relPath)
+	defer s.mu.RUnlock()
+	return s.lib.ReadFileByStorage(storageName, relPath)
+}
+
+// IsLinkedSkillSource reports whether storageName in the library is a directory link.
+func (s *Service) IsLinkedSkillSource(storageName string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib.IsLinkedSource(storageName)
 }
 
 func (s *Service) scanLegacySource(ctx context.Context, kind, target string) (*source.SkillScan, error) {
@@ -190,9 +216,12 @@ func (s *Service) ImportFromScan(scan *source.SkillScan, selected []string, grou
 }
 
 // SkillRemoveResult reports batch skill removal outcomes.
+// Removed and Failures are mutually exclusive; Warnings holds non-fatal
+// post-commit cleanup errors (such as failing to delete a leftover symlink).
 type SkillRemoveResult struct {
 	Removed  int
 	Failures []string
+	Warnings []string
 }
 
 // RemoveSkills removes skills selected by display name or "id:<storage>" along with
@@ -217,6 +246,8 @@ func (s *Service) RemoveSkillsByStorage(ctx context.Context, storageNames []stri
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.deployMu.Lock()
+	defer s.deployMu.Unlock()
 
 	var result SkillRemoveResult
 	extraProjects := append([]string{s.homeDir}, s.presets.Projects()...)
@@ -236,9 +267,14 @@ func (s *Service) RemoveSkillsByStorage(ctx context.Context, storageNames []stri
 		}
 
 		if err := s.lib.RemoveByStorage(ctx, storage, extraProjects...); err != nil {
-			result.Failures = append(result.Failures, fmt.Sprintf("%s: %v", rec.Name, err))
-			continue
+			var cleanupErr *library.PostCommitCleanupError
+			if !errors.As(err, &cleanupErr) {
+				result.Failures = append(result.Failures, fmt.Sprintf("%s: %v", rec.Name, err))
+				continue
+			}
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %v", rec.Name, err))
 		}
+		s.cfg = s.lib.Config
 		s.tags.Skills.RemoveItem(storage)
 		_ = s.tags.Save()
 		_ = s.presets.ForgetSkill(storage)
@@ -324,6 +360,13 @@ func (s *Service) SetTriggerMode(ctx context.Context, selector string, mode doma
 	return s.GetTriggerMode(ctx, "id:"+storage)
 }
 
+// TriggerModeByStorage returns the configured trigger mode override for storageName.
+func (s *Service) TriggerModeByStorage(storageName string) domain.TriggerMode {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib.TriggerMode(storageName)
+}
+
 // SetTriggerModeByStorage updates a skill's trigger mode by storage name.
 func (s *Service) SetTriggerModeByStorage(storageName string, mode domain.TriggerMode) error {
 	s.mu.Lock()
@@ -337,15 +380,14 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 		ctx = context.Background()
 	}
 	s.mu.Lock()
-	legacyAvail, err := source.CheckUpdates(ctx, s.lib, onProgress)
-	if err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	summaries, err := s.lib.ListSummaries(ctx)
+	legacyAvail, legacyErr := source.CheckUpdates(ctx, s.lib, onProgress)
+	summaries, sumErr := s.lib.ListSummaries(ctx)
 	s.mu.Unlock()
-	if err != nil {
-		return legacyAvail, err
+	if sumErr != nil {
+		if legacyErr != nil {
+			return legacyAvail, fmt.Errorf("%v; %w", legacyErr, sumErr)
+		}
+		return legacyAvail, sumErr
 	}
 
 	var pluginRecords []domain.SkillRecord
@@ -355,17 +397,25 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 		}
 	}
 	if len(pluginRecords) == 0 {
-		return legacyAvail, nil
+		return legacyAvail, legacyErr
 	}
 
 	outcomes := make([]library.UpdateCheckOutcome, 0, len(pluginRecords))
 	observedSourceRevs := make(map[string]string)
+	var failures []string
 	for i, rec := range pluginRecords {
 		if onProgress != nil {
 			onProgress(source.UpdateCheckProgress{Scanned: i, Total: len(pluginRecords), Current: rec.Name})
 		}
 		res, cErr := s.CheckPluginSourceUpdate(ctx, rec)
-		if cErr != nil || res == nil {
+		if cErr != nil {
+			failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, cErr.Error()))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
+			continue
+		}
+		if res == nil {
+			failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, i18n.T("errors.update_check_empty_result")))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
 			continue
 		}
 		if rev := strings.TrimSpace(res.SourceRevision); rev != "" && !isNonRescannableOrigin(rec.Origin) {
@@ -376,17 +426,49 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: true})
 		case domain.SourceUpdateUpToDate:
 			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
+		case domain.SourceUpdateUnsupported:
+			// Plugin explicitly reports update checks are unsupported for this skill.
+		case domain.SourceUpdateError:
+			msg := strings.TrimSpace(res.Error)
+			if msg == "" {
+				msg = string(res.Status)
+			}
+			failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, msg))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
+		default:
+			failures = append(failures, fmt.Sprintf("%s: unknown update status %q", rec.Name, string(res.Status)))
+			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
 		}
 	}
 	pluginAvail := 0
+	var applyErr error
 	if len(outcomes) > 0 {
 		s.mu.Lock()
-		pluginAvail, err = s.lib.ApplyUpdateResults(outcomes)
+		pluginAvail, applyErr = s.lib.ApplyUpdateResults(outcomes)
 		s.mu.Unlock()
-		if err != nil {
-			return legacyAvail, err
+	}
+	totalAvail := legacyAvail + pluginAvail
+
+	var errParts []string
+	if legacyErr != nil {
+		errParts = append(errParts, legacyErr.Error())
+	}
+	if len(failures) > 0 {
+		errParts = append(errParts, pluginCheckFailureMessage(failures))
+	}
+	if applyErr != nil {
+		if len(errParts) > 0 {
+			return totalAvail, fmt.Errorf("%s; %w", strings.Join(errParts, "; "), applyErr)
 		}
+		return totalAvail, applyErr
 	}
 	s.checkTrackedSourcesForNewSkills(ctx, observedSourceRevs)
-	return legacyAvail + pluginAvail, nil
+	if len(errParts) > 0 {
+		return totalAvail, fmt.Errorf("%s", strings.Join(errParts, "; "))
+	}
+	return totalAvail, nil
+}
+
+func pluginCheckFailureMessage(failures []string) string {
+	return i18n.T("errors.update_check_detail", "failures", strings.Join(failures, "; "))
 }

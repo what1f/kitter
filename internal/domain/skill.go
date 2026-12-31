@@ -288,9 +288,10 @@ type ProjectSkill struct {
 
 // ProjectSkillInstallation describes a single installed skill target link.
 type ProjectSkillInstallation struct {
-	Target  InstallTarget `json:"target"`
-	Path    string        `json:"path"`
-	Managed bool          `json:"managed"`
+	Target       InstallTarget `json:"target"`
+	Path         string        `json:"path"`
+	Managed      bool          `json:"managed"`
+	SkillStorage string        `json:"skill_storage,omitempty"`
 }
 
 // TriggerSource captures original skill files before trigger override rewrites.

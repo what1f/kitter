@@ -471,10 +471,10 @@ func skillListRow(store *app.Store, state *pageState, it domain.SkillSummary, in
 
 func skillInstallSubtitle(isGlobal bool, projectCount int) string {
 	switch {
-	case isGlobal && projectCount <= 1:
+	case isGlobal && projectCount == 0:
 		return i18n.T("skills.installed_globally")
-	case isGlobal && projectCount > 1:
-		return i18n.TN("skills.global_projects", projectCount-1)
+	case isGlobal && projectCount > 0:
+		return i18n.TN("skills.global_projects", projectCount)
 	case projectCount == 0:
 		return i18n.T("skills.uninstalled")
 	default:

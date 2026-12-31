@@ -12,6 +12,7 @@ import (
 	"github.com/what1f/kitter/internal/core/project"
 	"github.com/what1f/kitter/internal/core/source"
 	"github.com/what1f/kitter/internal/domain"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 // UngroupedGroupID is the sentinel GroupID filter value for skills without a group.
@@ -148,11 +149,7 @@ func (s *SkillsStore) computeFiltered() []domain.SkillSummary {
 				continue
 			}
 		case InstallFilterProjects:
-			projCount := it.InstalledProjects
-			if isGlobal && projCount > 0 {
-				projCount--
-			}
-			if projCount == 0 {
+			if it.InstalledProjects == 0 {
 				continue
 			}
 		case InstallFilterNotInstalled:
@@ -247,28 +244,22 @@ func sortSkillSummaries(items []domain.SkillSummary, mode SkillSortMode) {
 // Refresh reloads skill summaries, groups, collapsed state, skill tags, and selected detail.
 func (s *SkillsStore) Refresh() error {
 	ctx := context.Background()
-	s.root.mu.RLock()
-	lib := s.root.lib
-	tagStore := s.root.tags
-	cfg := s.root.cfg
-	s.root.mu.RUnlock()
-
-	summaries, err := lib.ListSummaries(ctx)
+	summaries, err := s.root.svc.ListSkills(ctx, "")
 	if err != nil {
 		return err
 	}
-	groups := lib.Groups()
+	groups := s.root.svc.ListGroups()
+
+	s.root.mu.RLock()
+	cfg := s.root.cfg.Clone()
+	s.root.mu.RUnlock()
+
 	collapsed := make(map[string]bool, len(cfg.CollapsedSkillGroups))
 	for _, gid := range cfg.CollapsedSkillGroups {
 		collapsed[gid] = true
 	}
 
-	skillTags := tagStore.Skills.Tags()
-	tagState := tagStore.Skills.State()
-	assignments := make(map[string][]domain.TagID, len(tagState.Assignments))
-	for k, ids := range tagState.Assignments {
-		assignments[k] = append([]domain.TagID(nil), ids...)
-	}
+	skillTags, assignments := s.root.svc.SkillTagsSnapshot()
 
 	s.mu.Lock()
 	s.items = append([]domain.SkillSummary(nil), summaries...)
@@ -333,26 +324,19 @@ func defaultSelectedSkillStorage(summaries []domain.SkillSummary) string {
 func (s *SkillsStore) computeGlobalInstalled(ctx context.Context, summaries []domain.SkillSummary) map[string]bool {
 	s.root.mu.RLock()
 	reg := s.root.agents
-	lib := s.root.lib
 	homeDir := s.root.homeDir
+	dataDir := s.root.dataDir
 	s.root.mu.RUnlock()
 
 	out := make(map[string]bool, len(summaries))
-	if reg == nil || lib == nil || homeDir == "" {
+	if reg == nil || homeDir == "" {
 		return out
 	}
-	installed, err := project.List(ctx, reg, homeDir, lib.LibraryDir())
-	if err != nil {
-		return out
-	}
-	byName := make(map[string]bool, len(installed))
-	for _, ps := range installed {
-		if len(ps.Installations) > 0 {
-			byName[ps.Name] = true
-		}
-	}
+	libDir := s.root.svc.LibraryDir()
+	manifestPath := project.ResolveManifestPath(dataDir)
+	sources := project.InstalledSourcesWithManifest(ctx, reg, homeDir, libDir, manifestPath)
 	for _, sm := range summaries {
-		if byName[sm.Record.Name] {
+		if norm := platform.NormalizePath(sm.Path); norm != "" && sources[norm] {
 			out[sm.Record.EffectiveStorageName()] = true
 		}
 	}
@@ -373,29 +357,39 @@ func (s *SkillsStore) buildDetail(ctx context.Context, summaries []domain.SkillS
 	}
 
 	s.root.mu.RLock()
-	lib := s.root.lib
 	reg := s.root.agents
-	tagStore := s.root.tags
-	cfg := s.root.cfg
+	cfg := s.root.cfg.Clone()
 	homeDir := s.root.homeDir
+	dataDir := s.root.dataDir
 	s.root.mu.RUnlock()
 
+	manifestPath := project.ResolveManifestPath(dataDir)
 	candidates := append([]string{homeDir}, config.ProjectPaths(cfg)...)
-	installed := project.ProjectsWithSkill(ctx, reg, candidates, found.Path, found.Record.Name)
-	installations := buildSkillProjectInstalls(ctx, reg, lib.LibraryDir(), homeDir, installed, found.Record.Name)
-	files, _ := lib.FilesByStorage(storage)
-	md, _ := lib.ReadFileByStorage(storage, "SKILL.md")
+	installed, installations := buildSkillProjectInstalls(
+		ctx,
+		reg,
+		homeDir,
+		candidates,
+		found.Path,
+		found.Record.Name,
+		manifestPath,
+		storage,
+	)
+	files, _ := s.root.svc.SkillFilesByStorage(storage)
+	md, _ := s.root.svc.ReadSkillFileByStorage(storage, "SKILL.md")
+	isLinked := s.root.svc.IsLinkedSkillSource(storage)
+	canUpdate := !isLinked && found.Record.Origin.Type != domain.OriginBuiltin && found.Record.Origin.Type != domain.OriginUnknown
 
 	return &SkillDetail{
 		Summary:           *found,
-		TriggerMode:       lib.TriggerMode(storage),
+		TriggerMode:       s.root.svc.TriggerModeByStorage(storage),
 		InstalledProjects: installed,
 		Installations:     installations,
 		Files:             files,
 		Markdown:          md,
-		Tags:              tagStore.Skills.AssignedTags(storage),
-		CanUpdate:         source.CanUpdate(lib, found.Record),
-		IsLinked:          lib.IsLinkedSource(storage),
+		Tags:              s.root.svc.AssignedSkillTags(storage),
+		CanUpdate:         canUpdate,
+		IsLinked:          isLinked,
 	}
 }
 

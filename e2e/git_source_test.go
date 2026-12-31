@@ -1334,3 +1334,29 @@ func TestGitSourceAuthHintLocalization(t *testing.T) {
 		t.Fatalf("zh-CN checkUpdate auth error = %+v", checkRes)
 	}
 }
+
+func TestGitSourcePrefersNamedSkillDirectory(t *testing.T) {
+	f := newGitRepoFixture(t, "repo.git")
+	f.writeSkill("registry/systems/brands/tone", "tone-ui", "Tone UI", "registry")
+	f.writeSkill("skills/tone-ui", "tone-ui", "Tone UI", "skill")
+	f.writeFile("skills/tone-ui/scripts/tone.mjs", "export {}")
+	f.commitAll("添加同名技能")
+	f.push("main")
+
+	svc, _ := newGitSourceService(t)
+	sess := scanGitSource(t, svc, gitFileURL(f.bare))
+	assertNames(t, sess.Result.Candidates, "tone-ui")
+	if _, err := sess.Import([]string{"tone-ui"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	sk, err := svc.ResolveSkill(context.Background(), "tone-ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sk.Record.Origin.Meta["subpath"]; got != "skills/tone-ui" {
+		t.Fatalf("subpath = %q, want skills/tone-ui", got)
+	}
+	if _, err := os.Stat(filepath.Join(sk.Path, "scripts", "tone.mjs")); err != nil {
+		t.Fatal(err)
+	}
+}

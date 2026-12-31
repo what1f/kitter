@@ -78,12 +78,7 @@ func newPresetsStore(root *Store) *PresetsStore {
 // AGENTS.md content, and installation sync statuses.
 func (p *PresetsStore) Refresh() error {
 	ctx := context.Background()
-	p.root.mu.RLock()
-	ps := p.root.presets
-	lib := p.root.lib
-	p.root.mu.RUnlock()
-
-	all := ps.List()
+	all := p.root.svc.ListPresets()
 
 	p.mu.Lock()
 	selID := p.selectedID
@@ -118,21 +113,21 @@ func (p *PresetsStore) Refresh() error {
 
 	if selPreset != nil {
 		skills = append([]string(nil), selPreset.Skills...)
-		files, _ = ps.ListFiles(selID)
-		agentsMD, _ = ps.AgentsMD(selID)
+		files, _ = p.root.svc.ListPresetFiles(selID)
+		agentsMD, _ = p.root.svc.PresetAgentsMD(selID)
 
 		if selFile != "" && slices.Contains(files, selFile) {
-			fileContent, _ = ps.ReadFile(selID, selFile)
+			fileContent, _ = p.root.svc.ReadPresetFile(selID, selFile)
 		} else {
 			selFile = ""
 		}
 
-		summaries, _ := lib.ListSummaries(ctx)
-		insts := ps.Installations(selID)
+		summaries, _ := p.root.svc.ListSkills(ctx, "")
+		insts := p.root.svc.PresetInstallations(selID)
 		syncRows = make([]PresetProjectSync, 0, len(insts))
 		for _, inst := range insts {
 			row := PresetProjectSync{Installation: inst}
-			st, err := ps.Status(ctx, selID, inst.Project, summaries)
+			st, err := p.root.svc.PresetInstallationStatus(ctx, selID, inst.Project, summaries)
 			if err != nil {
 				row.Err = err.Error()
 			} else {
@@ -208,9 +203,7 @@ func (p *PresetsStore) SelectFile(relPath string) error {
 // Create creates a new preset, selects it, and refreshes preset state.
 func (p *PresetsStore) Create(name string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		created, err := p.root.presets.Create(name)
-		p.root.mu.Unlock()
+		created, err := p.root.svc.CreatePreset(name)
 		if err != nil {
 			return err
 		}
@@ -225,10 +218,7 @@ func (p *PresetsStore) Create(name string) <-chan error {
 // Rename renames an existing preset.
 func (p *PresetsStore) Rename(id, name string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.Rename(id, name)
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.RenamePreset(id, name); err != nil {
 			return err
 		}
 		return p.Refresh()
@@ -238,14 +228,13 @@ func (p *PresetsStore) Rename(id, name string) <-chan error {
 // Delete uninstalls a preset from all linked projects and removes it permanently.
 func (p *PresetsStore) Delete(id string) <-chan error {
 	return p.runMutation(func() error {
-		ctx := context.Background()
-		p.root.mu.Lock()
-		summaries, err := p.root.lib.ListSummaries(ctx)
-		if err == nil {
-			_, err = p.root.presets.Delete(ctx, id, summaries)
-		}
-		p.root.mu.Unlock()
+		_, err := p.root.svc.DeletePreset(context.Background(), id)
+		p.root.syncFromCore()
 		if err != nil {
+			_ = p.Refresh()
+			_ = p.root.Skills.Refresh()
+			_ = p.root.Projects.Refresh()
+			_ = <-p.root.Projects.RefreshEffective()
 			return err
 		}
 		p.mu.Lock()
@@ -259,6 +248,7 @@ func (p *PresetsStore) Delete(id string) <-chan error {
 		}
 		_ = p.root.Skills.Refresh()
 		_ = p.root.Projects.Refresh()
+		_ = <-p.root.Projects.RefreshEffective()
 		return nil
 	})
 }
@@ -266,10 +256,7 @@ func (p *PresetsStore) Delete(id string) <-chan error {
 // AddSkill adds storageName to preset id.
 func (p *PresetsStore) AddSkill(id, storageName string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.AddSkills(id, []string{storageName})
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.AddPresetSkills(id, []string{storageName}); err != nil {
 			return err
 		}
 		return p.Refresh()
@@ -279,10 +266,7 @@ func (p *PresetsStore) AddSkill(id, storageName string) <-chan error {
 // RemoveSkill removes storageName from preset id.
 func (p *PresetsStore) RemoveSkill(id, storageName string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.RemoveSkills(id, []string{storageName})
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.RemovePresetSkills(id, []string{storageName}); err != nil {
 			return err
 		}
 		return p.Refresh()
@@ -292,10 +276,7 @@ func (p *PresetsStore) RemoveSkill(id, storageName string) <-chan error {
 // ReorderSkills updates the skill order of preset id.
 func (p *PresetsStore) ReorderSkills(id string, ordered []string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.ReorderSkills(id, ordered)
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.ReorderPresetSkills(id, ordered); err != nil {
 			return err
 		}
 		return p.Refresh()
@@ -305,10 +286,7 @@ func (p *PresetsStore) ReorderSkills(id string, ordered []string) <-chan error {
 // SetAgentsMD saves (or clears when empty) the AGENTS.md template for preset id.
 func (p *PresetsStore) SetAgentsMD(id, content string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.SetAgentsMD(id, content)
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.SetPresetAgentsMD(id, content); err != nil {
 			return err
 		}
 		return p.Refresh()
@@ -318,10 +296,7 @@ func (p *PresetsStore) SetAgentsMD(id, content string) <-chan error {
 // SetFile writes UTF-8 content to <preset>/files/<relPath>.
 func (p *PresetsStore) SetFile(id, relPath, content string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.SetFile(id, relPath, []byte(content))
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.WritePresetFile(id, relPath, content); err != nil {
 			return err
 		}
 		p.mu.Lock()
@@ -336,10 +311,7 @@ func (p *PresetsStore) SetFile(id, relPath, content string) <-chan error {
 // RemoveFile deletes <preset>/files/<relPath>.
 func (p *PresetsStore) RemoveFile(id, relPath string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.RemoveFile(id, relPath)
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.DeletePresetFile(id, relPath); err != nil {
 			return err
 		}
 		p.mu.Lock()
@@ -354,10 +326,7 @@ func (p *PresetsStore) RemoveFile(id, relPath string) <-chan error {
 // MoveFile moves/renames a file inside <preset>/files/.
 func (p *PresetsStore) MoveFile(id, fromRel, toRel string) <-chan error {
 	return p.runMutation(func() error {
-		p.root.mu.Lock()
-		err := p.root.presets.MoveFile(id, fromRel, toRel)
-		p.root.mu.Unlock()
-		if err != nil {
+		if err := p.root.svc.RenamePresetFile(id, fromRel, toRel); err != nil {
 			return err
 		}
 		p.mu.Lock()
@@ -389,15 +358,13 @@ func (p *PresetsStore) ImportPaths(id, targetDir string, hostPaths []string) <-c
 			if cleanRel == "" {
 				return nil
 			}
-			p.root.mu.Lock()
 			if strings.EqualFold(cleanRel, "AGENTS.md") {
-				err = p.root.presets.SetAgentsMD(id, string(raw))
+				err = p.root.svc.SetPresetAgentsMD(id, string(raw))
 				lastRel = "AGENTS.md"
 			} else {
-				err = p.root.presets.SetFile(id, cleanRel, raw)
+				err = p.root.svc.WritePresetFileBytes(id, cleanRel, raw)
 				lastRel = cleanRel
 			}
-			p.root.mu.Unlock()
 			if err != nil {
 				return err
 			}
@@ -472,15 +439,9 @@ func (p *PresetsStore) ImportPaths(id, targetDir string, hostPaths []string) <-c
 
 // InstalledPresetIDs reports which preset IDs are currently installed in projectDir ("" for global).
 func (p *PresetsStore) InstalledPresetIDs(projectDir string) map[string]bool {
-	p.root.mu.RLock()
-	ps := p.root.presets
-	p.root.mu.RUnlock()
 	out := map[string]bool{}
-	if ps == nil {
-		return out
-	}
-	for _, pr := range ps.List() {
-		for _, inst := range ps.Installations(pr.ID) {
+	for _, pr := range p.root.svc.ListPresets() {
+		for _, inst := range p.root.svc.PresetInstallations(pr.ID) {
 			if inst.Project == projectDir {
 				out[pr.ID] = true
 				break

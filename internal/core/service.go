@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/what1f/kitter/internal/core/adoption"
@@ -61,6 +62,7 @@ func WithAgentRegistry(reg *agent.Registry) Option {
 // persistence, and cross-module coordination live here.
 type Service struct {
 	mu             sync.RWMutex
+	deployMu       sync.Mutex
 	dataDir        string
 	defaultDataDir string
 	homeDir        string
@@ -185,8 +187,10 @@ func (s *Service) loadAllLocked(ctx context.Context, dataDir string, overrideReg
 
 	if s.linker == nil {
 		s.linker = NewProjectSkillLinker(reg, lib, s.homeDir)
+		s.linker.SetDeployMutex(&s.deployMu)
 	} else {
 		s.linker.Bind(reg, lib, s.homeDir)
+		s.linker.SetDeployMutex(&s.deployMu)
 	}
 	s.linker.SetInstallMode(cfg.DefaultInstallMode)
 
@@ -248,11 +252,11 @@ func (s *Service) LibraryDir() string {
 	return s.lib.LibraryDir()
 }
 
-// Config returns a copy of the current AppConfig.
+// Config returns a deep copy of the current AppConfig.
 func (s *Service) Config() domain.AppConfig {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.cfg
+	return s.cfg.Clone()
 }
 
 // AgentRegistry returns the active agent.Registry.
@@ -395,6 +399,41 @@ func (s *Service) SetDefaultInstallMode(mode domain.InstallMode) error {
 	s.lib.Config = s.cfg
 	if s.linker != nil {
 		s.linker.SetInstallMode(normalized)
+	}
+	return nil
+}
+
+// ReloadConfig reloads config.json from disk and updates Service, Library, and Linker config.
+func (s *Service) ReloadConfig() (domain.AppConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := config.LoadFrom(s.dataDir)
+	if err != nil {
+		return s.cfg.Clone(), err
+	}
+	s.cfg = cfg
+	if s.lib != nil {
+		s.lib.Config = cfg.Clone()
+	}
+	if s.linker != nil {
+		s.linker.SetInstallMode(cfg.DefaultInstallMode)
+	}
+	return cfg.Clone(), nil
+}
+
+// ToggleGroupCollapsed atomically toggles groupID in CollapsedSkillGroups and persists config.json.
+func (s *Service) ToggleGroupCollapsed(groupID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.cfg.Clone()
+	cur := slices.Contains(next.CollapsedSkillGroups, groupID)
+	config.SetCollapsedGroup(&next, groupID, !cur)
+	if err := config.SaveTo(s.dataDir, next); err != nil {
+		return err
+	}
+	s.cfg = next
+	if s.lib != nil {
+		s.lib.Config = next.Clone()
 	}
 	return nil
 }

@@ -128,6 +128,23 @@ func (s *Service) RemovePresetSkills(id string, storageNames []string) error {
 	return s.presets.RemoveSkills(id, storageNames)
 }
 
+// ReorderPresetSkills updates the skill ordering of preset id.
+func (s *Service) ReorderPresetSkills(id string, ordered []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.presets.ReorderSkills(id, ordered)
+}
+
+// PresetInstallationStatus computes sync status for preset id at projectDir.
+func (s *Service) PresetInstallationStatus(ctx context.Context, id, projectDir string, summaries []domain.SkillSummary) (domain.PresetStatus, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.presets.Status(ctx, id, projectDir, summaries)
+}
+
 // PresetAgentsMD reads a preset's AGENTS.md content.
 func (s *Service) PresetAgentsMD(id string) (string, error) {
 	s.mu.RLock()
@@ -373,25 +390,22 @@ func (s *Service) PresetStatuses(ctx context.Context, presetSelector, projectDir
 		ctx = context.Background()
 	}
 	s.mu.RLock()
-	presetsStore := s.presets
-	lib := s.lib
-	homeDir := s.homeDir
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
 	var presets []domain.Preset
 	if presetSelector != "" {
-		pr, err := presetsStore.Resolve(presetSelector)
+		pr, err := s.presets.Resolve(presetSelector)
 		if err != nil {
 			return nil, err
 		}
 		presets = []domain.Preset{pr}
 	} else {
-		presets = presetsStore.List()
+		presets = s.presets.List()
 	}
 
 	var filterDir string
 	if global {
-		filterDir = homeDir
+		filterDir = s.homeDir
 	} else if projectDir != "" {
 		var err error
 		filterDir, err = CanonicalProjectDir(projectDir)
@@ -400,18 +414,18 @@ func (s *Service) PresetStatuses(ctx context.Context, presetSelector, projectDir
 		}
 	}
 
-	summaries, err := lib.ListSummaries(ctx)
+	summaries, err := s.lib.ListSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	entries := []PresetStatusEntry{}
 	for _, pr := range presets {
-		for _, inst := range presetsStore.Installations(pr.ID) {
+		for _, inst := range s.presets.Installations(pr.ID) {
 			if filterDir != "" && !platform.SamePath(inst.Project, filterDir) {
 				continue
 			}
-			st, err := presetsStore.Status(ctx, pr.ID, inst.Project, summaries)
+			st, err := s.presets.Status(ctx, pr.ID, inst.Project, summaries)
 			if err != nil {
 				return nil, err
 			}
