@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -466,5 +467,56 @@ func TestE2EGitCheckUpdateNonASCIISubpath(t *testing.T) {
 	cli.runJSON(&checkOut, "check", "--json")
 	if checkOut.Updates != 1 || len(checkOut.Failures) != 0 {
 		t.Fatalf("expected unicode subpath update_available=1 with no failures, got %+v", checkOut)
+	}
+}
+
+func TestE2EGitCheckUpdateTreeFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Git 包装脚本需要 POSIX shell")
+	}
+	cli := newIsolatedCLI(t)
+	work := t.TempDir()
+	_, repo := initBareRepoWithClone(t, work, "root.git")
+	writeSkillBody(t, repo, "root-skill", "Root skill", "v1")
+	commitAllAndPush(t, repo, "add root skill")
+	cli.runInDir(work, "add", "git", "./root.git", "--json")
+	if err := os.Remove(filepath.Join(repo, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	commitAllAndPush(t, repo, "delete root skill")
+
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.env = append(cli.env, "PATH="+work+":"+os.Getenv("PATH"))
+	for _, tc := range []struct{ arg, want string }{
+		{"clone", "forced clone failure"},
+		{"ls-tree", "forced ls-tree failure"},
+		{"--filter=blob:none", "SKILL.md not found at original location"},
+	} {
+		t.Run(tc.arg, func(t *testing.T) {
+			script := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "` + tc.arg + `" ]; then
+    echo "forced ` + tc.arg + ` failure" >&2
+    exit 1
+  fi
+done
+exec "` + git + `" "$@"
+`
+			if err := os.WriteFile(filepath.Join(work, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stdout, stderr, err := cli.exec("check", "--json")
+			var result struct {
+				Updates  int      `json:"updates"`
+				Failures []string `json:"failures"`
+			}
+			if err == nil || json.Unmarshal([]byte(stdout), &result) != nil || result.Updates != 0 ||
+				len(result.Failures) != 1 || !strings.Contains(result.Failures[0], tc.want) {
+				t.Fatalf("expected check to fail with %q, got %v\nstdout: %s\nstderr: %s", tc.want, err, stdout, stderr)
+			}
+		})
 	}
 }

@@ -862,7 +862,7 @@ export default defineSource({
       return { status: "error", error: `Unsafe subpath "${subpath}"` };
     }
 
-    const checkDir = ctx.path.join(ctx.stagingDir, "tree-check");
+    let checkDir = ctx.path.join(ctx.stagingDir, "tree-check");
     let checkRef = "";
     if ((refType === "tag" || refType === "branch") && ref) {
       const refspec = refType === "tag" ? `refs/tags/${ref}` : `refs/heads/${ref}`;
@@ -880,36 +880,40 @@ export default defineSource({
       }
       checkRef = "FETCH_HEAD";
     } else {
-      const cloneArgs = ["clone", "--depth", "1", "--filter=blob:none", "--no-checkout"];
+      const cloneArgs = ["clone", "--depth", "1", "--no-checkout"];
       if (ref) cloneArgs.push(`--branch=${ref}`);
-      cloneArgs.push("--", repoUrl, checkDir);
-      const cloneRes = ctx.git.run(cloneArgs, ctx.stagingDir);
+      const cloneRes = ctx.git.run([...cloneArgs, "--filter=blob:none", "--", repoUrl, checkDir], ctx.stagingDir);
       if (!cloneRes.ok) {
-        // Servers without partial clone support should not turn a normal update into an error.
-        return { status: "update_available", latestRevision: remoteCommit };
+        // 兼容不支持部分克隆的服务端，换目录重试以避开首次克隆的残留文件。
+        checkDir = ctx.path.join(ctx.stagingDir, "tree-check-fallback");
+        const retry = ctx.git.run([...cloneArgs, "--", repoUrl, checkDir], ctx.stagingDir);
+        if (!retry.ok) {
+          return { status: "error", error: gitErrorDetail(ctx, retry, "git clone failed") };
+        }
       }
       checkRef = "HEAD";
     }
 
     const skillMdRel = subpath ? `${subpath}/SKILL.md` : "SKILL.md";
     const lsTreeRes = ctx.git.run(["-c", "core.quotePath=false", "ls-tree", checkRef, "--", skillMdRel], checkDir);
-    if (lsTreeRes.ok) {
-      const hasSkillMd = lsTreeRes.stdout.split(/\r?\n/).some((line) => {
-        const tab = line.indexOf("\t");
-        if (tab < 0) return false;
-        const metaFields = line.slice(0, tab).trim().split(/\s+/);
-        if (metaFields.length < 3) return false;
-        const mode = metaFields[0];
-        const objType = metaFields[1];
-        if ((mode !== "100644" && mode !== "100755") || objType !== "blob") return false;
-        return line.slice(tab + 1).replace(/\r$/, "") === skillMdRel;
-      });
-      if (!hasSkillMd) {
-        return {
-          status: "error",
-          error: `SKILL.md not found at original location "${skillMdRel}" in ${repoUrl}`,
-        };
-      }
+    if (!lsTreeRes.ok) {
+      return { status: "error", error: gitErrorDetail(ctx, lsTreeRes, "git ls-tree failed") };
+    }
+    const hasSkillMd = lsTreeRes.stdout.split(/\r?\n/).some((line) => {
+      const tab = line.indexOf("\t");
+      if (tab < 0) return false;
+      const metaFields = line.slice(0, tab).trim().split(/\s+/);
+      if (metaFields.length < 3) return false;
+      const mode = metaFields[0];
+      const objType = metaFields[1];
+      if ((mode !== "100644" && mode !== "100755") || objType !== "blob") return false;
+      return line.slice(tab + 1).replace(/\r$/, "") === skillMdRel;
+    });
+    if (!hasSkillMd) {
+      return {
+        status: "error",
+        error: `SKILL.md not found at original location "${skillMdRel}" in ${repoUrl}`,
+      };
     }
 
     if (subpath) {
