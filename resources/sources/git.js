@@ -865,42 +865,71 @@ export default defineSource({
     }
 
     const subpath = String(meta.subpath || skill.subdir || "").replace(/^\/+|\/+$/g, "");
-    if (subpath && isSafeRelativeSubpath(subpath)) {
-      const checkDir = ctx.path.join(ctx.stagingDir, "tree-check");
-      let latestOID = "";
-      if ((refType === "tag" || refType === "branch") && ref) {
-        const refspec = refType === "tag" ? `refs/tags/${ref}` : `refs/heads/${ref}`;
-        const initArgs = isSha256OID(remoteCommit) ? ["init", "--object-format=sha256"] : ["init"];
-        ctx.fs.mkdir(checkDir);
-        for (const step of [
-          initArgs,
-          ["remote", "add", "origin", "--", repoUrl],
-          ["fetch", "--depth", "1", "--no-tags", "--", "origin", refspec],
-        ]) {
-          const stepRes = ctx.git.run(step, checkDir);
-          if (!stepRes.ok) {
-            return { status: "error", error: gitErrorDetail(ctx, stepRes, `git ${step[0]} failed`) };
-          }
-        }
-        const treeRes = ctx.git.run(["rev-parse", `FETCH_HEAD:${subpath}`], checkDir);
-        if (treeRes.ok && treeRes.stdout.trim()) {
-          latestOID = treeRes.stdout.trim();
-        }
-      } else {
-        const cloneArgs = ["clone", "--depth", "1", "--filter=blob:none", "--no-checkout"];
-        if (meta.ref) cloneArgs.push(`--branch=${meta.ref}`);
-        cloneArgs.push("--", repoUrl, checkDir);
-        const cloneRes = ctx.git.run(cloneArgs, ctx.stagingDir);
-        if (cloneRes.ok) {
-          latestOID = getTreeOID(ctx, checkDir, subpath, remoteCommit);
+    if (subpath && !isSafeRelativeSubpath(subpath)) {
+      return { status: "error", error: `Unsafe subpath "${subpath}"` };
+    }
+
+    let checkDir = ctx.path.join(ctx.stagingDir, "tree-check");
+    let checkRef = "";
+    if ((refType === "tag" || refType === "branch") && ref) {
+      const refspec = refType === "tag" ? `refs/tags/${ref}` : `refs/heads/${ref}`;
+      const initArgs = isSha256OID(remoteCommit) ? ["init", "--object-format=sha256"] : ["init"];
+      ctx.fs.mkdir(checkDir);
+      for (const step of [
+        initArgs,
+        ["remote", "add", "origin", "--", repoUrl],
+        ["fetch", "--depth", "1", "--no-tags", "--", "origin", refspec],
+      ]) {
+        const stepRes = ctx.git.run(step, checkDir);
+        if (!stepRes.ok) {
+          return { status: "error", error: gitErrorDetail(ctx, stepRes, `git ${step[0]} failed`) };
         }
       }
-      if (latestOID) {
-        if (skill.revision && latestOID === skill.revision) {
-          return { status: "up_to_date", latestRevision: latestOID };
+      checkRef = "FETCH_HEAD";
+    } else {
+      const cloneArgs = ["clone", "--depth", "1", "--no-checkout"];
+      if (ref) cloneArgs.push(`--branch=${ref}`);
+      const cloneRes = ctx.git.run([...cloneArgs, "--filter=blob:none", "--", repoUrl, checkDir], ctx.stagingDir);
+      if (!cloneRes.ok) {
+        // 兼容不支持部分克隆的服务端，换目录重试以避开首次克隆的残留文件。
+        checkDir = ctx.path.join(ctx.stagingDir, "tree-check-fallback");
+        const retry = ctx.git.run([...cloneArgs, "--", repoUrl, checkDir], ctx.stagingDir);
+        if (!retry.ok) {
+          return { status: "error", error: gitErrorDetail(ctx, retry, "git clone failed") };
         }
-        return { status: "update_available", latestRevision: latestOID };
       }
+      checkRef = "HEAD";
+    }
+
+    const skillMdRel = subpath ? `${subpath}/SKILL.md` : "SKILL.md";
+    const lsTreeRes = ctx.git.run(["-c", "core.quotePath=false", "ls-tree", checkRef, "--", skillMdRel], checkDir);
+    if (!lsTreeRes.ok) {
+      return { status: "error", error: gitErrorDetail(ctx, lsTreeRes, "git ls-tree failed") };
+    }
+    const hasSkillMd = lsTreeRes.stdout.split(/\r?\n/).some((line) => {
+      const tab = line.indexOf("\t");
+      if (tab < 0) return false;
+      const metaFields = line.slice(0, tab).trim().split(/\s+/);
+      if (metaFields.length < 3) return false;
+      const mode = metaFields[0];
+      const objType = metaFields[1];
+      if ((mode !== "100644" && mode !== "100755") || objType !== "blob") return false;
+      return line.slice(tab + 1).replace(/\r$/, "") === skillMdRel;
+    });
+    if (!hasSkillMd) {
+      return {
+        status: "error",
+        error: `SKILL.md not found at original location "${skillMdRel}" in ${repoUrl}`,
+      };
+    }
+
+    if (subpath) {
+      const treeRes = ctx.git.run(["rev-parse", `${checkRef}:${subpath}`], checkDir);
+      const latestOID = treeRes.ok && treeRes.stdout.trim() ? treeRes.stdout.trim() : remoteCommit;
+      if (skill.revision && latestOID === skill.revision) {
+        return { status: "up_to_date", latestRevision: latestOID };
+      }
+      return { status: "update_available", latestRevision: latestOID };
     }
 
     return { status: "update_available", latestRevision: remoteCommit };

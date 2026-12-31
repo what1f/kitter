@@ -116,8 +116,18 @@ func normalizeAddInput(sourceID, raw string) string {
 	if trimmed == "" || strings.Contains(trimmed, "://") {
 		return trimmed
 	}
-	if sourceID == "git" || sourceID == "claude-plugin" || sourceID == "existing" {
+	if sourceID == "claude-plugin" || sourceID == "existing" {
 		return trimmed
+	}
+	if sourceID == "git" {
+		return normalizeGitAddInput(trimmed)
+	}
+	if sourceID == "" {
+		if _, _, hasFrag := strings.Cut(trimmed, "#"); hasFrag {
+			if normalized := normalizeGitAddInput(trimmed); normalized != trimmed {
+				return normalized
+			}
+		}
 	}
 	expanded, err := expandTilde(trimmed)
 	if err != nil {
@@ -135,6 +145,53 @@ func normalizeAddInput(sourceID, raw string) string {
 		}
 	}
 	return trimmed
+}
+
+// normalizeGitAddInput resolves local repository paths (relative paths, `~/` home paths,
+// and `#ref` fragments) to absolute paths while leaving remote URLs and owner/repo
+// shorthands untouched.
+func normalizeGitAddInput(raw string) string {
+	base, fragment, hasFrag := strings.Cut(raw, "#")
+	if base == "" || strings.Contains(base, "://") || strings.HasPrefix(base, "git@") {
+		return raw
+	}
+	if strings.HasPrefix(base, "github:") || strings.HasPrefix(strings.ToLower(base), "skills.sh/") {
+		return raw
+	}
+	explicit := hasLocalPathPrefix(base)
+	if !explicit {
+		if _, err := os.Stat(base); err != nil {
+			return raw
+		}
+	}
+	expanded := base
+	if explicit {
+		if v, err := expandTilde(base); err == nil {
+			expanded = v
+		}
+	}
+	abs, err := filepath.Abs(expanded)
+	if err != nil {
+		return raw
+	}
+	abs = filepath.Clean(abs)
+	if hasFrag {
+		return abs + "#" + fragment
+	}
+	return abs
+}
+
+func hasLocalPathPrefix(path string) bool {
+	switch {
+	case path == "~", path == ".", path == "..":
+		return true
+	case strings.HasPrefix(path, "./"), strings.HasPrefix(path, "../"),
+		strings.HasPrefix(path, `.\`), strings.HasPrefix(path, `..\`),
+		strings.HasPrefix(path, "~/"), strings.HasPrefix(path, `~\`):
+		return true
+	default:
+		return false
+	}
 }
 
 func printAddHelp(w interface{ Write([]byte) (int, error) }) {

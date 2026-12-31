@@ -97,7 +97,7 @@ func UpdateSkillByStorage(ctx context.Context, lib *library.Library, storageName
 		if err != nil {
 			return err
 		}
-		located, err := locateSkillInCheckout(checkout, rem, rec.Name, lib.AgentRegistry())
+		located, err := locateSkillInCheckout(lib, checkout, rem, rec, lib.AgentRegistry())
 		if err != nil {
 			return err
 		}
@@ -251,27 +251,50 @@ func resolveRemoteForRecord(lib *library.Library, rec domain.SkillRecord) (domai
 	}
 }
 
-func locateSkillInCheckout(checkout string, rem domain.RemoteSkill, skillName string, reg *agent.Registry) (string, error) {
-	if rem.Subdir != "" {
-		cand := filepath.Join(checkout, filepath.FromSlash(rem.Subdir))
+func locateSkillInCheckout(
+	lib *library.Library,
+	checkout string,
+	rem domain.RemoteSkill,
+	rec domain.SkillRecord,
+	reg *agent.Registry,
+) (string, error) {
+	skillName := rec.Name
+	subdir := strings.Trim(strings.TrimSpace(rem.Subdir), "/")
+	if subdir != "" {
+		if !isSafeRelativePath(subdir) {
+			return "", fmt.Errorf("%s: %w", i18n.T("errors.source_address_invalid"), domain.ErrInvalidArgument)
+		}
+		cand := filepath.Join(checkout, filepath.FromSlash(subdir))
 		if fi, err := os.Stat(filepath.Join(cand, "SKILL.md")); err == nil && fi.Mode().IsRegular() {
 			return cand, nil
 		}
+		return "", fmt.Errorf("%s: %w", i18n.T("errors.skill_not_found", "name", skillName), domain.ErrNotFound)
 	}
+
+	if fi, err := os.Stat(filepath.Join(checkout, "SKILL.md")); err == nil && fi.Mode().IsRegular() {
+		return checkout, nil
+	}
+
+	hasExactSource := rec.Origin.Subdir != nil
+	if !hasExactSource && lib != nil {
+		if _, ok := lib.RemoteSkillSource(rec); ok {
+			hasExactSource = true
+		}
+	}
+	if hasExactSource || rec.Origin.Type != domain.OriginNpx {
+		return "", fmt.Errorf("%s: %w", i18n.T("errors.skill_not_found", "name", skillName), domain.ErrNotFound)
+	}
+
+	// Only very old Npx records without persisted remote metadata may look for a
+	// subdirectory skill, and only by exact/case-insensitive name match.
 	discovered, err := DiscoverGitSkills(checkout, domain.RemoteSkill{Repo: rem.Repo, Ref: rem.Ref}, skillName, reg)
 	if err != nil {
 		return "", err
 	}
-	if len(discovered) == 1 {
-		return discovered[0].Skill.Path, nil
-	}
-	if len(discovered) > 1 {
-		for _, d := range discovered {
-			if d.Skill.Name == skillName {
-				return d.Skill.Path, nil
-			}
+	for _, d := range discovered {
+		if strings.EqualFold(d.Skill.Name, skillName) {
+			return d.Skill.Path, nil
 		}
-		return discovered[0].Skill.Path, nil
 	}
 	return "", fmt.Errorf("%s: %w", i18n.T("errors.skill_not_found", "name", skillName), domain.ErrNotFound)
 }

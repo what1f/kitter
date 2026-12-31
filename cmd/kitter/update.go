@@ -33,14 +33,22 @@ func (a *appCtx) cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	available, err := svc.CheckSkillUpdates(a.ctx, nil)
-	if err != nil {
-		return err
-	}
+	available, checkErr := svc.CheckSkillUpdates(a.ctx, nil)
 	if jsonOut {
-		return a.writeJSON(map[string]any{
-			"updates": available,
-		})
+		out := map[string]any{"updates": available}
+		if checkErr != nil {
+			out["failures"] = []string{checkErr.Error()}
+		}
+		if err := a.writeJSON(out); err != nil {
+			return err
+		}
+		return checkErr
+	}
+	if checkErr != nil {
+		if available > 0 {
+			fmt.Fprintln(a.stdout, i18n.TN("cli.update_count", available))
+		}
+		return checkErr
 	}
 	fmt.Fprintln(a.stdout, i18n.TN("cli.update_count", available))
 	return nil
