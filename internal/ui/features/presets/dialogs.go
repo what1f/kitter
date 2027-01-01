@@ -256,8 +256,7 @@ func renderInstallPresetDialog(store *app.Store, st *presetsState) {
 			kit.Field(i18n.T("install.install_location"), func() {
 				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280)).Children(func() {
 					ui.DynamicOn(targetProj.Get, func(proj string) {
-						isGlobal := proj == "" || proj == app.GlobalProjectPath
-						targetOpts := store.InstallTargetOptions(isGlobal)
+						targetOpts := store.InstallTargetOptions(proj)
 						var uniPath string
 						var universalAgents []kit.InstallTargetItem
 						var specificOpts []kit.InstallTargetItem
@@ -274,7 +273,9 @@ func renderInstallPresetDialog(store *app.Store, st *presetsState) {
 								if cp.SupportsUniversal {
 									universalAgents = append(universalAgents, item)
 								}
-								specificOpts = append(specificOpts, item)
+								if cp.CanInstall {
+									specificOpts = append(specificOpts, item)
+								}
 							}
 						}
 
