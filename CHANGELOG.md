@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.2.1 — 2027-01-02
+
+- Added built-in **Jimu** Agent plugin (`jimu`) with official light/dark brand icons, `JIMU_HOME` / `.jimu/skills` / `.agents/skills` / `AGENTS.md` support, trusted project settings (`skills.dirs` and `skills.walk_boundary`), manual-only trigger rules, and exact `<available_skills>` catalog rendering.
+- Fixed Universal install target compatibility badges to evaluate each Agent's effective `skills.roots` per scope instead of static declarations, with cached install target lookups.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.2.0...v2.2.1)
+
 ## v2.2.0 — 2027-01-01
 
 - Added a unified network proxy for Skill and plugin downloads and Kitter updates, with system, manual, and direct connection modes.

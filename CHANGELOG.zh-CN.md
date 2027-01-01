@@ -1,5 +1,12 @@
 # 更新日志
 
+## v2.2.1 — 2027-01-02
+
+- 新增内置 **Jimu** Agent 插件（`jimu`），内置亮/暗色官方品牌图标，完整支持 `JIMU_HOME`、`.jimu/skills`、`.agents/skills`、全局 `AGENTS.md`、受信任项目设置（`skills.dirs` 与 `skills.walk_boundary`）、手动触发规则以及精确的 `<available_skills>` 目录渲染与 token 估算。
+- 修复通用安装目标（Universal）兼容性标识，改为按各 Agent 实际的 `skills.roots` 动态解析并缓存目标选项。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.2.0...v2.2.1)
+
 ## v2.2.0 — 2027-01-01
 
 - 新增统一网络代理设置，支持跟随系统、手动代理和直连，适用于 Skill、插件下载及 Kitter 更新。
