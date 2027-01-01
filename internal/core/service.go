@@ -131,7 +131,7 @@ func Open(dataDir string, opts ...Option) (*Service, error) {
 
 	ver := cfgOpts.currentVersion
 	if ver == "" {
-		ver = "2.1.2"
+		ver = "2.2.0"
 	}
 
 	s := &Service{
