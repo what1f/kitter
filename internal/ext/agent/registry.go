@@ -24,6 +24,7 @@ var BuiltinOrder = []string{
 	"cursor",
 	"opencode",
 	"pi",
+	"jimu",
 	"omp",
 	"dimagent",
 	"grok",

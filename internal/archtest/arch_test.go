@@ -183,7 +183,7 @@ func TestNoHardcodedAgentIDs(t *testing.T) {
 	bannedLiterals := map[string]bool{
 		"claude-code": true, "codex": true, "cursor": true, "opencode": true,
 		"antigravity": true, "openclaw": true, "dimagent": true, "hermes": true,
-		"copilot": true, "droid": true, "grok": true, "trae": true,
+		"copilot": true, "droid": true, "grok": true, "trae": true, "jimu": true,
 	}
 	dirs := []string{
 		filepath.Join(root, "internal", "core"),

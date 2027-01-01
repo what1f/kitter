@@ -24,8 +24,8 @@ func TestAgentPluginsBuiltinLoadAndExtensions(t *testing.T) {
 	if diags := reg.Diagnostics(); len(diags) != 0 {
 		t.Fatalf("expected 0 diagnostics for built-in plugins, got %+v", diags)
 	}
-	if got := len(reg.Agents()); got != 15 {
-		t.Fatalf("expected 15 built-in agents, got %d", got)
+	if got := len(reg.Agents()); got != 16 {
+		t.Fatalf("expected 16 built-in agents, got %d", got)
 	}
 
 	// Verify orthogonal ScanOptions normalization from prelude.js sugar.
@@ -135,8 +135,13 @@ func TestAgentPluginsBuiltinLoadAndExtensions(t *testing.T) {
 		opencode.Spec.Trigger.RemoveNestedKey != "opencode.autoinvoke" || !opencode.Spec.Trigger.InvertBool {
 		t.Fatalf("unexpected opencode trigger rule: %+v", opencode.Spec.Trigger)
 	}
-	if rules := reg.AllTriggerRules(); len(rules) != 2 {
-		t.Fatalf("expected 2 aggregated trigger rules, got %d", len(rules))
+	jimu, _ := reg.Agent("jimu")
+	if jimu.Spec.Trigger == nil || jimu.Spec.Trigger.CompanionFile != "agents/openai.yaml" ||
+		jimu.Spec.Trigger.CompanionYAMLPath != "policy.allow_implicit_invocation" || !jimu.Spec.Trigger.InvertBool {
+		t.Fatalf("unexpected jimu trigger rule: %+v", jimu.Spec.Trigger)
+	}
+	if rules := reg.AllTriggerRules(); len(rules) != 3 {
+		t.Fatalf("expected 3 aggregated trigger rules, got %d", len(rules))
 	}
 }
 
@@ -265,9 +270,15 @@ func TestAgentPluginsHooksExecution(t *testing.T) {
 		t.Fatalf("cursor XML catalog = (%+v, %+v)", xCat, diag)
 	}
 
-	// Module cache must hold exactly the 15 compiled built-in modules (no recompilation leak).
-	if got := exec.Engine().CacheSize(); got != 15 {
-		t.Fatalf("expected 15 cached compiled modules, got %d", got)
+	jimu, _ := reg.Agent("jimu")
+	jCat, diag := exec.SkillsCatalogRender(ctx, jimu, sampleEntries, host)
+	if diag != nil || jCat.Included != 1 || !strings.Contains(jCat.Text, "<available_skills>") || !strings.Contains(jCat.Text, "<location>") {
+		t.Fatalf("jimu SkillsCatalogRender = (%+v, %+v)", jCat, diag)
+	}
+
+	// Module cache must hold exactly the 16 compiled built-in modules (no recompilation leak).
+	if got := exec.Engine().CacheSize(); got != 16 {
+		t.Fatalf("expected 16 cached compiled modules, got %d", got)
 	}
 }
 

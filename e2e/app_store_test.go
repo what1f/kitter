@@ -56,10 +56,10 @@ func TestAppStoreFullLifecycle(t *testing.T) {
 	}
 	defer store.Close()
 
-	// 1. Verify initial bootstrap: 15 built-in agents, 3 built-in themes, built-in $kitter skill.
+	// 1. Verify initial bootstrap: 16 built-in agents, 3 built-in themes, built-in $kitter skill.
 	agents := store.Settings.Agents.Peek()
-	if len(agents) != 15 {
-		t.Fatalf("expected 15 built-in agents, got %d", len(agents))
+	if len(agents) != 16 {
+		t.Fatalf("expected 16 built-in agents, got %d", len(agents))
 	}
 	if diags := store.Settings.AgentDiagnostics.Peek(); len(diags) != 0 {
 		t.Fatalf("expected 0 agent diagnostics, got %+v", diags)
@@ -860,5 +860,77 @@ func TestDuplicateSkillNameInstallStatusIsolation(t *testing.T) {
 	}
 	if _, err := os.Lstat(unregLink); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected retargeted symlink %s to be removed in [D, E] delete order, err=%v", unregLink, err)
+	}
+}
+
+func TestAppStoreInstallTargetUniversalResolution(t *testing.T) {
+	tmpRoot := t.TempDir()
+	dataDir := filepath.Join(tmpRoot, "data")
+	homeDir := filepath.Join(tmpRoot, "home")
+	projectDir := filepath.Join(tmpRoot, "project")
+	for _, dir := range []string{homeDir, projectDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	store, err := app.Open(dataDir, app.WithHomeDir(homeDir))
+	if err != nil {
+		t.Fatalf("app.Open failed: %v", err)
+	}
+	defer store.Close()
+
+	byTarget := func(opts []app.InstallTargetOption) map[domain.InstallTarget]app.InstallTargetOption {
+		m := make(map[domain.InstallTarget]app.InstallTargetOption, len(opts))
+		for _, opt := range opts {
+			m[opt.Target] = opt
+		}
+		return m
+	}
+
+	globalOpts := byTarget(store.InstallTargetOptions(app.GlobalProjectPath))
+	for _, id := range []domain.InstallTarget{"codex", "pi", "jimu", "opencode", "omp", "amp", "openclaw", "dimagent", "grok", "cursor", "droid", "copilot"} {
+		opt, ok := globalOpts[id]
+		if !ok {
+			t.Fatalf("global targets missing %q", id)
+		}
+		if !opt.SupportsUniversal {
+			t.Fatalf("expected %q to support global universal (~/.agents/skills)", id)
+		}
+	}
+	for _, id := range []domain.InstallTarget{"claude-code", "antigravity", "trae", "hermes"} {
+		opt, ok := globalOpts[id]
+		if !ok {
+			t.Fatalf("global targets missing %q", id)
+		}
+		if opt.SupportsUniversal {
+			t.Fatalf("expected %q not to support global universal (~/.agents/skills)", id)
+		}
+	}
+	for _, id := range []domain.InstallTarget{"openclaw", "omp", "grok"} {
+		opt := globalOpts[id]
+		if !opt.CanInstall || opt.RelativePath == "" {
+			t.Fatalf("expected hook-based global install target %q to resolve display path, got %+v", id, opt)
+		}
+	}
+
+	projectOpts := byTarget(store.InstallTargetOptions(projectDir))
+	for _, id := range []domain.InstallTarget{"codex", "pi", "jimu", "opencode", "omp", "amp", "openclaw", "dimagent", "grok", "cursor", "droid", "copilot", "antigravity", "trae"} {
+		opt, ok := projectOpts[id]
+		if !ok {
+			t.Fatalf("project targets missing %q", id)
+		}
+		if !opt.SupportsUniversal {
+			t.Fatalf("expected %q to support project universal (.agents/skills)", id)
+		}
+	}
+	for _, id := range []domain.InstallTarget{"claude-code"} {
+		opt, ok := projectOpts[id]
+		if !ok {
+			t.Fatalf("project targets missing %q", id)
+		}
+		if opt.SupportsUniversal {
+			t.Fatalf("expected %q not to support project universal (.agents/skills)", id)
+		}
 	}
 }
