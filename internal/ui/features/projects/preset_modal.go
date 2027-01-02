@@ -49,7 +49,7 @@ func renderProjectPresetInstallModal(
 		kit.DialogSized(openSig, 560, title, func() {
 			kit.Field(i18n.T("install.install_location"), func() {
 				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280)).Children(func() {
-					targetOpts := store.InstallTargetOptions(isGlobal)
+					targetOpts := store.InstallTargetOptions(proj)
 					var uniPath string
 					var universalAgents []kit.InstallTargetItem
 					var specificOpts []kit.InstallTargetItem
@@ -66,7 +66,9 @@ func renderProjectPresetInstallModal(
 							if cp.SupportsUniversal {
 								universalAgents = append(universalAgents, item)
 							}
-							specificOpts = append(specificOpts, item)
+							if cp.CanInstall {
+								specificOpts = append(specificOpts, item)
+							}
 						}
 					}
 

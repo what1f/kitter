@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.2.1 — 2027-01-02
+
+- Added built-in **Jimu** Agent plugin (`jimu`) with official light/dark brand icons, `JIMU_HOME` / `.jimu/skills` / `.agents/skills` / `AGENTS.md` support, trusted project settings (`skills.dirs` and `skills.walk_boundary`), manual-only trigger rules, and exact `<available_skills>` catalog rendering.
+- Fixed Universal install target compatibility badges to evaluate each Agent's effective `skills.roots` per scope instead of static declarations, with cached install target lookups.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.2.0...v2.2.1)
+
+## v2.2.0 — 2027-01-01
+
+- Added a unified network proxy for Skill and plugin downloads and Kitter updates, with system, manual, and direct connection modes.
+- Added support for self-hosted GitLab and other Git repositories, including branch, tag, and subdirectory URLs.
+- Fixed importing local Git repositories via relative paths or `~/` in the CLI.
+- Fixed incorrect update notifications when a Skill was removed upstream or a repository check failed. Batch checks now report failures without losing successful results.
+- Fixed incorrect installation status, uninstall behavior, and project counts for Skills with the same name from different sources.
+- Fixed duplicate same-name Skills appearing when scanning a single Git repository.
+
+Known issue: Skills imported from a tag in v2.1.2 or earlier may be mistaken for a same-named upstream branch. Avoid updating such Skills until this is resolved.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.1.2...v2.2.0)
+
 ## v2.1.2 — 2026-12-23
 
 - Improved desktop app stability when closing during skill and project management operations.

@@ -71,7 +71,7 @@ export default defineAgent({
 
 Skill discovery and Agent availability are derived from `skills` paths and hooks. Universal installation badges resolve `<project>/.agents/skills` and `~/.agents/skills` independently against those same roots; `install` does not determine compatibility. Each preferred install directory must be readable by its Agent. The obsolete API v1 `reads` field is accepted but ignored.
 
-Built-in icon names: `amp`, `antigravity`, `claude`, `codex`, `copilot`, `cursor`, `dimagent`, `droid`, `gemini`, `grok`, `hermes`, `omp`, `openclaw`, `opencode`, `pi`, `trae`. Icon names are separate from Agent ids.
+Built-in icon names: `amp`, `antigravity`, `claude`, `codex`, `copilot`, `cursor`, `dimagent`, `droid`, `gemini`, `grok`, `hermes`, `jimu`, `omp`, `openclaw`, `opencode`, `pi`, `trae`. Icon names are separate from Agent ids.
 
 ### Paths
 

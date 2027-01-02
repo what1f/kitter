@@ -18,6 +18,7 @@ var builtinIcons = map[string]string{
 	"gemini":      "icons/provider-gemini.svg",
 	"grok":        "icons/provider-grok.svg",
 	"hermes":      "icons/provider-hermes.svg",
+	"jimu":        "icons/provider-jimu.svg",
 	"omp":         "icons/provider-omp.svg",
 	"openclaw":    "icons/provider-openclaw.svg",
 	"opencode":    "icons/provider-opencode.svg",

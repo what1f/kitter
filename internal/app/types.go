@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"github.com/what1f/kitter/internal/core/adoption"
@@ -13,6 +14,7 @@ import (
 	"github.com/what1f/kitter/internal/core/updater"
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/agent"
+	"github.com/what1f/kitter/internal/platform"
 )
 
 // Re-exported core types and constants so internal/ui/features/* can interact with
@@ -63,6 +65,7 @@ type InstallTargetOption struct {
 	Icon              domain.AgentIcon
 	Universal         bool
 	SupportsUniversal bool
+	CanInstall        bool
 	GlobalOnly        bool
 	RelativePath      string
 }
@@ -73,77 +76,148 @@ func ClassifyRemoval(inst domain.ProjectSkillInstallation) RemovalInfo {
 	return project.ClassifyRemoval(inst)
 }
 
-// InstallTargetOptions returns available installation targets (Universal + enabled agents).
-// When global is false, global-only agents are omitted.
-func (s *Store) InstallTargetOptions(global bool) []InstallTargetOption {
+// InstallTargetOptions returns available installation targets (Universal + enabled agents)
+// for projectDir (empty string, GlobalProjectPath, or homeDir selects user global scope).
+// Universal compatibility is resolved by evaluating each agent's skills.roots against the
+// destination's .agents/skills root, matching actual discovery behavior.
+func (s *Store) InstallTargetOptions(projectDir string) []InstallTargetOption {
 	s.mu.RLock()
 	reg := s.agents
+	eff := s.effective
+	homeDir := s.homeDir
 	s.mu.RUnlock()
 
+	isGlobal := projectDir == "" ||
+		projectDir == GlobalProjectPath ||
+		(homeDir != "" && platform.SamePath(projectDir, homeDir))
+
+	evalDir := projectDir
+	cacheKey := GlobalProjectPath
+	if isGlobal {
+		evalDir = homeDir
+	} else {
+		cacheKey = platform.NormalizePath(projectDir)
+	}
+
+	s.targetOptsMu.Lock()
+	if cached, ok := s.targetOptsCache[cacheKey]; ok {
+		out := make([]InstallTargetOption, len(cached))
+		copy(out, cached)
+		s.targetOptsMu.Unlock()
+		return out
+	}
+	s.targetOptsMu.Unlock()
+
 	uniPath := ".agents/skills"
-	if global {
+	if isGlobal {
 		uniPath = "~/.agents/skills"
 	}
 	opts := []InstallTargetOption{{
 		Target:       domain.UniversalTarget,
 		Name:         "Universal",
 		Universal:    true,
+		CanInstall:   true,
 		RelativePath: uniPath,
 	}}
 	if reg == nil {
 		return opts
 	}
+
+	ctx := context.Background()
+	var readers map[domain.AgentID]bool
+	if eff != nil && evalDir != "" {
+		if uniRoot, ok, err := project.ResolveTargetRoot(ctx, reg, evalDir, homeDir, domain.UniversalTarget); err == nil && ok {
+			view := effective.ViewAll
+			if isGlobal {
+				view = effective.ViewGlobal
+			}
+			readers = eff.AgentsReadingRoot(ctx, effective.EvalOptions{
+				HomeDir:    homeDir,
+				ProjectDir: evalDir,
+				View:       view,
+			}, uniRoot)
+		}
+	}
+
 	for _, def := range reg.Agents() {
-		if !global && def.Spec.GlobalOnly {
+		if !isGlobal && def.Spec.GlobalOnly {
 			continue
 		}
-		var rel string
-		if def.Spec.Install != nil {
-			if global {
-				rel = def.Spec.Install.Global.Template
-			} else {
-				rel = def.Spec.Install.Project.Template
-			}
-		}
-		supportsUni := agentSupportsUniversal(def.Spec, global)
+		rel, canInstall := resolveInstallOptionPath(ctx, reg, def, evalDir, homeDir, isGlobal)
 		opts = append(opts, InstallTargetOption{
 			Target:            domain.InstallTarget(def.ID),
 			Name:              def.Spec.Name,
 			Icon:              def.Spec.Icon,
-			SupportsUniversal: supportsUni,
+			SupportsUniversal: readers[def.ID],
+			CanInstall:        canInstall,
 			GlobalOnly:        def.Spec.GlobalOnly,
 			RelativePath:      rel,
 		})
 	}
+
+	s.targetOptsMu.Lock()
+	if s.targetOptsCache == nil {
+		s.targetOptsCache = make(map[string][]InstallTargetOption)
+	}
+	stored := make([]InstallTargetOption, len(opts))
+	copy(stored, opts)
+	s.targetOptsCache[cacheKey] = stored
+	s.targetOptsMu.Unlock()
+
 	return opts
 }
 
-func agentSupportsUniversal(spec *agent.AgentSpec, global bool) bool {
-	if spec == nil {
-		return false
+func resolveInstallOptionPath(
+	ctx context.Context,
+	reg *agent.Registry,
+	def *agent.AgentDef,
+	evalDir, homeDir string,
+	isGlobal bool,
+) (string, bool) {
+	if def == nil || def.Spec == nil || def.Spec.Install == nil {
+		return "", false
 	}
-	if spec.Install != nil {
-		tpl := spec.Install.Project.Template
-		if global {
-			tpl = spec.Install.Global.Template
+	pv := def.Spec.Install.Project
+	if isGlobal {
+		pv = def.Spec.Install.Global
+	}
+	if !pv.IsHook() {
+		if pv.Template == "" {
+			return "", false
 		}
-		if strings.Contains(tpl, ".agents/skills") {
-			return true
+		return pv.Template, true
+	}
+	if evalDir == "" {
+		return "", false
+	}
+	dir, ok, err := project.ResolveTargetRoot(ctx, reg, evalDir, homeDir, domain.InstallTarget(def.ID))
+	if err != nil || !ok || dir == "" {
+		return "", false
+	}
+	return formatInstallDisplayPath(dir, evalDir, homeDir, isGlobal), true
+}
+
+func formatInstallDisplayPath(dir, evalDir, homeDir string, isGlobal bool) string {
+	cleanDir := filepath.Clean(dir)
+	if isGlobal {
+		if homeDir != "" {
+			if platform.SamePath(cleanDir, homeDir) {
+				return "~"
+			}
+			if rel, err := filepath.Rel(homeDir, cleanDir); err == nil &&
+				rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+				return "~/" + filepath.ToSlash(rel)
+			}
+		}
+		return filepath.ToSlash(cleanDir)
+	}
+	if evalDir != "" {
+		if rel, err := filepath.Rel(evalDir, cleanDir); err == nil &&
+			rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
 		}
 	}
-	if spec.Skills == nil || spec.Skills.Roots.Decl == nil {
-		return false
-	}
-	roots := spec.Skills.Roots.Decl.Project
-	if global {
-		roots = spec.Skills.Roots.Decl.User
-	}
-	for _, r := range roots {
-		if strings.Contains(r, ".agents/skills") {
-			return true
-		}
-	}
-	return false
+	return filepath.ToSlash(cleanDir)
 }
 
 // SkillScanSession wraps a pending local or remote skill scan so UI dialogs can

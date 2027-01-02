@@ -253,6 +253,56 @@ func (e *Engine) EvaluateAgent(
 	return baseEst, cat.Text, nil
 }
 
+// AgentsReadingRoot returns the IDs of enabled agents whose resolved skill
+// discovery roots include root (matched by normalized/canonical path, excluding
+// exact-file entries).
+func (e *Engine) AgentsReadingRoot(
+	ctx context.Context,
+	opts EvalOptions,
+	root string,
+) map[domain.AgentID]bool {
+	readers := make(map[domain.AgentID]bool)
+	if e == nil || e.registry == nil || root == "" {
+		return readers
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	resolvedOpts, err := normalizeEvalOptions(opts)
+	if err != nil {
+		return readers
+	}
+
+	host := buildHostContext(resolvedOpts)
+	defs := e.selectAgents(resolvedOpts.AgentIDs, host.IsGlobal)
+	if len(defs) == 0 {
+		return readers
+	}
+
+	exec := e.registry.Executor()
+	targetNorm := platform.NormalizePath(root)
+	for _, def := range defs {
+		if def == nil || def.Spec == nil || def.Spec.Skills == nil {
+			continue
+		}
+		roots, diag := exec.SkillsRoots(ctx, def, host)
+		if diag != nil {
+			continue
+		}
+		for _, candidate := range roots {
+			if candidate.ExactFile != "" {
+				continue
+			}
+			if platform.SamePath(candidate.Path, targetNorm) {
+				readers[def.ID] = true
+				break
+			}
+		}
+	}
+	return readers
+}
+
 func (e *Engine) selectAgents(agentIDs []string, isGlobal bool) []*agent.AgentDef {
 	var raw []*agent.AgentDef
 	if len(agentIDs) == 0 {

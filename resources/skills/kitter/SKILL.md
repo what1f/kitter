@@ -173,7 +173,7 @@ kitter install <skill> \
   --target codex
 ```
 
-Built-in Agent ids are `codex`, `claude-code`, `cursor`, `opencode`, `pi`, `omp`, `dimagent`, `grok`, `openclaw`, `hermes`, `droid`, `amp`, `antigravity`, `copilot`, and `trae`. Only Agents with an install target accept `--target`; `universal` is the shared target. Repeat `--target` to install into several targets in one operation. Use `universal` for DimAgent; omp supports both `universal` and `omp`. The legacy alias `claude` still works; use `claude-code` in new commands. JSON `agent` and `target` fields use canonical ids such as `claude-code`.
+Built-in Agent ids are `codex`, `claude-code`, `cursor`, `opencode`, `pi`, `jimu`, `omp`, `dimagent`, `grok`, `openclaw`, `hermes`, `droid`, `amp`, `antigravity`, `copilot`, and `trae`. Only Agents with an install target accept `--target`; `universal` is the shared target. Repeat `--target` to install into several targets in one operation. Use `universal` for DimAgent; omp supports both `universal` and `omp`. The legacy alias `claude` still works; use `claude-code` in new commands. JSON `agent` and `target` fields use canonical ids such as `claude-code`.
 
 ## Agents
 

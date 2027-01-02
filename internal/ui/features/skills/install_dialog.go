@@ -114,8 +114,7 @@ func installSkillDialog(store *app.Store, state *pageState) {
 			kit.Field(i18n.T("install.install_location"), func() {
 				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280)).Children(func() {
 					ui.DynamicOn(selectedProject.Get, func(proj string) {
-						isGlobal := proj == app.GlobalProjectPath
-						targetOpts := store.InstallTargetOptions(isGlobal)
+						targetOpts := store.InstallTargetOptions(proj)
 						var uniPath string
 						var universalAgents []kit.InstallTargetItem
 						var specificOpts []kit.InstallTargetItem
@@ -132,7 +131,9 @@ func installSkillDialog(store *app.Store, state *pageState) {
 								if cp.SupportsUniversal {
 									universalAgents = append(universalAgents, item)
 								}
-								specificOpts = append(specificOpts, item)
+								if cp.CanInstall {
+									specificOpts = append(specificOpts, item)
+								}
 							}
 						}
 

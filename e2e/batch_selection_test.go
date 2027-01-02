@@ -245,8 +245,8 @@ func TestProjectsBatchUninstallPreservesIssue53AgentFilter(t *testing.T) {
 
 	// Pick two real non-universal agent targets from the registry.
 	var agents []app.InstallTargetOption
-	for _, opt := range store.InstallTargetOptions(false) {
-		if !opt.Target.IsUniversal() && opt.RelativePath != "" {
+	for _, opt := range store.InstallTargetOptions(projectDir) {
+		if !opt.Target.IsUniversal() && opt.CanInstall {
 			agents = append(agents, opt)
 		}
 		if len(agents) == 2 {

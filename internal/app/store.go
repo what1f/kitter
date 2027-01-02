@@ -59,8 +59,10 @@ type openOptions struct {
 	homeDir        string
 	defaultDataDir string
 	dispatcher     func(func())
-	dirOpener      func(string) error
-	localeSync     func(domain.Language)
+	dirOpener       func(string) error
+	localeSync      func(domain.Language)
+	targetOptsMu    sync.Mutex
+	targetOptsCache map[string][]InstallTargetOption
 }
 
 // WithUpdaterClient overrides the GitHub Releases updater client.
@@ -139,8 +141,10 @@ type Store struct {
 	updater        *updater.Client
 	appUpdater     AppUpdater
 	currentVersion string
-	dirOpener      func(string) error
-	localeSync     func(domain.Language)
+	dirOpener       func(string) error
+	localeSync      func(domain.Language)
+	targetOptsMu    sync.Mutex
+	targetOptsCache map[string][]InstallTargetOption
 
 	// UI thread dispatch and background task lifecycle.
 	postMu     sync.Mutex
@@ -270,6 +274,10 @@ func (s *Store) syncFromCore() {
 	s.effective = s.svc.EffectiveEngine()
 	s.adoption = s.svc.AdoptionScanner()
 	s.mu.Unlock()
+
+	s.targetOptsMu.Lock()
+	s.targetOptsCache = nil
+	s.targetOptsMu.Unlock()
 }
 
 // loadServices reloads the unified core Service for dataDir.

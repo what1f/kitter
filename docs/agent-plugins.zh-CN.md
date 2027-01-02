@@ -71,7 +71,7 @@ export default defineAgent({
 | `instructions` | `{ global? }` | 无 | 可选的全局指令文件路径，用于全局安装包含 `AGENTS.md` 的预设。`global` 为路径模板或 `(ctx) => string \| null`。若 Agent 没有独立的全局指令文件则省略。 |
 | `skills` | object | 无 | 启用生效 Skill 发现与目录上下文估算。必须提供 `roots`，见下文。 |
 
-内置图标名：`amp`、`antigravity`、`claude`、`codex`、`copilot`、`cursor`、`dimagent`、`droid`、`gemini`、`grok`、`hermes`、`omp`、`openclaw`、`opencode`、`pi`、`trae`。图标名与 Agent id 是两套独立名称。
+内置图标名：`amp`、`antigravity`、`claude`、`codex`、`copilot`、`cursor`、`dimagent`、`droid`、`gemini`、`grok`、`hermes`、`jimu`、`omp`、`openclaw`、`opencode`、`pi`、`trae`。图标名与 Agent id 是两套独立名称。
 
 ### 路径
 

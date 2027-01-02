@@ -101,7 +101,7 @@ func TestCoreEngineEffectivePipeline(t *testing.T) {
 	eng := effective.New(reg)
 	envLookup := func(string) (string, bool) { return "", false }
 
-	// Evaluate all 15 built-in plugins in parallel (also exercises -race).
+	// Evaluate all 16 built-in plugins in parallel (also exercises -race).
 	res, err := eng.Evaluate(ctx, effective.EvalOptions{
 		HomeDir:    home,
 		ProjectDir: project,
@@ -114,10 +114,10 @@ func TestCoreEngineEffectivePipeline(t *testing.T) {
 		t.Fatalf("Evaluate(ViewAll): %v", err)
 	}
 	if len(res.Diagnostics) != 0 {
-		t.Fatalf("expected 0 diagnostics across 15 builtin plugins, got %+v", res.Diagnostics)
+		t.Fatalf("expected 0 diagnostics across 16 builtin plugins, got %+v", res.Diagnostics)
 	}
-	if len(res.Estimates) != 15 {
-		t.Fatalf("expected 15 agent estimates, got %d", len(res.Estimates))
+	if len(res.Estimates) != 16 {
+		t.Fatalf("expected 16 agent estimates, got %d", len(res.Estimates))
 	}
 
 	byID := make(map[domain.AgentID]domain.AgentContextEstimate, len(res.Estimates))
@@ -860,4 +860,142 @@ func buildTestZip(t *testing.T, name string, content []byte) []byte {
 		t.Fatalf("zip Close: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func TestJimuPluginEffectiveSkillsE2E(t *testing.T) {
+	ctx := context.Background()
+	reg, err := agent.Load(ctx, "")
+	if err != nil {
+		t.Fatalf("agent.Load: %v", err)
+	}
+	def, ok := reg.Agent("jimu")
+	if !ok {
+		t.Fatal("missing built-in jimu agent")
+	}
+
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	jimuHome := filepath.Join(tmp, "custom-jimu")
+	repo := filepath.Join(tmp, "repo")
+	project := filepath.Join(repo, "sub")
+	extraDir := filepath.Join(tmp, "extra-skills")
+	removedDir := filepath.Join(tmp, "removed-skills")
+	for _, d := range []string{home, jimuHome, filepath.Join(repo, ".git"), project, extraDir, removedDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Verify install & instructions target resolution with JIMU_HOME.
+	t.Setenv("JIMU_HOME", jimuHome)
+	envLookup := func(k string) (string, bool) {
+		if k == "JIMU_HOME" {
+			return jimuHome, true
+		}
+		return "", false
+	}
+	if got, ok, diag := reg.Executor().InstallProject(ctx, def, project, home); diag != nil || !ok || got != filepath.Join(project, ".jimu", "skills") {
+		t.Fatalf("InstallProject = (%q, %v, %+v)", got, ok, diag)
+	}
+	if got, ok, diag := reg.Executor().InstallGlobal(ctx, def, home); diag != nil || !ok || got != filepath.Join(jimuHome, "skills") {
+		t.Fatalf("InstallGlobal = (%q, %v, %+v)", got, ok, diag)
+	}
+	if got, ok, diag := reg.Executor().InstructionsGlobal(ctx, def, home); diag != nil || !ok || got != filepath.Join(jimuHome, "AGENTS.md") {
+		t.Fatalf("InstructionsGlobal = (%q, %v, %+v)", got, ok, diag)
+	}
+
+	// 1. Project .jimu/skills + repo .agents/skills + JIMU_HOME/skills (including root .md).
+	writeSkillFixture(t, filepath.Join(project, ".jimu", "skills", "local-jimu"), "local-jimu", "Local Jimu skill", "paths: \"src/**\"")
+	writeSkillFixture(t, filepath.Join(repo, ".agents", "skills", "shared-repo"), "shared-repo", "Shared repo skill", "")
+	writeSkillFixture(t, filepath.Join(jimuHome, "skills", "underscore-manual"), "underscore-manual", "Manual via snake_case", "disable_model_invocation: true")
+	openaiDir := filepath.Join(jimuHome, "skills", "yaml-manual")
+	writeSkillFixture(t, openaiDir, "yaml-manual", "Manual via openai.yaml", "")
+	if err := os.MkdirAll(filepath.Join(openaiDir, "agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(openaiDir, "agents", "openai.yaml"), []byte("policy:\n  allow_implicit_invocation: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jimuHome, "skills", "standalone.md"), []byte("# Standalone Heading\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Extra dirs configured via user + project settings (gated by trusted_projects.json).
+	writeSkillFixture(t, filepath.Join(extraDir, "from-project-settings"), "from-project-settings", "From trusted project settings", "")
+	writeSkillFixture(t, filepath.Join(removedDir, "from-user-removed"), "from-user-removed", "Removed by project settings", "")
+	userSettings, _ := json.Marshal(map[string]any{"skills": map[string]any{"dirs": []string{removedDir}}})
+	if err := os.WriteFile(filepath.Join(jimuHome, "settings.json"), userSettings, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".jimu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projSettings, _ := json.Marshal(map[string]any{"skills": map[string]any{"dirs": []string{"-" + removedDir, extraDir}}})
+	if err := os.WriteFile(filepath.Join(repo, ".jimu", "settings.json"), projSettings, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := effective.New(reg)
+	evalJimu := func() (domain.AgentContextEstimate, string) {
+		t.Helper()
+		res, err := eng.Evaluate(ctx, effective.EvalOptions{
+			HomeDir:    home,
+			ProjectDir: project,
+			View:       effective.ViewAll,
+			AgentIDs:   []string{"jimu"},
+			EnvLookup:  envLookup,
+		})
+		if err != nil {
+			t.Fatalf("Evaluate(jimu): %v", err)
+		}
+		if len(res.Diagnostics) != 0 {
+			t.Fatalf("unexpected diagnostics: %+v", res.Diagnostics)
+		}
+		return res.Estimates[0], res.RenderedCatalogs["jimu"]
+	}
+
+	// Untrusted project: project settings are ignored, user settings still apply.
+	untrustedEst, _ := evalJimu()
+	untrustedVis := map[string]domain.SkillVisibility{}
+	for _, sk := range untrustedEst.Skills {
+		untrustedVis[sk.Name] = sk.Visibility
+	}
+	if _, ok := untrustedVis["from-project-settings"]; ok {
+		t.Fatalf("untrusted project settings should be ignored: %+v", untrustedVis)
+	}
+	if untrustedVis["from-user-removed"] != domain.VisibilityAutomatic {
+		t.Fatalf("expected user settings dir to apply before trust: %+v", untrustedVis)
+	}
+
+	// Trust project root: project settings apply (adds extraDir and removes removedDir).
+	trustedJSON, _ := json.Marshal([]string{repo})
+	if err := os.WriteFile(filepath.Join(jimuHome, "trusted_projects.json"), trustedJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	est, catalogText := evalJimu()
+	vis := map[string]domain.SkillVisibility{}
+	for _, sk := range est.Skills {
+		vis[sk.Name] = sk.Visibility
+	}
+	if vis["local-jimu"] != domain.VisibilityAutomatic {
+		t.Fatalf("expected local-jimu automatic (jimu ignores paths), got %+v", vis)
+	}
+	if vis["shared-repo"] != domain.VisibilityAutomatic || vis["standalone"] != domain.VisibilityAutomatic {
+		t.Fatalf("expected shared-repo and standalone.md automatic, got %+v", vis)
+	}
+	if vis["underscore-manual"] != domain.VisibilityManualOnly || vis["yaml-manual"] != domain.VisibilityManualOnly {
+		t.Fatalf("expected underscore-manual and yaml-manual manualOnly, got %+v", vis)
+	}
+	if vis["from-project-settings"] != domain.VisibilityAutomatic {
+		t.Fatalf("expected trusted project extra dir skill, got %+v", vis)
+	}
+	if _, ok := vis["from-user-removed"]; ok {
+		t.Fatalf("expected -path in trusted project settings to remove user dir: %+v", vis)
+	}
+	if !strings.HasPrefix(catalogText, "When a task matches a skill below, read its SKILL.md file at <location> before proceeding.\n\n<available_skills>\n") {
+		t.Fatalf("unexpected jimu catalog header:\n%s", catalogText)
+	}
+	if !strings.Contains(catalogText, "<name>local-jimu</name>") || strings.Contains(catalogText, "underscore-manual") || strings.Contains(catalogText, "yaml-manual") {
+		t.Fatalf("unexpected jimu catalog entries:\n%s", catalogText)
+	}
 }
