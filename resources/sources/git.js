@@ -1,13 +1,13 @@
 import { defineSource } from "kitter-source";
 
 const AUTH_HINT = {
-  en: "Hint: for private or self-hosted repositories, verify your SSH key or Git credentials for this host (interactive prompts are disabled).",
-  "zh-CN": "提示：私有或自建仓库请检查当前主机的 SSH 密钥或 Git 凭据配置（已禁用交互式密码提示）。",
+  en: "Hint: for private or self-hosted repositories, verify your SSH key or Git credentials for this host.",
+  "zh-CN": "提示：私有或自建仓库请检查当前主机的 SSH 密钥或 Git 凭据配置。",
 };
 
 const BLOB_URL_INVALID = {
-  en: "Invalid blob URL: must point to a file inside the repository",
-  "zh-CN": "无效的 blob 链接：必须指向仓库内的具体文件",
+  en: "Invalid file URL: must point to a file inside the repository",
+  "zh-CN": "无效的文件链接：必须指向仓库内的具体文件",
 };
 
 function pickLocale(locale, table) {
@@ -659,19 +659,19 @@ export default defineSource({
   id: "git",
   name: "Git / skills.sh",
   description: {
-    en: "Fetch skills from GitHub, GitLab (including self-hosted), any Git URL, or skills.sh.",
-    "zh-CN": "从 GitHub、GitLab（含自建）、任意 Git 仓库或 skills.sh 获取技能。",
+    en: "Fetch skills from any Git repository or skills.sh.",
+    "zh-CN": "从 Git 仓库或 skills.sh 获取技能。",
   },
   icon: "git",
   input: {
     kind: "address",
     label: {
       en: "Repository or URL",
-      "zh-CN": "仓库或链接地址",
+      "zh-CN": "仓库地址",
     },
     placeholder: {
-      en: "owner/repo, GitHub/GitLab URL, or Git URL",
-      "zh-CN": "owner/repo、GitHub/GitLab 链接或 Git 仓库地址",
+      en: "owner/repo, Git repository URL, or skills.sh URL",
+      "zh-CN": "owner/repo、Git 仓库或 skills.sh 地址",
     },
   },
   supportsUpdate: true,

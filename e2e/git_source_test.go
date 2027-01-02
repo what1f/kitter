@@ -464,8 +464,8 @@ func TestGitSourceSelfHostedGitLabWebURLs(t *testing.T) {
 		if sessBad, err := svc.ScanSource(context.Background(), "", badBlob); err == nil {
 			_ = sessBad.Close()
 			t.Fatalf("expected invalid blob URL error for %q, got %d candidates", badBlob, len(sessBad.Result.Candidates))
-		} else if !strings.Contains(err.Error(), "Invalid blob URL") && !strings.Contains(err.Error(), "无效的 blob 链接") {
-			t.Fatalf("expected invalid blob URL message for %q, got: %v", badBlob, err)
+		} else if !strings.Contains(err.Error(), "Invalid file URL") && !strings.Contains(err.Error(), "无效的文件链接") {
+			t.Fatalf("expected invalid file URL message for %q, got: %v", badBlob, err)
 		}
 	}
 
@@ -820,15 +820,15 @@ func TestGitSourceRefetchPayloadValidationAndMatch(t *testing.T) {
 	if def.Spec.Name != "Git / skills.sh" {
 		t.Fatalf("name = %q, want Git / skills.sh", def.Spec.Name)
 	}
-	wantDesc := "Fetch skills from GitHub, GitLab (including self-hosted), any Git URL, or skills.sh."
+	wantDesc := "Fetch skills from any Git repository or skills.sh."
 	if def.Spec.Description != wantDesc {
 		t.Fatalf("description = %q, want %q", def.Spec.Description, wantDesc)
 	}
-	if def.Spec.Input.Placeholder != "owner/repo, GitHub/GitLab URL, or Git URL" {
+	if def.Spec.Input.Placeholder != "owner/repo, Git repository URL, or skills.sh URL" {
 		t.Fatalf("placeholder = %q", def.Spec.Input.Placeholder)
 	}
 	desc := def.Descriptor()
-	if got := domain.LocalizedText(desc.InputPlaceholder, desc.InputPlaceholderI18n, "zh-CN"); got == desc.InputPlaceholder || !strings.Contains(got, "GitHub/GitLab") {
+	if got := domain.LocalizedText(desc.InputPlaceholder, desc.InputPlaceholderI18n, "zh-CN"); got == desc.InputPlaceholder || !strings.Contains(got, "Git 仓库") {
 		t.Fatalf("zh-CN input placeholder = %q", got)
 	}
 	if got := domain.LocalizedText(desc.InputLabel, desc.InputLabelI18n, "zh-CN"); got == desc.InputLabel || got == "" {

@@ -312,12 +312,14 @@ func renderDirSourceInput(store *app.Store, pickedPath *ui.Signal[string], onPic
 }
 
 func renderScanSourceInput(desc domain.SourcePluginDescriptor, scanning, scannedOnce *ui.Signal[bool], candidates *ui.Signal[[]domain.SourceCandidate], onRescan func()) {
+	locale := i18n.LocaleFor(i18n.CurrentLanguage())
+	description := domain.LocalizedText(desc.Description, desc.DescriptionI18n, locale)
 	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
 		kit.MutedText(func() string {
 			if !scanning.Get() && scannedOnce.Get() && len(candidates.Get()) == 0 {
 				return i18n.T("add.adoption_empty")
 			}
-			return desc.Description
+			return description
 		}).Style(s.Grow(1), s.MinWidth(0))
 		kit.Button(i18n.T("add.scan"), onRescan, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM), kit.WithDisabledFunc(func() bool {
 			return scanning.Get()

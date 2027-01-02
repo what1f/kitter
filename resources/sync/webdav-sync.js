@@ -721,8 +721,8 @@ export default defineSync({
   id: "webdav-sync",
   name: "WebDAV",
   description: {
-    en: "Sync and version your skill library via a WebDAV server that supports conditional writes.",
-    "zh-CN": "通过支持条件写入的 WebDAV 服务跨设备同步与备份技能库。",
+    en: "Sync and back up your skill library via WebDAV.",
+    "zh-CN": "通过 WebDAV 服务跨设备同步与备份技能库。",
   },
   icon: "cloud",
   authMode: "config",

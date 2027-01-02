@@ -174,8 +174,8 @@ export default defineSync({
   id: "git-sync",
   name: "Git Sync",
   description: {
-    en: "Sync and version your skill library using a private GitHub repository or any Git remote.",
-    "zh-CN": "通过私有 GitHub 仓库或任意 Git 远端同步并管理技能库版本。",
+    en: "Sync and back up your skill library using a private GitHub repository or any Git remote.",
+    "zh-CN": "通过私有 GitHub 仓库或其他 Git 仓库同步与备份技能库。",
   },
   icon: "git",
   authMode: "hybrid",

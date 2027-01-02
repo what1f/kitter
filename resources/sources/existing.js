@@ -4,11 +4,17 @@ export default defineSource({
   apiVersion: 1,
   id: "existing",
   name: "Existing Installations",
-  description: "Discover unmanaged skills already installed in your agents.",
+  description: {
+    en: "Discover unmanaged skills already installed in your agents.",
+    "zh-CN": "扫描各 Agent 中已安装但未托管的技能。",
+  },
   icon: "scan",
   input: {
     kind: "scan",
-    label: "Scan Agents",
+    label: {
+      en: "Scan Agents",
+      "zh-CN": "扫描 Agent",
+    },
   },
   supportsUpdate: false,
 
