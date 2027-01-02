@@ -318,7 +318,7 @@ func resolveUninstallSelectors(
 	skillSelectors, paths []string,
 ) (resolvedUninstallSelectors, error) {
 	if len(skillSelectors) == 0 && len(paths) == 0 {
-		return resolvedUninstallSelectors{}, fmt.Errorf("specify at least one skill name or --path to uninstall: %w", domain.ErrInvalidArgument)
+		return resolvedUninstallSelectors{}, fmt.Errorf("%s: %w", i18n.T("errors.removal_selection_required"), domain.ErrInvalidArgument)
 	}
 	sel := resolvedUninstallSelectors{
 		exactStorages:  make(map[string]bool, len(skillSelectors)),

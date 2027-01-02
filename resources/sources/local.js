@@ -10,11 +10,17 @@ export default defineSource({
   apiVersion: 1,
   id: "local",
   name: "Local Folder",
-  description: "Import skills from a local directory on disk.",
+  description: {
+    en: "Import skills from a local directory on disk.",
+    "zh-CN": "从本地文件夹导入技能。",
+  },
   icon: "folder",
   input: {
     kind: "dir",
-    label: "Folder Path",
+    label: {
+      en: "Folder Path",
+      "zh-CN": "文件夹路径",
+    },
     placeholder: "/path/to/skills",
   },
   supportsUpdate: true,

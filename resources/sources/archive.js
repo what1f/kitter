@@ -4,11 +4,17 @@ export default defineSource({
   apiVersion: 1,
   id: "archive",
   name: "Archive",
-  description: "Import skills from a .zip or .skill archive file.",
+  description: {
+    en: "Import skills from a .zip or .skill archive file.",
+    "zh-CN": "从 .zip 或 .skill 压缩包导入技能。",
+  },
   icon: "archive",
   input: {
     kind: "file",
-    label: "Archive File",
+    label: {
+      en: "Archive File",
+      "zh-CN": "压缩包文件",
+    },
     placeholder: "/path/to/skill.zip or /path/to/bundle.skill",
     extensions: [".zip", ".skill"],
   },

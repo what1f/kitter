@@ -51,12 +51,21 @@ export default defineSource({
   apiVersion: 1,
   id: "claude-plugin",
   name: "Claude Plugin",
-  description: "Import skills from locally installed Claude Code plugins.",
+  description: {
+    en: "Import skills from locally installed Claude Code plugins.",
+    "zh-CN": "从本地已安装的 Claude Code 插件导入技能。",
+  },
   icon: "plugin",
   input: {
     kind: "address",
-    label: "Plugin ID",
-    placeholder: "plugin-name@marketplace (or leave blank to scan all)",
+    label: {
+      en: "Plugin ID",
+      "zh-CN": "插件名称",
+    },
+    placeholder: {
+      en: "plugin-name@marketplace (or leave blank to scan all)",
+      "zh-CN": "plugin-name@marketplace（留空则扫描全部）",
+    },
   },
   supportsUpdate: true,
 
