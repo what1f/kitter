@@ -328,8 +328,9 @@ func addSkillDialog(store *app.Store, state *pageState) {
 				}
 				seq := scanSeq
 				dismissKey := ts.Key
-				go func() {
-					err := <-store.Sources.DismissSourceNewSkills(dismissKey)
+				dismissCh := store.Sources.DismissSourceNewSkills(dismissKey)
+				store.Go(func() {
+					err := <-dismissCh
 					store.Post(func() {
 						if seq != scanSeq || !state.addOpen.Peek() || activeTrackedKey.Peek() != dismissKey {
 							return
@@ -341,7 +342,7 @@ func addSkillDialog(store *app.Store, state *pageState) {
 						closeSession()
 						state.addOpen.Set(false)
 					})
-				}()
+				})
 			}, kit.WithDisabledFunc(func() bool {
 				return importing.Get() || scanning.Get()
 			}))

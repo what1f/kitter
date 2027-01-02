@@ -162,22 +162,22 @@ func (s *Service) ResolveTrackedSource(selector string) (domain.TrackedSource, e
 		return directMatches[0], nil
 	}
 	if len(directMatches) > 1 {
-		return domain.TrackedSource{}, fmt.Errorf("multiple tracked sources match %q; specify the scoped label or source key: %w", q, domain.ErrInvalidArgument)
+		return domain.TrackedSource{}, fmt.Errorf("multiple sources match %q; specify the full label or source key: %w", q, domain.ErrInvalidArgument)
 	}
 	if len(groupMatches) == 1 {
 		return groupMatches[0], nil
 	}
 	if len(groupMatches) > 1 {
-		return domain.TrackedSource{}, fmt.Errorf("multiple tracked sources match %q; specify the repository label or URL: %w", q, domain.ErrInvalidArgument)
+		return domain.TrackedSource{}, fmt.Errorf("multiple sources match %q; specify the repository label or URL: %w", q, domain.ErrInvalidArgument)
 	}
-	return domain.TrackedSource{}, fmt.Errorf("tracked source %q not found: %w", q, domain.ErrNotFound)
+	return domain.TrackedSource{}, fmt.Errorf("source %q not found: %w", q, domain.ErrNotFound)
 }
 
 // RescanSource re-fetches an active tracked source using its persisted scope and returns a classified scan session.
 func (s *Service) RescanSource(ctx context.Context, sourceKey string) (*SourceScanSession, domain.TrackedSource, error) {
 	ts, ok := s.TrackedSourceByKey(sourceKey)
 	if !ok {
-		return nil, domain.TrackedSource{}, fmt.Errorf("tracked source %q not found: %w", sourceKey, domain.ErrNotFound)
+		return nil, domain.TrackedSource{}, fmt.Errorf("source %q not found: %w", sourceKey, domain.ErrNotFound)
 	}
 	sess, err := s.ScanSource(ctx, ts.SourceID, ts.RescanInput)
 	if err != nil {

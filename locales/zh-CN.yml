@@ -588,7 +588,7 @@ skills:
   trigger_timing: "触发时机"
   trigger_timing_updated: "触发时机已更新"
   uninstalled: "尚未安装"
-  rescan_source: "扫描来源新技能"
+  rescan_source: "重新扫描来源"
   update: "更新"
 sources:
   local_import: "本地导入"

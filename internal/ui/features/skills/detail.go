@@ -160,17 +160,11 @@ func renderSkillDetailHeader(
 							runSkillUpdate(store, state, storage)
 						}, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM))
 					}
-					if ts, ok := trackedSourceForSkill(store, d.Summary.Record, true); ok {
+					if ts, ok := trackedSourceForSkill(store, d.Summary.Record, true); ok && len(ts.PendingNewSkills) > 0 {
 						key := ts.Key
-						if len(ts.PendingNewSkills) > 0 {
-							kit.GhostButton(i18n.T("updates.review_new_skills"), func() {
-								state.openAddRescan(key)
-							}, kit.WithIcon(ds.IconPlus), kit.WithSize(kit.SizeSM))
-						} else {
-							kit.IconButton(ds.IconRotateCW, i18n.T("skills.rescan_source"), func() {
-								state.openAddRescan(key)
-							}, kit.WithSize(kit.SizeSM))
-						}
+						kit.GhostButton(i18n.T("updates.review_new_skills"), func() {
+							state.openAddRescan(key)
+						}, kit.WithIcon(ds.IconPlus), kit.WithSize(kit.SizeSM))
 					}
 					if !builtin {
 						kit.DangerIconButton(ds.IconTrash, i18n.T("skills.delete_skill"), func() {

@@ -330,12 +330,12 @@ func printRescanHelp(w io.Writer) {
   kitter rescan (<source|group>... | --all) [--dry-run] [--include-skipped] [--skill <name>...] [--group <group>] [--dismiss] [--json]
 
 Options:
-  --list, -l           List active rescannable sources and any pending new skills
-  --all                Rescan all active tracked sources
-  --dry-run            Scan and preview new/skipped/installed candidates without importing
-  --include-skipped    Also import previously skipped or removed candidates
-  --skill <name>       Import specific candidate skill(s) by name (including previously skipped)
+  --list, -l           List added sources and any pending new skills
+  --all                Rescan all added sources
+  --dry-run            Preview candidates without importing
+  --include-skipped    Also import previously skipped or removed skills
+  --skill <name>       Import specific skill(s) by name
   --group <group>      Override target group for imported skills
-  --dismiss            Acknowledge and clear pending new skill alerts
+  --dismiss            Dismiss pending new skill alerts
 `)
 }
