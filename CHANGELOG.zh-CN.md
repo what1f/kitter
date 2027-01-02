@@ -1,5 +1,11 @@
 # 更新日志
 
+## v2.2.2 — 2027-01-03
+
+- 修复项目页生效技能列表中，跨多个 Agent 目录的同名未托管 Skill 以及从全局继承的同名托管 Skill 被误拆成多行展示的问题，同时保留不同库来源同名托管 Skill 的隔离能力。
+
+[完整变更](https://github.com/what1f/kitter/compare/v2.2.1...v2.2.2)
+
 ## v2.2.1 — 2027-01-02
 
 - 新增内置 **Jimu** Agent 插件（`jimu`），内置亮/暗色官方品牌图标，完整支持 `JIMU_HOME`、`.jimu/skills`、`.agents/skills`、全局 `AGENTS.md`、受信任项目设置（`skills.dirs` 与 `skills.walk_boundary`）、手动触发规则以及精确的 `<available_skills>` 目录渲染与 token 估算。

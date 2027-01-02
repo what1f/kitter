@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.2.2 — 2027-01-03
+
+- Fixed the Projects effective skills list splitting same-name unmanaged skills and globally inherited managed skills into separate rows across agent directories, while keeping managed skills from distinct library sources isolated.
+
+[Full changelog](https://github.com/what1f/kitter/compare/v2.2.1...v2.2.2)
+
 ## v2.2.1 — 2027-01-02
 
 - Added built-in **Jimu** Agent plugin (`jimu`) with official light/dark brand icons, `JIMU_HOME` / `.jimu/skills` / `.agents/skills` / `AGENTS.md` support, trusted project settings (`skills.dirs` and `skills.walk_boundary`), manual-only trigger rules, and exact `<available_skills>` catalog rendering.
