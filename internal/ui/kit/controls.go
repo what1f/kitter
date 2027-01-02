@@ -171,12 +171,25 @@ func readStringList[V ui.ListValue[string]](v V) []string {
 
 // Checkbox renders a themed checkbox toggling checked, with an optional inline label.
 func Checkbox(checked *ui.Signal[bool], label string) ui.Element {
+	return renderCheckbox(checked, label, false)
+}
+
+// CheckboxDisabled renders a themed checkbox that can be locked in a disabled state.
+func CheckboxDisabled(checked *ui.Signal[bool], label string, disabled bool) ui.Element {
+	return renderCheckbox(checked, label, disabled)
+}
+
+func renderCheckbox(checked *ui.Signal[bool], label string, disabled bool) ui.Element {
 	skin := ActiveSkin()
+	cursor := s.CursorPointer
+	if disabled {
+		cursor = s.CursorDefault
+	}
 	row := ui.Row().BaseStyle(
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
 		s.Gap(8),
-		s.Cursor(s.CursorPointer),
+		s.Cursor(cursor),
 	)
 	row.Children(func() {
 		box := ui.CheckboxBase(checked).BaseStyle(
@@ -185,7 +198,7 @@ func Checkbox(checked *ui.Signal[bool], label string) ui.Element {
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.NoShrink(true),
-			s.Cursor(s.CursorPointer),
+			s.Cursor(cursor),
 			ds.TransitionHover(),
 			s.FocusVisible(s.BorderColor(s.Palette.Focus)),
 			s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),
@@ -206,6 +219,9 @@ func Checkbox(checked *ui.Signal[bool], label string) ui.Element {
 				)
 			}),
 		)
+		if disabled {
+			box.Disabled(true)
+		}
 		if label != "" {
 			box.Label(label)
 		}

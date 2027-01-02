@@ -126,8 +126,8 @@ func PackBundle(dataDir, libraryDir, outDir, deviceName string) (*BundleManifest
 	sanReg.Groups = append([]domain.SkillGroup(nil), reg.Groups...)
 	sanReg.SourceGroupsMigrated = reg.SourceGroupsMigrated
 	for k, src := range reg.Sources {
-		if src.Source.Type != domain.OriginLocal && src.Source.Type != domain.OriginBuiltin {
-			sanReg.Sources[k] = src
+		if sanitized, ok := sanitizePortableSourceRecord(src); ok {
+			sanReg.Sources[k] = sanitized
 		}
 	}
 
@@ -350,6 +350,32 @@ func sanitizeOrigin(o domain.SkillOrigin) domain.SkillOrigin {
 		}
 	}
 	return out
+}
+
+func sanitizePortableSourceRecord(rec domain.SkillSourceRecord) (domain.SkillSourceRecord, bool) {
+	if rec.Source.Type == domain.OriginLocal || rec.Source.Type == domain.OriginBuiltin {
+		return domain.SkillSourceRecord{}, false
+	}
+	if rec.Source.Type == domain.OriginPlugin {
+		switch rec.Source.SourceID {
+		case "local", "existing", "archive", "claude-plugin":
+			return domain.SkillSourceRecord{}, false
+		}
+		loc := strings.TrimSpace(rec.Source.Locator)
+		if filepath.IsAbs(loc) || strings.HasPrefix(strings.ToLower(loc), "file://") || strings.HasPrefix(loc, "~/") {
+			return domain.SkillSourceRecord{}, false
+		}
+	}
+	out := rec
+	out.CheckedRevision = ""
+	out.PendingNewSkills = nil
+	if filepath.IsAbs(strings.TrimSpace(out.DisplayInput)) {
+		out.DisplayInput = ""
+	}
+	if filepath.IsAbs(strings.TrimSpace(out.RescanInput)) {
+		out.RescanInput = ""
+	}
+	return out, true
 }
 
 func isSensitiveKey(lk string) bool {

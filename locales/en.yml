@@ -3,6 +3,10 @@ add:
   local_mode_link: "Link"
   local_mode_copy: "Copy"
   added: "Added"
+  all_already_added: "All skills from this source are already added"
+  dismiss_new: "Ignore new"
+  new_badge: "New"
+  tracked_sources: "Added sources"
   added_skills:
     one: "Added %{count} skill"
     other: "Added %{count} skills"
@@ -100,6 +104,13 @@ cli:
   no_presets: "No presets"
   no_skills_found: "No skills found"
   no_tags: "No tags"
+  no_tracked_sources: "No sources to rescan"
+  dismissed_sources:
+    one: "Dismissed new skills for %{count} source"
+    other: "Dismissed new skills for %{count} sources"
+  new_skills_found:
+    one: "Found %{count} new skill (run `kitter rescan` to import):"
+    other: "Found %{count} new skills (run `kitter rescan` to import):"
   operations_failed:
     one: "%{count} operation failed: %{failures}"
     other: "%{count} operations failed: %{failures}"
@@ -577,6 +588,7 @@ skills:
   trigger_timing: "Trigger timing"
   trigger_timing_updated: "Trigger timing updated"
   uninstalled: "Not installed"
+  rescan_source: "Rescan source"
   update: "Update"
 sources:
   local_import: "Local import"
@@ -616,6 +628,11 @@ updates:
   available_count:
     one: "%{count} skill can be updated"
     other: "%{count} skills can be updated"
+  new_skills_available:
+    one: "%{count} new skill found"
+    other: "%{count} new skills found"
+  review_new: "Review"
+  review_new_skills: "Review new skills"
   checking_notice: "Checking for updates…"
   scan_progress: "Checking updates %{scanned}/%{total}"
   skill_updated: "Skill updated"

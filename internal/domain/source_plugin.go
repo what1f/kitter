@@ -31,16 +31,26 @@ type SourcePluginDescriptor struct {
 	Origin               *PluginOrigin     `json:"origin,omitempty"`
 }
 
+// SourceCandidateStatus classifies a scanned skill candidate against the local library and source history.
+type SourceCandidateStatus string
+
+const (
+	CandidateStatusNew       SourceCandidateStatus = "new"
+	CandidateStatusAvailable SourceCandidateStatus = "available"
+	CandidateStatusInstalled SourceCandidateStatus = "installed"
+)
+
 // SourceCandidate is one discoverable skill returned by a Source plugin scan/fetch.
 type SourceCandidate struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description,omitempty"`
-	Subpath     string            `json:"subpath,omitempty"`
-	Dir         string            `json:"dir"`
-	Locator     string            `json:"locator"`
-	Revision    string            `json:"revision,omitempty"`
-	RelinkPaths []string          `json:"relink_paths,omitempty"`
-	Meta        map[string]string `json:"meta,omitempty"`
+	Name        string                `json:"name"`
+	Description string                `json:"description,omitempty"`
+	Subpath     string                `json:"subpath,omitempty"`
+	Dir         string                `json:"dir"`
+	Locator     string                `json:"locator"`
+	Revision    string                `json:"revision,omitempty"`
+	Status      SourceCandidateStatus `json:"status,omitempty"`
+	RelinkPaths []string              `json:"relink_paths,omitempty"`
+	Meta        map[string]string     `json:"meta,omitempty"`
 }
 
 // SourceFetchResult is returned by a Source plugin fetch/scan operation.
@@ -49,9 +59,30 @@ type SourceFetchResult struct {
 	SourceLabel      string            `json:"source_label"`
 	DefaultGroupName string            `json:"default_group_name,omitempty"`
 	Locator          string            `json:"locator"`
+	Scope            string            `json:"scope,omitempty"`
+	DisplayInput     string            `json:"display_input,omitempty"`
+	RescanInput      string            `json:"rescan_input,omitempty"`
 	Revision         string            `json:"revision,omitempty"`
 	WebURL           string            `json:"web_url,omitempty"`
+	IsKnownSource    bool              `json:"is_known_source,omitempty"`
 	Candidates       []SourceCandidate `json:"candidates"`
+}
+
+// TrackedSource summarizes an active, rescannable skill source for CLI and UI discovery.
+type TrackedSource struct {
+	Key              string      `json:"key"`
+	Source           SkillSource `json:"source"`
+	SourceID         string      `json:"source_id"`
+	Label            string      `json:"label"`
+	DisplayInput     string      `json:"display_input"`
+	RescanInput      string      `json:"rescan_input"`
+	WebURL           string      `json:"web_url,omitempty"`
+	GroupID          string      `json:"group_id,omitempty"`
+	GroupName        string      `json:"group_name,omitempty"`
+	AddedCount       int         `json:"added_count"`
+	PendingNewSkills []string    `json:"pending_new_skills,omitempty"`
+	LastRevision     string      `json:"last_revision,omitempty"`
+	CheckedRevision  string      `json:"checked_revision,omitempty"`
 }
 
 // SourceUpdateStatus describes the update state of a skill fetched from a Source plugin.
@@ -68,6 +99,7 @@ const (
 type SourceCheckResult struct {
 	Status         SourceUpdateStatus `json:"status"`
 	LatestRevision string             `json:"latest_revision,omitempty"`
+	SourceRevision string             `json:"source_revision,omitempty"`
 	Error          string             `json:"error,omitempty"`
 }
 

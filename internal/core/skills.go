@@ -401,6 +401,7 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 	}
 
 	outcomes := make([]library.UpdateCheckOutcome, 0, len(pluginRecords))
+	observedSourceRevs := make(map[string]string)
 	var failures []string
 	for i, rec := range pluginRecords {
 		if onProgress != nil {
@@ -416,6 +417,9 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 			failures = append(failures, fmt.Sprintf("%s: %s", rec.Name, i18n.T("errors.update_check_empty_result")))
 			outcomes = append(outcomes, library.UpdateCheckOutcome{Record: rec, Available: false})
 			continue
+		}
+		if rev := strings.TrimSpace(res.SourceRevision); rev != "" && !isNonRescannableOrigin(rec.Origin) {
+			observedSourceRevs[rec.Origin.Source().Key()] = rev
 		}
 		switch res.Status {
 		case domain.SourceUpdateAvailable:
@@ -458,6 +462,7 @@ func (s *Service) CheckSkillUpdates(ctx context.Context, onProgress func(source.
 		}
 		return totalAvail, applyErr
 	}
+	s.checkTrackedSourcesForNewSkills(ctx, observedSourceRevs)
 	if len(errParts) > 0 {
 		return totalAvail, fmt.Errorf("%s", strings.Join(errParts, "; "))
 	}

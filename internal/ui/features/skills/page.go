@@ -104,6 +104,11 @@ func skillsListPane(store *app.Store, state *pageState) {
 		}
 	})
 
+	hasPendingNewSkills := ui.NewMemo(func() bool {
+		_, total := firstPendingTrackedSource(store, true)
+		return total > 0
+	})
+
 	triggerCheckUpdates := func() {
 		if store.Skills.CheckingUpdates.Peek() || store.Skills.Updating.Peek() {
 			return
@@ -120,9 +125,29 @@ func skillsListPane(store *app.Store, state *pageState) {
 						count++
 					}
 				}
-				if count == 0 {
+				firstNew, newCount := firstPendingTrackedSource(store, false)
+				switch {
+				case count == 0 && newCount == 0:
 					store.Notify(app.ToastInfo, i18n.T("common.updates_current"), "")
-				} else {
+				case newCount > 0 && count == 0:
+					key := firstNew.Key
+					store.NotifyAction(
+						app.ToastInfo,
+						i18n.TN("updates.new_skills_available", newCount),
+						firstNew.Label,
+						i18n.T("updates.review_new"),
+						func() { state.openAddRescan(key) },
+					)
+				case newCount > 0 && count > 0:
+					key := firstNew.Key
+					store.NotifyAction(
+						app.ToastInfo,
+						i18n.TN("updates.available_count", count),
+						i18n.TN("updates.new_skills_available", newCount),
+						i18n.T("updates.review_new"),
+						func() { state.openAddRescan(key) },
+					)
+				default:
 					store.Notify(app.ToastInfo, i18n.TN("updates.available_count", count), "")
 				}
 			})
@@ -154,6 +179,14 @@ func skillsListPane(store *app.Store, state *pageState) {
 						triggerUpdateAll()
 					})
 				})
+				ui.Show(hasPendingNewSkills, func() {
+					kit.MenuAction(i18n.T("updates.review_new_skills"), ds.IconPlus, false, func() {
+						closeMenu()
+						if ts, total := firstPendingTrackedSource(store, false); total > 0 {
+							state.openAddRescan(ts.Key)
+						}
+					})
+				})
 				kit.MenuSeparator()
 				kit.MenuAction(i18n.T("common.select_all"), ds.IconCheck, false, func() {
 					closeMenu()
@@ -178,7 +211,7 @@ func skillsListPane(store *app.Store, state *pageState) {
 			kit.IconButton(
 				ds.IconPlus,
 				i18n.T("common.add_skill"),
-				func() { state.addOpen.Set(true) },
+				func() { state.openAdd() },
 			)
 		})
 
@@ -245,7 +278,7 @@ func skillsListPane(store *app.Store, state *pageState) {
 							func() {
 								kit.PrimaryButton(
 									i18n.T("common.add_skill"),
-									func() { state.addOpen.Set(true) },
+									func() { state.openAdd() },
 									kit.WithIcon(ds.IconPlus),
 									kit.WithSize(kit.SizeSM),
 								)

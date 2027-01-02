@@ -111,10 +111,16 @@ export default defineSource({
       }
     }
 
+    const uniquePlugins = Array.from(new Set(candidates.map((c) => c.meta?.plugin_id).filter(Boolean)));
+    const singlePlugin = uniquePlugins.length === 1 ? uniquePlugins[0] : "";
+    const locator = singlePlugin ? `claude-plugin:${singlePlugin}` : query ? `claude-plugin:${query}` : "claude-plugin:";
+    const isRescannable = singlePlugin !== "";
     return {
-      sourceLabel: query || "Claude Plugins",
-      defaultGroupName: query ? query.split("@")[0] : "Claude Plugins",
-      locator: query ? `claude-plugin:${query}` : "claude-plugin:",
+      sourceLabel: singlePlugin || query || "Claude Plugins",
+      defaultGroupName: singlePlugin ? singlePlugin.split("@")[0] : query ? query.split("@")[0] : "Claude Plugins",
+      locator,
+      displayInput: isRescannable ? singlePlugin : "",
+      rescanInput: isRescannable ? locator : "",
       candidates,
     };
   },

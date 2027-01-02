@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -141,15 +140,22 @@ func (sess *SourceScanSession) Import(selectedNames []string, groupName string) 
 		if len(selSet) > 0 && !selSet[cand.Name] {
 			continue
 		}
+		meta := maps.Clone(cand.Meta)
+		if res.Scope != "" {
+			if meta == nil {
+				meta = map[string]string{}
+			}
+			meta["source_scope"] = res.Scope
+		}
 		origin := domain.SkillOrigin{
 			Type:     domain.OriginPlugin,
 			SourceID: res.SourceID,
 			Locator:  firstNonEmptyStr(cand.Locator, res.Locator),
 			Revision: firstNonEmptyStr(cand.Revision, res.Revision),
 			WebURL:   res.WebURL,
-			Meta:     maps.Clone(cand.Meta),
+			Meta:     meta,
 		}
-		if lib.ContainsIdentity(origin.IdentityKey(cand.Name)) {
+		if lib.ContainsIdentity(origin.IdentityKey(cand.Name)) || matchesInstalledByLocation(lib, origin.Source().Key(), cand) {
 			summary.Skipped++
 			continue
 		}
@@ -180,9 +186,9 @@ func (sess *SourceScanSession) Import(selectedNames []string, groupName string) 
 	}
 
 	src := domain.SkillSource{
-		Type: domain.OriginPlugin, SourceID: res.SourceID, Locator: res.Locator, WebURLValue: res.WebURL,
+		Type: domain.OriginPlugin, SourceID: res.SourceID, Locator: res.Locator, Scope: res.Scope, WebURLValue: res.WebURL,
 	}
-	return summary, lib.RecordSource(src, discovered, addedNames)
+	return summary, lib.RecordSourceScan(src, res, discovered, addedNames)
 }
 
 // ScanSource fetches candidate skills from sourceID (or auto-matches an enabled Source plugin when sourceID is empty).
@@ -209,7 +215,7 @@ func (s *Service) ScanSource(ctx context.Context, sourceID, input string) (*Sour
 	}
 	relinkRefs := make(map[string]domain.SkillReference)
 	cb := extsource.Callbacks{
-		ReadRoots: buildSourceReadRoots(resolvedID, s.HomeDir(), input),
+		ReadRoots: buildSourceReadRoots(resolvedID, s.HomeDir(), extractReadRootInput(resolvedID, input)),
 		ScanUnmanaged: func(scanCtx context.Context) ([]domain.SourceCandidate, error) {
 			return s.scanUnmanagedForSource(scanCtx, relinkRefs)
 		},
@@ -220,6 +226,9 @@ func (s *Service) ScanSource(ctx context.Context, sourceID, input string) (*Sour
 		_ = os.RemoveAll(stagingDir)
 		return nil, err
 	}
+	s.mu.RLock()
+	annotateScanResult(s.lib, res)
+	s.mu.RUnlock()
 	return &SourceScanSession{svc: s, stagingDir: stagingDir, Result: res, relinkRefs: relinkRefs}, nil
 }
 
@@ -305,7 +314,13 @@ func (s *Service) replacePluginSkillLocked(ctx context.Context, storageName stri
 	latestRec.Origin.Revision = firstNonEmptyStr(matched.Revision, res.Revision, latestRec.Origin.Revision)
 	latestRec.Origin.WebURL = firstNonEmptyStr(res.WebURL, latestRec.Origin.WebURL)
 	if len(matched.Meta) > 0 {
+		prevScope := latestRec.Origin.Meta["source_scope"]
 		latestRec.Origin.Meta = maps.Clone(matched.Meta)
+		if prevScope != "" {
+			latestRec.Origin.Meta["source_scope"] = prevScope
+		} else {
+			delete(latestRec.Origin.Meta, "source_scope")
+		}
 	}
 	latestRec.Description = firstNonEmptyStr(matched.Description, latestRec.Description)
 	latestRec.UpdateAvailable = false
@@ -355,134 +370,4 @@ func relinkCandidatePaths(paths []string, refs map[string]domain.SkillReference,
 		}
 		_ = adoption.ReplaceLink(clean, libPath)
 	}
-}
-
-func buildSourceReadRoots(sourceID, homeDir, input string) []string {
-	var roots []string
-	if s := strings.TrimSpace(input); s != "" && !strings.Contains(s, "://") {
-		if s == "~" && homeDir != "" {
-			s = homeDir
-		} else if strings.HasPrefix(s, "~/") && homeDir != "" {
-			s = filepath.Join(homeDir, filepath.FromSlash(s[2:]))
-		}
-		if abs, err := filepath.Abs(s); err == nil {
-			if _, err := os.Stat(abs); err == nil {
-				roots = append(roots, abs)
-			}
-		}
-	}
-	if sourceID == "claude-plugin" && homeDir != "" {
-		roots = append(roots, filepath.Join(homeDir, ".claude"))
-	}
-	return roots
-}
-
-func resolveCandidateDir(stagingDir, dir string) string {
-	d := strings.TrimSpace(dir)
-	if d == "" {
-		return ""
-	}
-	if filepath.IsAbs(d) {
-		return filepath.Clean(d)
-	}
-	return filepath.Join(stagingDir, filepath.FromSlash(d))
-}
-
-func isGitRepoOrigin(origin domain.SkillOrigin) bool {
-	if origin.SourceID != "git" {
-		return false
-	}
-	return strings.TrimSpace(origin.Meta["well_known_url"]) == "" &&
-		strings.TrimSpace(origin.Meta["well_known_origin"]) == ""
-}
-
-func isHexOIDLen(s string, want int) bool {
-	if len(s) != want {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return false
-		}
-	}
-	return true
-}
-
-func pluginRefetchInput(origin domain.SkillOrigin) string {
-	if isGitRepoOrigin(origin) {
-		repo := firstNonEmptyStr(origin.Meta["repo_url"], origin.Locator)
-		if repo != "" {
-			ref := strings.TrimSpace(origin.Meta["ref"])
-			refType := strings.TrimSpace(origin.Meta["ref_type"])
-			subpath := strings.Trim(origin.Meta["subpath"], "/")
-			objectFormat := ""
-			commit := strings.TrimSpace(origin.Meta["commit"])
-			if isHexOIDLen(commit, 64) {
-				objectFormat = "sha256"
-			} else if isHexOIDLen(commit, 40) {
-				objectFormat = "sha1"
-			}
-			if ref != "" || refType != "" || subpath != "" || objectFormat == "sha256" {
-				payload := struct {
-					Marker       bool   `json:"__kitter_git_refetch"`
-					RepoURL      string `json:"repoUrl"`
-					Ref          string `json:"ref"`
-					RefType      string `json:"refType"`
-					Subpath      string `json:"subpath"`
-					ObjectFormat string `json:"objectFormat,omitempty"`
-				}{
-					Marker:       true,
-					RepoURL:      repo,
-					Ref:          ref,
-					RefType:      refType,
-					Subpath:      subpath,
-					ObjectFormat: objectFormat,
-				}
-				if raw, err := json.Marshal(payload); err == nil {
-					return string(raw)
-				}
-			}
-			return repo
-		}
-	}
-	return firstNonEmptyStr(origin.Locator, origin.Meta["source_root"], origin.Meta["source_dir"])
-}
-
-func matchRefetchedCandidate(candidates []domain.SourceCandidate, rec domain.SkillRecord) (domain.SourceCandidate, bool) {
-	wantSub, wantSrc := strings.Trim(rec.Origin.Meta["subpath"], "/"), rec.Origin.Meta["source_dir"]
-	if isGitRepoOrigin(rec.Origin) {
-		// For Git repositories, strictly require the SKILL.md to remain at its original
-		// directory (including "" for the repository root) so deleting it cannot silently
-		// replace the local skill with an unrelated or nested skill.
-		for _, c := range candidates {
-			if strings.Trim(c.Subpath, "/") == wantSub {
-				return c, true
-			}
-		}
-		return domain.SourceCandidate{}, false
-	}
-	for _, c := range candidates {
-		if (wantSub != "" && strings.Trim(c.Subpath, "/") == wantSub) || (wantSrc != "" && c.Meta["source_dir"] == wantSrc) {
-			return c, true
-		}
-	}
-	for _, c := range candidates {
-		if c.Name == rec.Name || strings.EqualFold(c.Name, rec.Name) {
-			return c, true
-		}
-	}
-	if len(candidates) == 1 && wantSub == "" && wantSrc == "" {
-		return candidates[0], true
-	}
-	return domain.SourceCandidate{}, false
-}
-
-func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }

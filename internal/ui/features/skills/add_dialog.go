@@ -27,6 +27,8 @@ func addSkillDialog(store *app.Store, state *pageState) {
 	importing := ui.NewSignal(false)
 	errMsg := ui.NewSignal("")
 	candidates := ui.NewSignalFunc[[]domain.SourceCandidate](nil, nil)
+	isKnownSource := ui.NewSignal(false)
+	activeTrackedKey := ui.NewSignal("")
 	selected := ui.NewSignalFunc[map[string]bool](map[string]bool{}, nil)
 	groupName := ui.NewSignal("")
 	suggestedGroup := ui.NewSignal("")
@@ -38,6 +40,7 @@ func addSkillDialog(store *app.Store, state *pageState) {
 	var (
 		activeSession *app.SourceScanSession
 		scanSeq       uint64
+		skipNextWatch bool
 	)
 
 	closeSession := func() {
@@ -54,6 +57,8 @@ func addSkillDialog(store *app.Store, state *pageState) {
 		scanning.Set(false)
 		scannedOnce.Set(false)
 		candidates.Set(nil)
+		isKnownSource.Set(false)
+		activeTrackedKey.Set("")
 		selected.Set(map[string]bool{})
 		groupName.Set("")
 		suggestedGroup.Set("")
@@ -62,6 +67,24 @@ func addSkillDialog(store *app.Store, state *pageState) {
 		newGroupDraft.Set("")
 		newGroupErr.Set("")
 		errMsg.Set("")
+	}
+
+	applyScanSession := func(sess *app.SourceScanSession, trackedKey string) {
+		activeSession = sess
+		list := sess.Candidates()
+		sel := make(map[string]bool, len(list))
+		for _, c := range list {
+			if c.Status == domain.CandidateStatusNew || c.Status == "" {
+				sel[c.Name] = true
+			}
+		}
+		isKnownSource.Set(sess.IsKnownSource())
+		activeTrackedKey.Set(trackedKey)
+		selected.Set(sel)
+		defGroup := strings.TrimSpace(sess.DefaultGroupName())
+		suggestedGroup.Set(defGroup)
+		groupName.Set(defGroup)
+		candidates.Set(list)
 	}
 
 	enabledSources := func(reactive bool) []domain.SourcePluginDescriptor {
@@ -109,17 +132,39 @@ func addSkillDialog(store *app.Store, state *pageState) {
 				errMsg.Set(err.Error())
 				return
 			}
-			activeSession = sess
-			list := sess.Candidates()
-			sel := make(map[string]bool, len(list))
-			for _, c := range list {
-				sel[c.Name] = true
+			applyScanSession(sess, "")
+		})
+	}
+
+	runRescanTracked := func(ts domain.TrackedSource) {
+		resetScan()
+		seq := scanSeq
+		scanning.Set(true)
+		activeTrackedKey.Set(ts.Key)
+		if desc, ok := findSource(ts.SourceID, false); ok {
+			switch desc.InputKind {
+			case domain.SourceInputDir, domain.SourceInputFile:
+				pickedPath.Set(ts.DisplayInput)
+			default:
+				address.Set(ts.DisplayInput)
 			}
-			selected.Set(sel)
-			defGroup := strings.TrimSpace(sess.DefaultGroupName())
-			suggestedGroup.Set(defGroup)
-			groupName.Set(defGroup)
-			candidates.Set(list)
+		} else {
+			address.Set(ts.DisplayInput)
+		}
+		store.Sources.RescanTrackedSourceAsync(context.Background(), ts.Key, func(sess *app.SourceScanSession, resolved domain.TrackedSource, err error) {
+			if seq != scanSeq || !state.addOpen.Peek() {
+				if sess != nil {
+					_ = sess.Close()
+				}
+				return
+			}
+			scanning.Set(false)
+			scannedOnce.Set(true)
+			if err != nil {
+				errMsg.Set(err.Error())
+				return
+			}
+			applyScanSession(sess, resolved.Key)
 		})
 	}
 
@@ -158,8 +203,19 @@ func addSkillDialog(store *app.Store, state *pageState) {
 		address.Set("")
 		pickedPath.Set("")
 		if !open {
+			state.addRescanKey.Set("")
 			sourceID.Set("")
 			return
+		}
+		if rescanKey := strings.TrimSpace(state.addRescanKey.Peek()); rescanKey != "" {
+			if ts, ok := findTrackedSourceByKey(store, rescanKey, false); ok {
+				if sourceID.Peek() != ts.SourceID {
+					skipNextWatch = true
+					sourceID.Set(ts.SourceID)
+				}
+				runRescanTracked(ts)
+				return
+			}
 		}
 		if enabled := enabledSources(false); len(enabled) > 0 {
 			sourceID.Set(enabled[0].ID)
@@ -170,6 +226,10 @@ func addSkillDialog(store *app.Store, state *pageState) {
 	})
 
 	ui.Watch(sourceID.Get, func(next, prev string) {
+		if skipNextWatch {
+			skipNextWatch = false
+			return
+		}
 		if !state.addOpen.Peek() || next == "" || next == prev {
 			return
 		}
@@ -224,6 +284,7 @@ func addSkillDialog(store *app.Store, state *pageState) {
 					runScanWith(sourceID.Peek(), address.Peek())
 				})
 			}
+			renderTrackedSourceChips(store, desc.ID, scanning, importing, runRescanTracked)
 		})
 
 		ui.Show(scanning.Get, func() {
@@ -237,10 +298,55 @@ func addSkillDialog(store *app.Store, state *pageState) {
 			if len(list) == 0 {
 				return
 			}
-			renderCandidateList(list, selected)
-			renderAddGroupField(store, groupName, suggestedGroup, groupMenuOpen, creatingGroup, newGroupDraft, newGroupErr, importing)
+			renderCandidateList(list, isKnownSource.Get(), selected)
+			hasSelectable := false
+			for _, c := range list {
+				if c.Status != domain.CandidateStatusInstalled {
+					hasSelectable = true
+					break
+				}
+			}
+			if hasSelectable {
+				renderAddGroupField(store, groupName, suggestedGroup, groupMenuOpen, creatingGroup, newGroupDraft, newGroupErr, importing)
+			} else {
+				kit.MutedText(i18n.T("add.all_already_added"))
+			}
 		})
 	}, func() {
+		ui.Dynamic(func() {
+			key := activeTrackedKey.Get()
+			if key == "" {
+				return
+			}
+			ts, ok := findTrackedSourceByKey(store, key, true)
+			if !ok || len(ts.PendingNewSkills) == 0 {
+				return
+			}
+			kit.GhostButton(i18n.T("add.dismiss_new"), func() {
+				if importing.Peek() || scanning.Peek() {
+					return
+				}
+				seq := scanSeq
+				dismissKey := ts.Key
+				dismissCh := store.Sources.DismissSourceNewSkills(dismissKey)
+				store.Go(func() {
+					err := <-dismissCh
+					store.Post(func() {
+						if seq != scanSeq || !state.addOpen.Peek() || activeTrackedKey.Peek() != dismissKey {
+							return
+						}
+						if err != nil {
+							errMsg.Set(err.Error())
+							return
+						}
+						closeSession()
+						state.addOpen.Set(false)
+					})
+				})
+			}, kit.WithDisabledFunc(func() bool {
+				return importing.Get() || scanning.Get()
+			}))
+		})
 		kit.GhostButton(i18n.T("common.cancel"), func() { state.addOpen.Set(false) })
 		kit.PrimaryButton(i18n.T("agent_manage.add_button"), runImport, kit.WithDisabledFunc(func() bool {
 			if importing.Get() || scanning.Get() {
@@ -322,41 +428,6 @@ func renderScanSourceInput(desc domain.SourcePluginDescriptor, scanning, scanned
 		kit.Button(i18n.T("add.scan"), onRescan, kit.WithIcon(ds.IconRotateCW), kit.WithSize(kit.SizeSM), kit.WithDisabledFunc(func() bool {
 			return scanning.Get()
 		}))
-	})
-}
-
-func renderCandidateList(list []domain.SourceCandidate, selected *ui.Signal[map[string]bool]) {
-	kit.FlushCard(func() {
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(220)).Children(func() {
-			for i, cand := range list {
-				item := cand
-				chk := ui.NewSignal(selected.Peek()[item.Name])
-				ui.Watch(chk.Get, func(on, _ bool) {
-					m := make(map[string]bool, len(selected.Peek())+1)
-					for k, v := range selected.Peek() {
-						m[k] = v
-					}
-					if on {
-						m[item.Name] = true
-					} else {
-						delete(m, item.Name)
-					}
-					selected.Set(m)
-				})
-				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.MinHeight(40), s.Padding(0, 12), s.Gap(10)).Children(func() {
-					kit.Checkbox(chk, "")
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-						kit.MonoLabel(item.Name).Style(s.SingleLine(true))
-						if d := strings.TrimSpace(item.Description); d != "" {
-							kit.MutedText(d).Style(s.SingleLine(true))
-						}
-					})
-				})
-				if i < len(list)-1 {
-					kit.Divider()
-				}
-			}
-		})
 	})
 }
 

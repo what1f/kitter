@@ -12,7 +12,8 @@ type pageState struct {
 	splitWidth *ui.Signal[float32]
 	filterOpen *ui.Signal[bool]
 
-	addOpen *ui.Signal[bool]
+	addOpen      *ui.Signal[bool]
+	addRescanKey *ui.Signal[string]
 
 	installOpen      *ui.Signal[bool]
 	installStorage   *ui.Signal[string]
@@ -70,6 +71,7 @@ func newPageState() *pageState {
 		splitWidth:            ui.NewSignal[float32](280),
 		filterOpen:            ui.NewSignal(false),
 		addOpen:               ui.NewSignal(false),
+		addRescanKey:          ui.NewSignal(""),
 		installOpen:           ui.NewSignal(false),
 		installStorage:        ui.NewSignal(""),
 		installStorages:       ui.NewSignalFunc[[]string](nil, nil),
@@ -112,6 +114,16 @@ func newPageState() *pageState {
 		copyConflictSkill:     ui.NewSignal(""),
 		copyConflictPaths:     ui.NewSignalFunc[[]string](nil, nil),
 	}
+}
+
+func (st *pageState) openAdd() {
+	st.addRescanKey.Set("")
+	st.addOpen.Set(true)
+}
+
+func (st *pageState) openAddRescan(sourceKey string) {
+	st.addRescanKey.Set(sourceKey)
+	st.addOpen.Set(true)
 }
 
 func (st *pageState) openInstall(storage, name string) {

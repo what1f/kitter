@@ -191,6 +191,11 @@ func decodeFetchResult(def *PluginDef, raw []byte) (*domain.SourceFetchResult, e
 		DefaultGroup     string `json:"default_group_name"`
 		DefaultGroupCml  string `json:"defaultGroupName"`
 		Locator          string `json:"locator"`
+		Scope            string `json:"scope"`
+		DisplayInput     string `json:"display_input"`
+		DisplayInputCml  string `json:"displayInput"`
+		RescanInput      string `json:"rescan_input"`
+		RescanInputCml   string `json:"rescanInput"`
 		Revision         string `json:"revision"`
 		WebURL           string `json:"web_url"`
 		WebURLCamel      string `json:"webUrl"`
@@ -214,6 +219,9 @@ func decodeFetchResult(def *PluginDef, raw []byte) (*domain.SourceFetchResult, e
 		SourceLabel:      firstNonEmpty(wire.SourceLabel, wire.SourceLabelCamel, def.Spec.Name),
 		DefaultGroupName: firstNonEmpty(wire.DefaultGroup, wire.DefaultGroupCml),
 		Locator:          wire.Locator,
+		Scope:            strings.TrimSpace(wire.Scope),
+		DisplayInput:     firstNonEmpty(wire.DisplayInput, wire.DisplayInputCml),
+		RescanInput:      firstNonEmpty(wire.RescanInput, wire.RescanInputCml),
 		Revision:         wire.Revision,
 		WebURL:           firstNonEmpty(wire.WebURL, wire.WebURLCamel),
 		Candidates:       make([]domain.SourceCandidate, 0, len(wire.Candidates)),
@@ -239,10 +247,12 @@ func decodeFetchResult(def *PluginDef, raw []byte) (*domain.SourceFetchResult, e
 
 func decodeCheckResult(raw []byte) (*domain.SourceCheckResult, error) {
 	var wire struct {
-		Status      domain.SourceUpdateStatus `json:"status"`
-		Latest      string                    `json:"latest_revision"`
-		LatestCamel string                    `json:"latestRevision"`
-		Error       string                    `json:"error"`
+		Status          domain.SourceUpdateStatus `json:"status"`
+		Latest          string                    `json:"latest_revision"`
+		LatestCamel     string                    `json:"latestRevision"`
+		SourceRev       string                    `json:"source_revision"`
+		SourceRevCamel  string                    `json:"sourceRevision"`
+		Error           string                    `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return &domain.SourceCheckResult{Status: domain.SourceUpdateError, Error: err.Error()}, nil
@@ -254,6 +264,7 @@ func decodeCheckResult(raw []byte) (*domain.SourceCheckResult, error) {
 	return &domain.SourceCheckResult{
 		Status:         status,
 		LatestRevision: firstNonEmpty(wire.Latest, wire.LatestCamel),
+		SourceRevision: firstNonEmpty(wire.SourceRev, wire.SourceRevCamel),
 		Error:          wire.Error,
 	}, nil
 }
@@ -275,6 +286,15 @@ func buildFetchReadRoots(pluginID, home, input string, extra []string) []string 
 	roots := append([]string(nil), extra...)
 	if expanded := expandLocalCandidate(input, home); expanded != "" {
 		roots = append(roots, expanded)
+	} else if trimmed := strings.TrimSpace(input); strings.HasPrefix(trimmed, "{") {
+		var payload struct {
+			RepoURL string `json:"repoUrl"`
+		}
+		if json.Unmarshal([]byte(trimmed), &payload) == nil {
+			if expanded := expandLocalCandidate(payload.RepoURL, home); expanded != "" {
+				roots = append(roots, expanded)
+			}
+		}
 	}
 	if pluginID == "claude-plugin" && home != "" {
 		roots = append(roots, collectClaudePluginReadRoots(home)...)

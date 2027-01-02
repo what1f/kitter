@@ -192,20 +192,31 @@ func skillGroupHeaderRow(store *app.Store, state *pageState, grp domain.SkillGro
 		})
 
 		kit.ContextMenu(header, func() []kit.ContextMenuItem {
-			return []kit.ContextMenuItem{
+			items := []kit.ContextMenuItem{
 				{
 					Label:   i18n.T("common.rename"),
 					Icon:    ds.IconPencil,
 					OnClick: func() { state.openRenameGroup(grp) },
 				},
-				{Separator: true},
-				{
+			}
+			if ts, ok := singleTrackedSourceForGroup(store, grp.ID); ok {
+				key := ts.Key
+				items = append(items, kit.ContextMenuItem{
+					Label:   i18n.T("skills.rescan_source"),
+					Icon:    ds.IconRotateCW,
+					OnClick: func() { state.openAddRescan(key) },
+				})
+			}
+			items = append(items,
+				kit.ContextMenuItem{Separator: true},
+				kit.ContextMenuItem{
 					Label:   i18n.T("skills.delete_group"),
 					Icon:    ds.IconTrash,
 					Danger:  true,
 					OnClick: func() { state.openDeleteGroup(store, grp) },
 				},
-			}
+			)
+			return items
 		})
 	})
 }
