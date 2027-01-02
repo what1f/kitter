@@ -225,6 +225,7 @@ func (p *ProjectsStore) RefreshEffective() <-chan error {
 		p.root.mu.RLock()
 		eng := p.root.effective
 		homeDir := p.root.homeDir
+		dataDir := p.root.dataDir
 		p.root.mu.RUnlock()
 		libDir := p.root.svc.LibraryDir()
 
@@ -240,6 +241,7 @@ func (p *ProjectsStore) RefreshEffective() <-chan error {
 			HomeDir:      homeDir,
 			ProjectDir:   projectDir,
 			LibraryDir:   libDir,
+			ManifestPath: project.ResolveManifestPath(dataDir),
 			View:         evalView,
 			SourceFilter: srcFilter,
 			Parallel:     true,

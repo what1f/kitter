@@ -252,6 +252,7 @@ func (s *Service) InspectProject(
 		HomeDir:      homeDir,
 		ProjectDir:   canon,
 		LibraryDir:   lib.LibraryDir(),
+		ManifestPath: manifestPath,
 		View:         effective.ViewAll,
 		SourceFilter: srcFilter,
 		AgentIDs:     agentIDs,
@@ -281,6 +282,7 @@ func (s *Service) EvaluateEffective(ctx context.Context, opts effective.EvalOpti
 	eng := s.effective
 	homeDir := s.homeDir
 	libDir := s.lib.LibraryDir()
+	manifestPath := project.ResolveManifestPath(s.dataDir)
 	s.mu.RUnlock()
 
 	if opts.HomeDir == "" {
@@ -288,6 +290,9 @@ func (s *Service) EvaluateEffective(ctx context.Context, opts effective.EvalOpti
 	}
 	if opts.LibraryDir == "" {
 		opts.LibraryDir = libDir
+	}
+	if opts.ManifestPath == "" {
+		opts.ManifestPath = manifestPath
 	}
 	return eng.Evaluate(ctx, opts)
 }

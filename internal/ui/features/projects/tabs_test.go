@@ -153,4 +153,62 @@ func TestAggregateEffectiveSkillsDuplicateNameIsolation(t *testing.T) {
 	if len(remaining) != 1 || remaining[0] != storageA {
 		t.Fatalf("expected only storageA (%q) remaining after uninstalling B, got %+v", storageA, remaining)
 	}
+
+	// Unmanaged same-name skill copied across multiple global agent roots must merge into one row.
+	for _, root := range []string{
+		filepath.Join(homeDir, ".agents", "skills", "gui-automation"),
+		filepath.Join(homeDir, ".claude", "skills", "gui-automation"),
+	} {
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "SKILL.md"), []byte("---\nname: gui-automation\ndescription: unmanaged\n---\n# gui\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Managed skill installed globally across multiple targets (copy mode) must also merge into
+	// one managed, non-removable row when inspecting a specific project.
+	globalSrc := filepath.Join(tmpRoot, "src-global")
+	if err := os.MkdirAll(filepath.Join(globalSrc, "shared-tool"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(globalSrc, "shared-tool", "SKILL.md"), []byte("---\nname: shared-tool\ndescription: global managed\n---\n# shared\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-store.Skills.AddFromLocal(globalSrc, nil, "group-global", domain.LocalInstallCopy); err != nil {
+		t.Fatalf("AddFromLocal global: %v", err)
+	}
+	if err := <-store.Skills.InstallWithMode("shared-tool", "", []domain.InstallTarget{"claude-code", "cursor"}, domain.InstallModeCopy, false); err != nil {
+		t.Fatalf("install shared-tool globally: %v", err)
+	}
+
+	if err := <-store.Projects.RefreshEffective(); err != nil {
+		t.Fatalf("RefreshEffective: %v", err)
+	}
+	mergedRows := aggregateEffectiveSkills(store, store.Projects.EffectiveEstimates.Peek(), "")
+	var guiRows, sharedRows []aggregatedProjectSkill
+	for _, r := range mergedRows {
+		switch r.name {
+		case "gui-automation":
+			guiRows = append(guiRows, r)
+		case "shared-tool":
+			sharedRows = append(sharedRows, r)
+		}
+	}
+	if len(guiRows) != 1 {
+		t.Fatalf("expected unmanaged gui-automation across multiple roots to merge into 1 row, got %+v", guiRows)
+	}
+	if len(guiRows[0].roots) < 2 || len(guiRows[0].agents) < 2 {
+		t.Fatalf("expected merged gui-automation row to aggregate roots and agents, got roots=%v agents=%d", guiRows[0].roots, len(guiRows[0].agents))
+	}
+	if len(sharedRows) != 1 {
+		t.Fatalf("expected globally managed shared-tool across multiple targets to merge into 1 row in project view, got %+v", sharedRows)
+	}
+	if !sharedRows[0].managed || sharedRows[0].removable {
+		t.Fatalf("expected globally inherited shared-tool to be managed=true removable=false in project view, got %+v", sharedRows[0])
+	}
+	if len(sharedRows[0].roots) < 2 || len(sharedRows[0].agents) < 2 {
+		t.Fatalf("expected merged shared-tool row to aggregate roots and agents, got roots=%v agents=%d", sharedRows[0].roots, len(sharedRows[0].agents))
+	}
 }

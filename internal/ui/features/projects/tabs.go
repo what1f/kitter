@@ -156,8 +156,8 @@ func aggregateEffectiveSkills(
 			if hasInst && inst.Managed && inst.SkillStorage != "" {
 				storage = inst.SkillStorage
 				key = "storage:" + storage
-			} else if skPathKey != "" {
-				key = "path:" + skPathKey + "\x00" + strings.ToLower(sk.Name)
+			} else if sk.Managed && sk.SkillStorage != "" {
+				key = "storage:" + sk.SkillStorage
 			} else {
 				key = "name:" + strings.ToLower(sk.Name)
 			}

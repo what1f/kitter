@@ -2,6 +2,7 @@ package effective
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/what1f/kitter/internal/domain"
 	"github.com/what1f/kitter/internal/ext/agent"
@@ -165,7 +166,47 @@ func filterEntries(entries []agent.SkillEntry, view ScopeView, source SourceFilt
 	return out
 }
 
-func toEffectiveSkill(entry agent.SkillEntry, canonicalLib string) domain.EffectiveSkill {
+func loadCopyDeployments(manifestPath string) map[string]string {
+	if strings.TrimSpace(manifestPath) == "" {
+		return nil
+	}
+	var m domain.DeploymentManifest
+	if err := platform.LoadJSON(manifestPath, &m); err != nil || len(m.Records) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m.Records))
+	for _, rec := range m.Records {
+		if domain.NormalizeInstallMode(rec.Mode) != domain.InstallModeCopy || rec.Path == "" {
+			continue
+		}
+		storage := strings.TrimSpace(rec.SkillStorage)
+		if storage == "" {
+			storage = strings.TrimSpace(rec.SkillName)
+		}
+		if storage == "" {
+			continue
+		}
+		out[canonicalOrClean(rec.Path)] = storage
+	}
+	return out
+}
+
+func libraryStorageName(canonicalTarget, canonicalLib string) string {
+	if canonicalLib == "" || canonicalTarget == "" || !isWithinDir(canonicalTarget, canonicalLib) {
+		return ""
+	}
+	rel, err := filepath.Rel(canonicalLib, canonicalTarget)
+	if err != nil || rel == "." || rel == "" || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) == 0 || parts[0] == "" || parts[0] == "." || parts[0] == ".." {
+		return ""
+	}
+	return parts[0]
+}
+
+func toEffectiveSkill(entry agent.SkillEntry, canonicalLib string, copyStorageByPath map[string]string) domain.EffectiveSkill {
 	var whenToUse string
 	if entry.WhenToUse != nil {
 		whenToUse = *entry.WhenToUse
@@ -181,13 +222,23 @@ func toEffectiveSkill(entry agent.SkillEntry, canonicalLib string) domain.Effect
 	}
 
 	managed := false
-	if canonicalLib != "" && entry.Source == domain.EntrySourceFilesystem {
+	skillStorage := ""
+	if entry.Source == domain.EntrySourceFilesystem {
 		target := entry.Dir
 		if target == "" {
 			target = entry.File
 		}
 		if target != "" {
-			managed = isWithinDir(canonicalOrClean(target), canonicalLib)
+			canonTarget := canonicalOrClean(target)
+			if canonicalLib != "" && isWithinDir(canonTarget, canonicalLib) {
+				managed = true
+				skillStorage = libraryStorageName(canonTarget, canonicalLib)
+			} else if len(copyStorageByPath) > 0 {
+				if st, ok := copyStorageByPath[canonTarget]; ok && st != "" {
+					managed = true
+					skillStorage = st
+				}
+			}
 		}
 	}
 
@@ -197,19 +248,20 @@ func toEffectiveSkill(entry agent.SkillEntry, canonicalLib string) domain.Effect
 	}
 
 	return domain.EffectiveSkill{
-		ID:          entry.ID,
-		Name:        entry.Name,
-		Description: entry.Description,
-		WhenToUse:   whenToUse,
-		File:        entry.File,
-		Dir:         entry.Dir,
-		RootPath:    rootPath,
-		Scope:       entry.Scope,
-		Visibility:  entry.Visibility,
-		Source:      entry.Source,
-		Plugin:      plugin,
-		Managed:     managed,
-		PromptPath:  promptPath,
+		ID:           entry.ID,
+		Name:         entry.Name,
+		Description:  entry.Description,
+		WhenToUse:    whenToUse,
+		File:         entry.File,
+		Dir:          entry.Dir,
+		RootPath:     rootPath,
+		Scope:        entry.Scope,
+		Visibility:   entry.Visibility,
+		Source:       entry.Source,
+		Plugin:       plugin,
+		Managed:      managed,
+		SkillStorage: skillStorage,
+		PromptPath:   promptPath,
 	}
 }
 

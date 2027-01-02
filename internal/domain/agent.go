@@ -115,9 +115,10 @@ type EffectiveSkill struct {
 	Scope       RootScope        `json:"scope"`
 	Visibility  SkillVisibility  `json:"visibility"`
 	Source      SkillEntrySource `json:"source"`
-	Plugin      *PluginBadge     `json:"plugin,omitempty"`
-	Managed     bool             `json:"managed"`
-	PromptPath  string           `json:"prompt_path,omitempty"`
+	Plugin       *PluginBadge     `json:"plugin,omitempty"`
+	Managed      bool             `json:"managed"`
+	SkillStorage string           `json:"skill_storage,omitempty"`
+	PromptPath   string           `json:"prompt_path,omitempty"`
 }
 
 // AgentContextEstimate summarizes effective skills and estimated prompt tokens for one agent.

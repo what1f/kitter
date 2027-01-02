@@ -37,6 +37,7 @@ type EvalOptions struct {
 	HomeDir      string
 	ProjectDir   string
 	LibraryDir   string
+	ManifestPath string
 	View         ScopeView
 	SourceFilter SourceFilter
 	AgentIDs     []string
@@ -93,11 +94,13 @@ func (e *Engine) Evaluate(ctx context.Context, opts EvalOptions) (*EvalResult, e
 	}
 	slots := make([]slotResult, len(defs))
 
+	copyStorageByPath := loadCopyDeployments(resolvedOpts.ManifestPath)
+
 	evalOne := func(idx int, def *agent.AgentDef) {
 		if ctx.Err() != nil {
 			return
 		}
-		est, catalog, diag := e.EvaluateAgent(ctx, def, resolvedOpts)
+		est, catalog, diag := e.evaluateAgent(ctx, def, resolvedOpts, copyStorageByPath)
 		slots[idx] = slotResult{
 			est:     est,
 			catalog: catalog,
@@ -150,6 +153,27 @@ func (e *Engine) EvaluateAgent(
 	def *agent.AgentDef,
 	opts EvalOptions,
 ) (domain.AgentContextEstimate, string, *domain.PluginDiagnostic) {
+	resolvedOpts, err := normalizeEvalOptions(opts)
+	if err != nil {
+		return domain.AgentContextEstimate{
+				AgentID:   def.ID,
+				AgentName: def.Spec.Name,
+				Skills:    []domain.EffectiveSkill{},
+			}, "", &domain.PluginDiagnostic{
+				AgentID: string(def.ID),
+				File:    def.Source.Name,
+				Message: err.Error(),
+			}
+	}
+	return e.evaluateAgent(ctx, def, resolvedOpts, loadCopyDeployments(resolvedOpts.ManifestPath))
+}
+
+func (e *Engine) evaluateAgent(
+	ctx context.Context,
+	def *agent.AgentDef,
+	resolvedOpts EvalOptions,
+	copyStorageByPath map[string]string,
+) (domain.AgentContextEstimate, string, *domain.PluginDiagnostic) {
 	baseEst := domain.AgentContextEstimate{
 		AgentID:   def.ID,
 		AgentName: def.Spec.Name,
@@ -157,15 +181,6 @@ func (e *Engine) EvaluateAgent(
 	}
 	if def.Spec.Skills == nil {
 		return baseEst, "", nil
-	}
-
-	resolvedOpts, err := normalizeEvalOptions(opts)
-	if err != nil {
-		return baseEst, "", &domain.PluginDiagnostic{
-			AgentID: string(def.ID),
-			File:    def.Source.Name,
-			Message: err.Error(),
-		}
 	}
 
 	skillsSpec := def.Spec.Skills
@@ -243,7 +258,7 @@ func (e *Engine) EvaluateAgent(
 	}
 	effectiveSkills := make([]domain.EffectiveSkill, 0, len(result))
 	for _, entry := range result {
-		effectiveSkills = append(effectiveSkills, toEffectiveSkill(entry, canonicalLib))
+		effectiveSkills = append(effectiveSkills, toEffectiveSkill(entry, canonicalLib, copyStorageByPath))
 	}
 
 	baseEst.Skills = effectiveSkills
